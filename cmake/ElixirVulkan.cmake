@@ -10,17 +10,19 @@ add_library(elixir_vulkan STATIC
   "${ELIXIR_VULKAN_SRC}/extension_policy.cc"
   "${ELIXIR_VULKAN_SRC}/present_policy.cc"
   "${ELIXIR_VULKAN_SRC}/present_scaling.cc"
-  "${ELIXIR_VULKAN_SRC}/etc2_decoder.cc"
   "${ELIXIR_VULKAN_SRC}/etc2_emulation.cc"
-  "${ELIXIR_VULKAN_SRC}/frame_chain.cc"
   "${ELIXIR_VULKAN_SRC}/texture_override.cc"
 )
 elixir_target(elixir_vulkan)
+add_library(elixir_etc2 STATIC
+  "${ELIXIR_VULKAN_SRC}/etc2_decoder.cc"
+)
+elixir_target(elixir_etc2)
 set_source_files_properties("${ELIXIR_VULKAN_SRC}/etc2_decoder.cc" PROPERTIES
   COMPILE_OPTIONS "$<$<CONFIG:Release,RelWithDebInfo>:/Ob2>")
 target_include_directories(elixir_vulkan SYSTEM PUBLIC
   "${CMAKE_SOURCE_DIR}/third_party/Vulkan-Headers/include")
-target_link_libraries(elixir_vulkan PUBLIC elixir_platform_windows windowscodecs ole32)
+target_link_libraries(elixir_vulkan PUBLIC elixir_etc2 elixir_platform_windows windowscodecs ole32)
 
 find_package(Python3 COMPONENTS Interpreter QUIET)
 if(Python3_Interpreter_FOUND)

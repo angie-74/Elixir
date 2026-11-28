@@ -34,6 +34,7 @@ constexpr wchar_t kWindowClassName[] = L"ElixirGameWindow";
 constexpr COLORREF kBackgroundColor = RGB(18, 18, 18);
 constexpr int kOffscreenOrigin = -20000;
 constexpr std::uint64_t kPersistDelayNs = 1'000'000'000ULL;
+constexpr std::uint64_t kMinimumPumpGapNs = 1'000'000ULL;
 constexpr std::uint64_t kReleaseSettleNs = 100'000'000ULL;
 constexpr std::uint64_t kFreeRawMotionWindowNs = 100'000'000ULL;
 constexpr int kMinimumVisibleRestoreExtent = 64;
@@ -1081,6 +1082,7 @@ bool GameWindow::Pump() {
     return false;
   }
   in_pump_ = true;
+  pump_started_ns_ = MonotonicNs();
   ++stats_.pumps;
   if (show_requested_.exchange(false, std::memory_order_acq_rel)) {
     ShowIfHidden();
@@ -1135,14 +1137,31 @@ std::uint64_t GameWindow::PaceInputPump() {
     return 0;
   }
   constexpr UINT kWakeMask = QS_INPUT | QS_POSTMESSAGE | QS_SENDMESSAGE;
+  const std::uint64_t start = MonotonicNs();
+  const auto hold_gap = [this, start]() -> std::uint64_t {
+    const std::uint64_t now = MonotonicNs();
+    const std::uint64_t since_pump = now - pump_started_ns_;
+    if (pace_timer_ != nullptr && since_pump < kMinimumPumpGapNs) {
+      LARGE_INTEGER due{};
+      due.QuadPart = -static_cast<LONGLONG>(std::max<std::uint64_t>((kMinimumPumpGapNs - since_pump) / 100, 1));
+      if (SetWaitableTimerEx(pace_timer_, &due, 0, nullptr, nullptr, nullptr, 0)) {
+        WaitForSingleObject(pace_timer_, INFINITE);
+      }
+    }
+    const std::uint64_t slept = MonotonicNs() - start;
+    if (slept != 0) {
+      ++stats_.pace_sleeps;
+      stats_.pace_sleep_ns += slept;
+    }
+    return slept;
+  };
   if (HIWORD(GetQueueStatus(kWakeMask)) != 0) {
-    return 0;
+    return options_.pump_wake_on_input ? hold_gap() : 0;
   }
-  const std::uint64_t delay_ns = pacer_->DelayBeforeNextPump(MonotonicNs());
+  const std::uint64_t delay_ns = pacer_->DelayBeforeNextPump(start);
   if (delay_ns == 0) {
     return 0;
   }
-  const std::uint64_t start = MonotonicNs();
   if (pace_timer_ != nullptr) {
     LARGE_INTEGER due{};
     due.QuadPart = -static_cast<LONGLONG>(std::max<std::uint64_t>(delay_ns / 100, 1));
@@ -1152,6 +1171,9 @@ std::uint64_t GameWindow::PaceInputPump() {
                                                          MWMO_INPUTAVAILABLE);
         if (result != WAIT_OBJECT_0) {
           CancelWaitableTimer(pace_timer_);
+          pacer_->RebaseAfterEarlyWake(MonotonicNs());
+          ++stats_.pace_input_wakes;
+          return hold_gap();
         }
       } else {
         WaitForSingleObject(pace_timer_, INFINITE);

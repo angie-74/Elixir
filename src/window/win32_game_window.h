@@ -128,6 +128,7 @@ struct InputStats {
   std::uint64_t text_events = 0;
   std::uint64_t pace_sleeps = 0;
   std::uint64_t pace_sleep_ns = 0;
+  std::uint64_t pace_input_wakes = 0;
 };
 
 class GameWindow;
@@ -369,6 +370,7 @@ class GameWindow final {
   std::atomic<std::uint64_t> device_changes_{0};
   InputStats stats_{};
   HANDLE pace_timer_ = nullptr;
+  std::uint64_t pump_started_ns_ = 0;
 
   mutable std::mutex host_events_mutex_;
   std::deque<HostWindowEvent> host_events_;

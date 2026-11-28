@@ -273,6 +273,7 @@ bool GameSession::Open(const GameSessionOptions& options, std::string* error) {
   window_options.mode = window::WindowMode::kWindowed;
   window_options.title = options.title;
   window_options.start_hidden = true;
+  window_options.pump_wake_on_input = true;
   window_options.offscreen = options.offscreen;
   window_options.state_path = options.state_path;
   auto created = std::make_unique<window::GameWindow>();

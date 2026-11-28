@@ -128,7 +128,6 @@ const std::wstring& PageTitle(Page page) {
     case Page::kMods: return T(L"Mods");
     case Page::kShortcuts: return T(L"Shortcuts");
     case Page::kActivity: return T(L"Activity");
-    case Page::kShaders: return T(L"Shaders");
   }
   return T(L"");
 }
@@ -146,7 +145,6 @@ const char* PageKey(Page page) {
     case Page::kMods: return "mods";
     case Page::kShortcuts: return "shortcuts";
     case Page::kActivity: return "activity";
-    case Page::kShaders: return "shaders";
   }
   return "install";
 }
@@ -320,7 +318,6 @@ void App::StartLauncherServices() {
   if (page_ == Page::kMods) RefreshMods();
   if (page_ == Page::kShortcuts) RefreshShortcuts();
   if (page_ == Page::kActivity) RefreshActivity();
-  if (page_ == Page::kShaders) RefreshShaders();
   if (!options_.test_mode) {
     if ((options_.installed && config_.updates.auto_update) || page_ == Page::kUpdates) CheckForUpdates();
     const std::wstring staging = JoinPath(paths_.updates_dir, L"staging");
@@ -599,7 +596,6 @@ LRESULT App::HandleMessage(UINT message, WPARAM wparam, LPARAM lparam) {
         if (page_ == Page::kMods) RefreshMods();
         if (page_ == Page::kShortcuts) RefreshShortcuts();
         if (page_ == Page::kActivity) RefreshActivity();
-        if (page_ == Page::kShaders) RefreshShaders();
       }
       Invalidate();
       break;
@@ -1442,7 +1438,6 @@ void App::OnKeyDown(WPARAM key) {
       if (page_ == Page::kMods) RefreshMods();
       if (page_ == Page::kShortcuts) RefreshShortcuts();
       if (page_ == Page::kActivity) RefreshActivity();
-      if (page_ == Page::kShaders) RefreshShaders();
       Invalidate();
       return;
     case VK_ESCAPE:
@@ -1532,7 +1527,6 @@ void App::Navigate(Page page) {
     if (page == Page::kMods) RefreshMods();
     if (page == Page::kShortcuts) RefreshShortcuts();
     if (page == Page::kActivity) RefreshActivity();
-    if (page == Page::kShaders) RefreshShaders();
     if (page == Page::kUpdates && releases_.stage == ReleaseHistory::Stage::kIdle) CheckForUpdates();
     if (hwnd_ != nullptr) NotifyWinEvent(EVENT_OBJECT_REORDER, hwnd_, OBJID_CLIENT, CHILDID_SELF);
   }
@@ -2038,6 +2032,29 @@ void App::LaunchRuntimeNow() {
     Invalidate();
     return;
   }
+  bool pack_being_set_up = false;
+  if (assets_.working) {
+    if (assets_.pack_gate != nullptr) {
+      std::lock_guard<std::mutex> lock(assets_.pack_gate->mutex);
+      if (!assets_.pack_gate->applying) {
+        assets_.pack_gate->skip = true;
+        pack_being_set_up = true;
+      }
+    }
+    if (!pack_being_set_up) {
+      assets_.launch_after = true;
+      ShowLaunchProgress(T(L"Configuring Roblox…"), false);
+      return;
+    }
+  }
+  if (!pack_being_set_up && !assets_.applied_for_launch && AssetRulesNeedApplying(paths_, paths_)) {
+    assets_.launch_after = true;
+    ShowLaunchProgress(T(L"Configuring Roblox…"), false);
+    ApplyAssetsNow();
+    Invalidate();
+    return;
+  }
+  assets_.applied_for_launch = false;
   if (config_dirty_) SaveConfigNow();
   ShareSettingsWith(paths_, paths_);
   const RuntimeLaunch launch = LaunchRuntime(config_, paths_);
@@ -2178,6 +2195,13 @@ void App::OnRuntimeExited(DWORD exit_code) {
     if (runtime_.running) {
       Invalidate();
       return;
+    }
+  }
+  if (!assets_.launch_after) {
+    if (assets_.pending) {
+      ApplyAssetsNow();
+    } else if (page_ == Page::kMods && assets_.tab == 1) {
+      RefreshAssets(true);
     }
   }
   if (exit_code != 0 && exit_code != kRuntimeRestartExitCode && !stopped) {

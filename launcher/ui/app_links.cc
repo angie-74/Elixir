@@ -184,6 +184,7 @@ void App::RefreshAccountPictures(int more_rounds, bool wait_first) {
       account_pictures_loading_ = false;
       if (changed > 0) {
         RefreshInstanceAccounts();
+        if (activity_.loaded) RefreshActivity();
         Invalidate();
       }
       if (pending && more_rounds > 0) RefreshAccountPictures(more_rounds - 1, true);
@@ -400,6 +401,10 @@ void App::OpenAnotherWindow(InstanceAccount account) {
   RunInBackground([this, config, paths, number, account]() -> std::function<void()> {
     std::wstring error;
     const bool prepared = PrepareInstance(config, paths, number, &error, account);
+    if (prepared) {
+      const LauncherPaths window = InstancePaths(paths, number);
+      if (AssetRulesNeedApplying(paths, window)) ApplyAssetRules(paths, window);
+    }
     return [this, config, paths, number, prepared, error] {
       opening_window_ = false;
       if (!prepared) {

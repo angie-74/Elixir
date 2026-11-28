@@ -11,8 +11,10 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <set>
+#include <unordered_map>
 #include <string>
 #include <thread>
 #include <vector>
@@ -38,10 +40,11 @@
 #include "core/roblox_update.h"
 #include "core/update.h"
 #include "core/util.h"
+#include "core/asset_browser.h"
+#include "core/asset_packs.h"
 #include "core/mods.h"
 #include "core/notices.h"
 #include "core/shortcuts.h"
-#include "core/shaders.h"
 #include "core/i18n.h"
 #include "fflags/editor.h"
 #include "ui/accessibility.h"
@@ -66,10 +69,9 @@ enum class Page {
   kGlobalSettings,
   kMods,
   kShortcuts,
-  kActivity,
-  kShaders
+  kActivity
 };
-inline constexpr int kPageCount = 12;
+inline constexpr int kPageCount = 11;
 const std::wstring& PageTitle(Page page);
 const char* PageKey(Page page);
 bool PageFromKey(std::string_view key, Page* page);
@@ -132,6 +134,7 @@ struct AppOptions {
   bool launch_now = false;
   bool installed = false;
   HttpGetFunction web_get;
+  AssetFetchFunction asset_fetch;
   AppMode mode = AppMode::kLauncher;
   InstallEnvironment install_environment;
   std::wstring install_source;
@@ -190,7 +193,26 @@ class App final : public AccessibilityHost {
   bool fast_flags_dirty() const;
   const std::wstring& fast_flags_message() const { return fast_flags_.message; }
   void DeferForTest(std::function<void()> action) { Defer(std::move(action)); }
-  void ImportShaderForTest(const std::wstring& source) { ImportShaderFrom(source); }
+  void ShowAssetsForTest() {
+    assets_.tab = 1;
+    RefreshAssets(true);
+  }
+  void ShowPacksForTest() {
+    assets_.tab = 2;
+    RefreshPacks(true);
+  }
+  const std::vector<AssetPack>& asset_packs() const { return assets_.packs; }
+  void AddPackForTest(const std::wstring& file) {
+    AssetPack pack;
+    pack.id = "my-" + AssetPackIdFor(WideToUtf8(FileNameOf(file)));
+    pack.name = FileNameOf(file);
+    SetUpPack(std::move(pack), file);
+  }
+  bool assets_busy() const {
+    return assets_.loading || assets_.working || assets_.drawing || assets_.packs_loading;
+  }
+  const std::vector<AssetItem>& assets() const { return assets_.items; }
+  void ReplaceAssetForTest(const std::string& key, const std::wstring& file) { ReplaceAssetWith(key, file); }
   const std::string* PendingJoinForTest() const { return pending_join_ ? &pending_join_->request : nullptr; }
   void SetRuntimeRunningForTest(bool running) {
     runtime_.running = running;
@@ -400,9 +422,11 @@ class App final : public AccessibilityHost {
   float BuildAboutCredits(Ui& ui, float x, float y, float width);
   float BuildAboutLicenses(Ui& ui, float x, float y, float width);
   float BuildMods(Ui& ui, float x, float y, float width);
+  float BuildAssets(Ui& ui, float x, float y, float width);
+  float BuildPacks(Ui& ui, float x, float y, float width);
+  void DrawAssetPicture(Ui& ui, const D2D1_RECT_F& rect, std::size_t index, float radius);
   float BuildShortcuts(Ui& ui, float x, float y, float width);
   float BuildActivity(Ui& ui, float x, float y, float width);
-  float BuildShaders(Ui& ui, float x, float y, float width);
   float BuildFastFlags(Ui& ui, float x, float y, float width);
   float BuildGlobalSettings(Ui& ui, float x, float y, float width);
   void RefreshGlobalSettings();
@@ -559,20 +583,28 @@ class App final : public AccessibilityHost {
   float BuildRobloxVersions(Ui& ui, float x, float y, float width);
 
   void RefreshMods();
+  void RefreshAssets(bool force);
+  void RebuildAssetItems();
+  void QueueAssetThumbnails(const std::vector<std::size_t>& wanted);
+  const AssetItem* SelectedAsset() const;
+  void ChooseAssetReplacement();
+  void ReplaceAssetWith(const std::string& key, const std::wstring& file);
+  void PutBackSelectedAsset();
+  void OpenSelectedAsset();
+  void SaveSelectedAsset();
+  void ApplyAssetsNow();
+  void RefreshPacks(bool force);
+  void TogglePack(const std::string& id);
+  void SetUpPack(AssetPack pack, std::wstring rules_file);
+  void ChoosePackFile();
+  void RemovePack(const std::string& id);
+  void FinishAssetWork(const AssetApplyResult& result, const std::wstring& error);
   void ChooseCustomFont();
   void ApplyCustomFontFile(const std::wstring& font);
   void RemoveCustomFontMod();
   std::wstring ShortcutFolder(bool desktop) const;
   void RefreshShortcuts();
   void RefreshActivity();
-  void RefreshShaders();
-  void SaveShaders();
-  void ImportShaderFile();
-  void ImportShaderFrom(const std::wstring& source);
-  void ExportShaderAt(std::size_t index);
-  void RemoveShaderAt(std::size_t index);
-  void MoveShader(std::size_t index, int delta);
-  void ResetShaders();
   void UpdateActivityDetailsNow(bool force);
   void JoinActivityGame(std::size_t index, bool same_server);
   void RemoveActivityRow(std::size_t index);
@@ -693,6 +725,43 @@ class App final : public AccessibilityHost {
     int message_status = 4;
   };
   ModsView mods_;
+  struct PackGate {
+    std::mutex mutex;
+    bool applying = false;
+    bool skip = false;
+  };
+  struct AssetsView {
+    int tab = 0;
+    int filter = 0;
+    bool loading = false;
+    bool loaded = false;
+    bool missing = false;
+    float progress = 0.0f;
+    std::wstring error;
+    std::shared_ptr<AssetSnapshot> snapshot;
+    std::vector<AssetRecord> records;
+    std::vector<AssetItem> items;
+    std::vector<std::wstring> thumbnail_files;
+    std::unordered_map<std::wstring, int> thumbnails;
+    int limit = 120;
+    std::string selected;
+    bool drawing = false;
+    bool working = false;
+    bool pending = false;
+    bool applied_for_launch = false;
+    bool launch_after = false;
+    std::vector<AssetPack> listed_packs;
+    std::vector<AssetPack> packs;
+    bool packs_loading = false;
+    bool packs_loaded = false;
+    bool packs_list_failed = false;
+    bool signed_in = false;
+    std::string pack_working;
+    std::shared_ptr<PackGate> pack_gate;
+    float pack_progress = 0.0f;
+    std::wstring message;
+  };
+  AssetsView assets_;
   struct ShortcutsView {
     bool loading = false;
     bool loaded = false;
@@ -718,17 +787,6 @@ class App final : public AccessibilityHost {
     ListMotion motion;
   };
   ActivityView activity_;
-  struct ShadersView {
-    shaders::ShaderLibrary library;
-    std::vector<std::wstring> problems;
-    std::vector<std::wstring> recovered;
-    bool loaded = false;
-    bool loading = false;
-    bool working = false;
-    int open = -1;
-    std::wstring message;
-  };
-  ShadersView shaders_;
   int about_tab_ = 0;
   bool notices_loaded_ = false;
   std::vector<NoticeBlock> notices_;

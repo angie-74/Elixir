@@ -53,6 +53,18 @@ constexpr Credit kThanksCredits[] = {
 
 float App::BuildMods(Ui& ui, float x, float y, float width) {
   y = PageHeader(ui, x, y, width, T(L"Mods"), T(L"Replace Roblox’s textures, sounds and fonts with your own."));
+  const std::vector<std::wstring> tabs = {T(L"Mods folder"), T(L"Game assets"), T(L"Packs")};
+  assets_.tab = std::clamp(assets_.tab, 0, 2);
+  if (ui.Tabs(L"mods.tab", x, y, tabs, &assets_.tab, T(L"Mods"))) {
+    Defer([this] {
+      if (assets_.tab == 1) RefreshAssets(false);
+      if (assets_.tab == 2) RefreshPacks(false);
+      Invalidate();
+    });
+  }
+  y += 32.0f + 16.0f;
+  if (assets_.tab == 1) return BuildAssets(ui, x, y, width);
+  if (assets_.tab == 2) return BuildPacks(ui, x, y, width);
   const float cx = x + theme::kCardPadding;
   const float cw = width - 2.0f * theme::kCardPadding;
   D2D1_RECT_F control{};

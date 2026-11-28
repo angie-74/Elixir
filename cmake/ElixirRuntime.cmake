@@ -74,10 +74,6 @@ if(TARGET elixir_vulkan)
   target_link_libraries(elixir_runtime_core PUBLIC elixir_vulkan)
   target_link_libraries(elixir_runtime_core PRIVATE dxgi)
   target_compile_definitions(elixir_runtime_core PRIVATE ELIXIR_RUNTIME_HAS_VULKAN=1)
-  if(TARGET elixir_shader_chain)
-    target_link_libraries(elixir_runtime_core PUBLIC elixir_shader_chain)
-    target_compile_definitions(elixir_runtime_core PRIVATE ELIXIR_RUNTIME_HAS_SHADERS=1)
-  endif()
 endif()
 if(TARGET elixir_jnivm)
   target_sources(elixir_runtime_core PRIVATE
@@ -87,6 +83,7 @@ if(TARGET elixir_jnivm)
     src/elixir_runtime/kept_cookies.cc
     src/elixir_runtime/roblox_startup.cc
     src/elixir_runtime/sign_in_identity.cc
+    src/elixir_runtime/signed_in_assets.cc
     src/elixir_runtime/roblox_session_store.cc)
   target_link_libraries(elixir_runtime_core PUBLIC elixir_jnivm)
   target_compile_definitions(elixir_runtime_core PRIVATE ELIXIR_RUNTIME_HAS_JNI=1)
@@ -180,6 +177,7 @@ if(TARGET elixir_jnivm)
     "${ELIXIR_RUNTIME_TESTS}/account_use_test.cc"
     "${ELIXIR_RUNTIME_TESTS}/app_restart_test.cc"
     "${ELIXIR_RUNTIME_TESTS}/kept_cookies_test.cc"
-    "${ELIXIR_RUNTIME_TESTS}/sign_in_identity_test.cc")
+    "${ELIXIR_RUNTIME_TESTS}/sign_in_identity_test.cc"
+    "${ELIXIR_RUNTIME_TESTS}/signed_in_assets_test.cc")
   target_link_libraries(elixir_runtime_identity_test PRIVATE elixir_runtime_core)
 endif()

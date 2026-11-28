@@ -19,6 +19,8 @@ namespace elixir::launcher::ui {
 namespace {
 
 constexpr std::size_t kShownGames = 30;
+constexpr float kFace = 20.0f;
+constexpr float kSmallFace = 14.0f;
 constexpr ULONGLONG kDetailsEveryMs = 10 * 60 * 1000;
 constexpr ULONGLONG kDetailsRetryMs = 20 * 1000;
 
@@ -208,13 +210,23 @@ float App::BuildActivity(Ui& ui, float x, float y, float width) {
         {&T(L"Account"), account_name(game)},
     };
     const float column = std::floor(cw / 3.0f);
+    const SavedAccount* owner = ActivityAccount(game.user_id);
     float facts_height = 0.0f;
     for (std::size_t i = 0; i < std::size(facts); ++i) {
       const float fx = cx + column * static_cast<float>(i);
       const float fw = column - 12.0f;
       const std::wstring value = facts[i].value.empty() ? std::wstring(L"\x2014") : facts[i].value;
       float height = ui.Text(fx, cy, fw, *facts[i].label, TextStyle::kCaption, theme::kTextTertiary);
-      height += 2.0f + ui.Text(fx, cy + height + 2.0f, fw, value, TextStyle::kBody, theme::kText);
+      float indent = 0.0f;
+      if (i == 2 && owner != nullptr && !owner->picture_file.empty()) {
+        const float face_top = cy + height + 2.0f;
+        const D2D1_RECT_F face = D2D1::RectF(fx, face_top, fx + kFace, face_top + kFace);
+        ui.Fill(face, theme::White(0.08f), kFace / 2.0f);
+        ui.Image(face, owner->picture_file, true);
+        indent = kFace + 7.0f;
+      }
+      height += 2.0f + std::max(indent > 0.0f ? kFace : 0.0f,
+                                ui.Text(fx + indent, cy + height + 2.0f, fw - indent, value, TextStyle::kBody, theme::kText));
       ui.Label(D2D1::RectF(fx, cy, fx + fw, cy + height), *facts[i].label + L": " + value);
       facts_height = std::max(facts_height, height);
     }
@@ -294,8 +306,28 @@ float App::BuildActivity(Ui& ui, float x, float y, float width) {
           Joined({game.playing ? T(L"Playing now") : ActivityDay(game.last_played, now),
                   ActivityDuration(game.seconds), account_name(game)});
       ui.TextLine(D2D1::RectF(text_left, cy + 10.0f, text_right, cy + 31.0f), title, TextStyle::kBody, theme::kText);
-      ui.TextLine(D2D1::RectF(text_left, cy + 31.0f, text_right, cy + 50.0f), facts, TextStyle::kCaption,
-                  theme::kTextTertiary);
+      const SavedAccount* owner = ActivityAccount(game.user_id);
+      const std::wstring owner_name = account_name(game);
+      if (owner != nullptr && !owner->picture_file.empty() && !owner_name.empty()) {
+        const std::wstring before =
+            Joined({game.playing ? T(L"Playing now") : ActivityDay(game.last_played, now), ActivityDuration(game.seconds)});
+        const std::wstring lead = before.empty() ? std::wstring() : before + L" \x00B7";
+        const float room = std::max(0.0f, text_right - text_left - kSmallFace - 40.0f);
+        const float lead_width = lead.empty() ? 0.0f : std::min(room, std::ceil(ui.TextWidth(lead, TextStyle::kCaption)) + 5.0f);
+        if (!lead.empty()) {
+          ui.TextLine(D2D1::RectF(text_left, cy + 31.0f, text_left + lead_width, cy + 50.0f), lead, TextStyle::kCaption,
+                      theme::kTextTertiary);
+        }
+        const float face_left = text_left + lead_width;
+        const D2D1_RECT_F face = D2D1::RectF(face_left, cy + 33.5f, face_left + kSmallFace, cy + 33.5f + kSmallFace);
+        ui.Fill(face, theme::White(0.08f), kSmallFace / 2.0f);
+        ui.Image(face, owner->picture_file, true);
+        ui.TextLine(D2D1::RectF(face.right + 5.0f, cy + 31.0f, text_right, cy + 50.0f), owner_name, TextStyle::kCaption,
+                    theme::kTextTertiary);
+      } else {
+        ui.TextLine(D2D1::RectF(text_left, cy + 31.0f, text_right, cy + 50.0f), facts, TextStyle::kCaption,
+                    theme::kTextTertiary);
+      }
       ui.Label(D2D1::RectF(cx, cy, text_right, cy + kRowHeight), facts.empty() ? title : title + L", " + facts);
       const float button_top = cy + (kRowHeight - theme::kButtonHeight) / 2.0f;
       float bx = cx + cw - buttons;

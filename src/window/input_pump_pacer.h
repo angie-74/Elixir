@@ -33,6 +33,12 @@ class InputPumpPacer final {
 
   void Reset() { next_deadline_ns_ = 0; }
 
+  void RebaseAfterEarlyWake(uint64_t now_ns) {
+    if (interval_ns_ != 0) {
+      next_deadline_ns_ = AddSaturating(now_ns, interval_ns_);
+    }
+  }
+
  private:
   static uint64_t AddSaturating(uint64_t value, uint64_t increment) {
     const uint64_t maximum = std::numeric_limits<uint64_t>::max();

@@ -130,7 +130,6 @@ if(TARGET elixir_runtime_core)
       src/runtime/roblox_platform_web_symbols.cc
       src/elixir_runtime/experience_session.cc
       src/elixir_runtime/activity_journal.cc
-      src/elixir_runtime/dynamic_resolution.cc
       src/elixir_runtime/frame_times.cc
       src/elixir_runtime/discord_presence.cc)
     target_link_libraries(elixir_runtime_core PUBLIC elixir_roblox_experience elixir_discord_rpc)
@@ -187,7 +186,6 @@ if(BUILD_TESTING)
       target_sources(elixir_runtime_test PRIVATE
         tests/windows/runtime/link_joins_test.cc
         tests/windows/runtime/activity_journal_test.cc
-        tests/windows/runtime/dynamic_resolution_test.cc
         tests/windows/runtime/frame_times_test.cc
         tests/windows/runtime/discord_presence_test.cc
         tests/windows/runtime/stall_profiler_test.cc)

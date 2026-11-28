@@ -65,9 +65,6 @@
 #if defined(ELIXIR_RUNTIME_HAS_ANDROID)
 #include "android/android.h"
 #endif
-#if defined(ELIXIR_RUNTIME_HAS_SHADERS)
-#include "shaders/shader_chain.h"
-#endif
 
 #if defined(ELIXIR_RUNTIME_HAS_WINDOW)
 #include "elixir_runtime/game_session.h"
@@ -791,23 +788,9 @@ int RunElixirRuntime(const std::vector<std::string>& arguments) {
   const RenderScale render_scale = Normalized(
       RenderScale{static_cast<float>(options.resolution_scale.value_or(config.launcher.resolution_scale)),
                   static_cast<float>(1.0 - options.stretch.value_or(config.launcher.stretch))});
-  const int dynamic_resolution_fps =
-      options.dynamic_resolution.value_or(false) && options.upscale.value_or(false) ? options.target_fps.value_or(60) : 0;
-  const bool renders_smaller = (render_scale.smaller() || dynamic_resolution_fps > 0) && !config.config.headless();
+  const bool renders_smaller = render_scale.smaller() && !config.config.headless();
 #if defined(ELIXIR_RUNTIME_HAS_VULKAN)
   vulkan::SetPresentStretchWanted(renders_smaller);
-#if defined(ELIXIR_RUNTIME_HAS_SHADERS)
-  std::unique_ptr<shaders::ShaderService> shader_service;
-  if (!config.config.headless() && (!options.shaders_dir.empty() || options.upscale.value_or(false))) {
-    shaders::ChainSettings chain;
-    if (!options.shaders_dir.empty()) chain.folder = Absolute(options.shaders_dir);
-    chain.upscale = options.upscale.value_or(false);
-    chain.sharpness = static_cast<float>(options.sharpness.value_or(0.5));
-    shader_service = std::make_unique<shaders::ShaderService>(std::move(chain),
-                                                              [](const std::string& line) { Log(line); });
-    shader_service->Start();
-  }
-#endif
 #endif
   if (renders_smaller && RendersSmaller(render_scale.size)) {
     Log("resolution scale: games render at " + std::to_string(static_cast<int>(render_scale.size * 100.0f + 0.5f)) +
@@ -1048,7 +1031,6 @@ int RunElixirRuntime(const std::vector<std::string>& arguments) {
     experience_options.asset_folder_path = startup.asset_path;
     experience_options.dpi_scale = geometry.dpi_scale;
     experience_options.game_render_scale = renders_smaller ? render_scale : RenderScale{};
-    experience_options.dynamic_resolution_fps = renders_smaller ? dynamic_resolution_fps : 0;
     experience_options.touch_enabled = input.touch_enabled;
     experience_options.mouse_enabled = input.mouse_enabled;
     experience_options.keyboard_enabled = input.keyboard_enabled;

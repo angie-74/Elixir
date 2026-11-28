@@ -33,7 +33,6 @@ struct LauncherPaths {
   std::wstring bundle_dir;
   std::wstring accounts_dir;
   std::wstring activity_dir;
-  std::wstring shaders_dir;
 };
 
 void UseBuiltInPrograms(const std::wstring& program);
