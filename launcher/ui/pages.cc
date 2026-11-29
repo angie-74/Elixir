@@ -431,6 +431,12 @@ constexpr SearchEntry kSearchIndex[] = {
     {Page::kSettings, ELIXIR_TR(L"Language"), L"language locale translation english", L"settings.language"},
     {Page::kSettings, ELIXIR_TR(L"Resolution scale"), L"resolution scale render sharpness graphics quality", L"settings.scale"},
     {Page::kSettings, ELIXIR_TR(L"Stretch"), L"stretch stretched aspect ratio wide resolution", L"settings.stretch"},
+    {Page::kSettings, ELIXIR_TR(L"Lower FPS in the background"),
+     L"multi instance windows background unfocused fps frames limit alt accounts", L"settings.windows.fps"},
+    {Page::kSettings, ELIXIR_TR(L"Mute in the background"),
+     L"multi instance windows background unfocused mute sound audio volume", L"settings.windows.mute"},
+    {Page::kSettings, ELIXIR_TR(L"Memory limit"), L"multi instance windows memory ram limit limiter usage",
+     L"settings.windows.memory"},
     {Page::kSettings, ELIXIR_TR(L"Audio output device"), L"audio sound speakers headphones output device",
      L"settings.audio.default"},
     {Page::kSettings, ELIXIR_TR(L"Audio input device"), L"audio microphone voice chat input device",
@@ -733,6 +739,56 @@ float App::BuildSettings(Ui& ui, float x, float y, float width) {
     }
   }
   y = EndOptions(cy) + 24.0f;
+
+  y = SectionTitle(ui, x, y, width, T(L"Multi-instance"));
+  BeginOptions();
+  cy = y;
+  {
+    WindowSettings& windows = config_.windows;
+    const float toggle_width = ui.ToggleWidth();
+    const float both = 220.0f + 12.0f + toggle_width;
+    const auto changed = [this] {
+      windows_pending_ = runtime_.running;
+      SaveConfig();
+    };
+    cy = SettingRow(ui, cx, cy, cw, T(L"Lower FPS in the background"),
+                    T(L"Windows you’re not using draw fewer frames."), both, 32.0f, &control, true);
+    double fps = windows.background_fps;
+    if (ui.Slider(L"settings.windows.fps.value",
+                  D2D1::RectF(control.left, control.top, control.right - toggle_width - 12.0f, control.bottom), &fps,
+                  kBackgroundFpsLeast, kBackgroundFpsMost, kBackgroundFpsStep, T(L"Frames per second"),
+                  std::to_wstring(windows.background_fps), windows.background_fps_on, 48.0f)) {
+      windows.background_fps = BackgroundFpsOrDefault(std::lround(fps));
+      changed();
+    }
+    if (ui.Toggle(L"settings.windows.fps",
+                  D2D1::RectF(control.right - toggle_width, control.top, control.right, control.bottom),
+                  &windows.background_fps_on, T(L"Lower FPS in the background"))) {
+      changed();
+    }
+    cy = SettingRow(ui, cx, cy, cw, T(L"Mute in the background"), T(L"Windows you’re not using make no sound."),
+                    toggle_width, 32.0f, &control, false);
+    if (ui.Toggle(L"settings.windows.mute", control, &windows.background_mute, T(L"Mute in the background"))) changed();
+    const std::wstring memory_text = TF(L"{0} MB", std::to_wstring(windows.memory_limit_mb));
+    cy = SettingRow(ui, cx, cy, cw, T(L"Memory limit"),
+                    T(L"Each window keeps less in RAM, which can cause stutter."), both + 24.0f, 32.0f, &control, false);
+    double memory = windows.memory_limit_mb;
+    if (ui.Slider(L"settings.windows.memory.value",
+                  D2D1::RectF(control.left, control.top, control.right - toggle_width - 12.0f, control.bottom), &memory,
+                  kMemoryLimitLeastMb, kMemoryLimitMostMb, kMemoryLimitStepMb, T(L"Memory limit"), memory_text,
+                  windows.memory_limit_on,
+                  std::max(72.0f, std::ceil(ui.TextWidth(memory_text, TextStyle::kBody)) + 12.0f))) {
+      windows.memory_limit_mb = MemoryLimitOrDefault(std::lround(memory));
+      changed();
+    }
+    if (ui.Toggle(L"settings.windows.memory",
+                  D2D1::RectF(control.right - toggle_width, control.top, control.right, control.bottom),
+                  &windows.memory_limit_on, T(L"Memory limit"))) {
+      changed();
+    }
+  }
+  y = EndOptions(cy) + (windows_pending_ ? 16.0f : 24.0f);
+  if (windows_pending_) y = Banner(ui, x, y, width, 4, T(L"Changes show the next time Roblox starts."), L"") + 24.0f;
 
   y = SectionTitle(ui, x, y, width, T(L"Audio"));
   const auto audio_device_card = [&](float top, const std::wstring& id, std::wstring_view title,

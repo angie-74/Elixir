@@ -25,6 +25,7 @@
 #include <vector>
 
 #include "bionic/runtime.h"
+#include "elixir_runtime/background_window.h"
 #include "elixir_runtime/frame_times.h"
 #include "elixir_runtime/text.h"
 #include "elixir_runtime/host_log.h"
@@ -120,6 +121,7 @@ void OnVulkanPresent(VkResult result) {
   if (result == VK_SUCCESS || result == VK_SUBOPTIMAL_KHR) {
     mocktail::window::NoteVulkanPresent();
     NotePresentPacing();
+    PaceBackgroundFrame();
   } else if (result == VK_ERROR_OUT_OF_DATE_KHR) {
     mocktail::window::NoteVulkanSurfaceOutOfDate();
   }

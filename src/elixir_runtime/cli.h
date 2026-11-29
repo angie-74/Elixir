@@ -10,6 +10,8 @@
 #include <string_view>
 #include <vector>
 
+#include "elixir_runtime/window_limits.h"
+
 namespace elixir::runtime {
 
 enum ExitCode : int {
@@ -60,6 +62,9 @@ struct LaunchOptions {
   std::string renderer;
   std::string present_mode;
   int frame_rate_cap = 0;
+  int background_fps = 0;
+  std::optional<bool> background_mute;
+  int memory_limit_mb = 0;
   std::optional<double> resolution_scale;
   std::optional<double> stretch;
   std::optional<bool> controller;

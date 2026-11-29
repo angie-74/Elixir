@@ -9,6 +9,7 @@
 
 #include "graphics/vulkan/last_pass.h"
 #include "graphics/vulkan/vulkan_host_headers.h"
+#include "graphics/vulkan/weather.h"
 
 namespace elixir::vulkan {
 
@@ -46,7 +47,12 @@ namespace elixir::vulkan {
   X(CmdPushConstants)            \
   X(CmdSetViewport)              \
   X(CmdSetScissor)               \
-  X(CmdDraw)
+  X(CmdDraw)                     \
+  X(CreateBuffer)                \
+  X(DestroyBuffer)               \
+  X(GetBufferMemoryRequirements) \
+  X(BindBufferMemory)            \
+  X(MapMemory)
 
 struct PostVk {
 #define X(name) PFN_vk##name name = nullptr;
@@ -59,12 +65,19 @@ struct PostVk {
 inline constexpr VkFormat kPostFormat = VK_FORMAT_R16G16B16A16_SFLOAT;
 inline constexpr std::uint32_t kPostMostLevels = 8;
 inline constexpr std::uint32_t kPostSmallestLevel = 8;
+inline constexpr std::uint32_t kWeatherSlots = 32;
+inline constexpr std::uint32_t kPostMostJoinSets = 12;
 
 struct PostShared {
   VkDevice device = VK_NULL_HANDLE;
   bool history = false;
   bool bloom = false;
+  bool weather = false;
   VkSampler sampler = VK_NULL_HANDLE;
+  VkSampler nearest = VK_NULL_HANDLE;
+  VkBuffer values = VK_NULL_HANDLE;
+  VkDeviceMemory values_memory = VK_NULL_HANDLE;
+  unsigned char* values_at = nullptr;
   VkDescriptorSetLayout source_layout = VK_NULL_HANDLE;
   VkDescriptorSetLayout join_layout = VK_NULL_HANDLE;
   VkPipelineLayout layout = VK_NULL_HANDLE;
@@ -102,13 +115,17 @@ bool PostFormatFits(const VkFormatProperties& properties);
 VkExtent2D PostQuarterSize(VkExtent2D scene);
 std::vector<VkExtent2D> PostLevelSizes(VkExtent2D scene);
 
-bool MakePostShared(const PostVk& vk, VkDevice device, const ShaderLook& look, PostShared* shared, std::string* why);
+bool MakePostShared(const PostVk& vk, VkDevice device, const ShaderLook& look, bool weather,
+                    const VkPhysicalDeviceMemoryProperties& memory, PostShared* shared, std::string* why);
 void FreePostShared(const PostVk& vk, PostShared* shared);
 
 bool MakePostPictures(const PostVk& vk, const PostShared& shared, const VkPhysicalDeviceMemoryProperties& memory,
                       VkImageView scene, VkImageLayout scene_layout, VkExtent2D extent, PostPictures* pictures,
                       std::string* why);
 void FreePostPictures(const PostVk& vk, VkDevice device, PostPictures* pictures);
+
+bool MakeJoinSet(const PostVk& vk, const PostShared& shared, const PostPictures& pictures, int history,
+                 VkImageView depth, VkImageLayout depth_layout, VkDescriptorSet* set);
 
 void RecordPost(const PostVk& vk, const PostShared& shared, const PostPictures& pictures, const ShaderLook& look,
                 VkCommandBuffer commands, int history_target, bool history_kept, float kept);

@@ -141,6 +141,10 @@ INTERCEPTED = [
     'vkCmdDraw',
     'vkCmdDrawIndexed',
     'vkEndCommandBuffer',
+    'vkCreateRenderPass',
+    'vkCreateRenderPass2',
+    'vkCreateRenderPass2KHR',
+    'vkDestroyRenderPass',
 ]
 
 SAFE_SCALARS = {

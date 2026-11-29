@@ -2186,6 +2186,7 @@ void App::OnRuntimeExited(DWORD exit_code) {
   runtime_.in_game = false;
   runtime_.exited = true;
   sky_pending_ = false;
+  windows_pending_ = false;
   runtime_.exit_code = exit_code;
   DropPendingJoin();
   if (runtime_.ipc_pipe != nullptr) {

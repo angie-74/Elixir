@@ -2,14 +2,16 @@
 # Copyright 2026 Elixir Project Authors
 # Licensed under the Apache License, Version 2.0
 """Compiles the shaders in src/graphics/vulkan/post and writes them as word lists into
-src/graphics/vulkan/generated/post_shaders.inc.
+src/graphics/vulkan/generated/post_shaders.inc and weather_shaders.inc.
 
   python tools/gen_post_shaders.py --glslc <glslc.exe>
 
 They are the drawing steps Elixir adds after Roblox's own for bloom and motion blur: one that gathers the bright
 parts of the picture and mixes the picture with the frames before it (alone or both at once), a step that halves a
-picture and one that doubles it. The output is checked in, so a normal build needs neither this script nor a
-compiler.
+picture and one that doubles it. weather.frag is not a step of its own: it is the rain and snow that Elixir adds
+into Roblox's last step (see shader_graft.cc), once for rain and once for snow, each without the game's depth
+picture, with it, and with a many-sampled one. The output is checked in, so a normal build needs neither this
+script nor a compiler.
 """
 import argparse
 import io
@@ -27,6 +29,9 @@ SHADERS = [('kPostWhole', 'whole.vert', 'vertex', []),
            ('kPostBlend', 'gather.frag', 'fragment', ['-DGLOW=0', '-DTRAIL=1']),
            ('kPostBoth', 'gather.frag', 'fragment', ['-DGLOW=1', '-DTRAIL=1']),
            ('kPostDown', 'down.frag', 'fragment', []), ('kPostUp', 'up.frag', 'fragment', [])]
+WEATHER_OUTPUT = os.path.join(ROOT, 'src', 'graphics', 'vulkan', 'generated', 'weather_shaders.inc')
+WEATHER = [('kWeather%s%s' % (kind, depth), 'weather.frag', 'fragment', ['-DSNOW=%d' % snow, '-DDEPTH=%d' % mode])
+           for snow, kind in enumerate(('Rain', 'Snow')) for mode, depth in enumerate(('Alone', 'Depth', 'DepthMany'))]
 
 LEGAL = ('// Copyright 2026 Elixir Project Authors\n'
          '// Licensed under the Apache License, Version 2.0\n'
@@ -59,18 +64,19 @@ def main():
     options = parser.parse_args()
     if not options.glslc or not os.path.isfile(options.glslc):
         raise SystemExit('pass --glslc <path to the NDK\'s glslc.exe> (or set ELIXIR_GLSLC)')
-    lines = [LEGAL]
     with tempfile.TemporaryDirectory() as folder:
-        for constant, name, stage, defines in SHADERS:
-            words = compile_shader(options.glslc, name, stage, defines, folder)
-            lines.append('inline constexpr std::uint32_t %s[%d] = {' % (constant, len(words)))
-            for at in range(0, len(words), 8):
-                lines.append('    ' + ', '.join('0x%08Xu' % word for word in words[at:at + 8]) + ',')
-            lines.append('};')
-            lines.append('')
-            print('%s from %s: %d words' % (constant, name, len(words)))
-    io.open(OUTPUT, 'w', encoding='utf-8', newline='\n').write('\n'.join(lines))
-    print('wrote', os.path.relpath(OUTPUT, ROOT))
+        for output, shaders in ((OUTPUT, SHADERS), (WEATHER_OUTPUT, WEATHER)):
+            lines = [LEGAL.replace('post_shaders', os.path.splitext(os.path.basename(output))[0])]
+            for constant, name, stage, defines in shaders:
+                words = compile_shader(options.glslc, name, stage, defines, folder)
+                lines.append('inline constexpr std::uint32_t %s[%d] = {' % (constant, len(words)))
+                for at in range(0, len(words), 8):
+                    lines.append('    ' + ', '.join('0x%08Xu' % word for word in words[at:at + 8]) + ',')
+                lines.append('};')
+                lines.append('')
+                print('%s from %s: %d words' % (constant, name, len(words)))
+            io.open(output, 'w', encoding='utf-8', newline='\n').write('\n'.join(lines))
+            print('wrote', os.path.relpath(output, ROOT))
 
 
 if __name__ == '__main__':

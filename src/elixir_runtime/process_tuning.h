@@ -76,6 +76,9 @@ MmcssThreadRegistration RegisterCurrentThreadWithMmcss(MmcssTask task);
 
 TuningOutcome EnsureThreadStackGuarantee(unsigned long bytes, unsigned long* effective = nullptr);
 
+TuningOutcome ApplyMemoryLimit(int megabytes);
+std::uint64_t CurrentMemoryLimitBytes();
+
 }
 
 #endif

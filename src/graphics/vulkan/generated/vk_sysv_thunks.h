@@ -931,6 +931,9 @@ ELIXIR_SYSV VkResult elixir_vk_intercept_vkCreateImage(VkDevice device, const Vk
 ELIXIR_SYSV VkResult elixir_vk_intercept_vkCreateImageView(VkDevice device, const VkImageViewCreateInfo* pCreateInfo, const VkAllocationCallbacks* pAllocator, VkImageView* pView);
 ELIXIR_SYSV VkResult elixir_vk_intercept_vkCreateInstance(const VkInstanceCreateInfo* pCreateInfo, const VkAllocationCallbacks* pAllocator, VkInstance* pInstance);
 ELIXIR_SYSV VkResult elixir_vk_intercept_vkCreatePipelineLayout(VkDevice device, const VkPipelineLayoutCreateInfo* pCreateInfo, const VkAllocationCallbacks* pAllocator, VkPipelineLayout* pPipelineLayout);
+ELIXIR_SYSV VkResult elixir_vk_intercept_vkCreateRenderPass(VkDevice device, const VkRenderPassCreateInfo* pCreateInfo, const VkAllocationCallbacks* pAllocator, VkRenderPass* pRenderPass);
+ELIXIR_SYSV VkResult elixir_vk_intercept_vkCreateRenderPass2(VkDevice device, const VkRenderPassCreateInfo2* pCreateInfo, const VkAllocationCallbacks* pAllocator, VkRenderPass* pRenderPass);
+ELIXIR_SYSV VkResult elixir_vk_intercept_vkCreateRenderPass2KHR(VkDevice device, const VkRenderPassCreateInfo2* pCreateInfo, const VkAllocationCallbacks* pAllocator, VkRenderPass* pRenderPass);
 ELIXIR_SYSV VkResult elixir_vk_intercept_vkCreateShaderModule(VkDevice device, const VkShaderModuleCreateInfo* pCreateInfo, const VkAllocationCallbacks* pAllocator, VkShaderModule* pShaderModule);
 ELIXIR_SYSV VkResult elixir_vk_intercept_vkCreateSwapchainKHR(VkDevice device, const VkSwapchainCreateInfoKHR* pCreateInfo, const VkAllocationCallbacks* pAllocator, VkSwapchainKHR* pSwapchain);
 ELIXIR_SYSV void elixir_vk_intercept_vkDestroyBuffer(VkDevice device, VkBuffer buffer, const VkAllocationCallbacks* pAllocator);
@@ -947,6 +950,7 @@ ELIXIR_SYSV void elixir_vk_intercept_vkDestroyImageView(VkDevice device, VkImage
 ELIXIR_SYSV void elixir_vk_intercept_vkDestroyInstance(VkInstance instance, const VkAllocationCallbacks* pAllocator);
 ELIXIR_SYSV void elixir_vk_intercept_vkDestroyPipeline(VkDevice device, VkPipeline pipeline, const VkAllocationCallbacks* pAllocator);
 ELIXIR_SYSV void elixir_vk_intercept_vkDestroyPipelineLayout(VkDevice device, VkPipelineLayout pipelineLayout, const VkAllocationCallbacks* pAllocator);
+ELIXIR_SYSV void elixir_vk_intercept_vkDestroyRenderPass(VkDevice device, VkRenderPass renderPass, const VkAllocationCallbacks* pAllocator);
 ELIXIR_SYSV void elixir_vk_intercept_vkDestroyShaderModule(VkDevice device, VkShaderModule shaderModule, const VkAllocationCallbacks* pAllocator);
 ELIXIR_SYSV void elixir_vk_intercept_vkDestroySurfaceKHR(VkInstance instance, VkSurfaceKHR surface, const VkAllocationCallbacks* pAllocator);
 ELIXIR_SYSV VkResult elixir_vk_intercept_vkDeviceWaitIdle(VkDevice device);

@@ -8,55 +8,16 @@
 #include <cstring>
 #include <unordered_map>
 
+#include "graphics/vulkan/shader_graft.h"
+#include "graphics/vulkan/spirv_edit.h"
+
 namespace elixir::vulkan {
 
 namespace {
 
-constexpr std::uint32_t kMagic = 0x07230203u;
-constexpr std::uint32_t kLargestBound = 0x00400000u;
-
-enum : std::uint32_t {
-  kExtInstImport = 11,
-  kExtInst = 12,
-  kEntryPoint = 15,
-  kExecutionMode = 16,
-  kTypeVoid = 19,
-  kTypeInt = 21,
-  kTypeFloat = 22,
-  kTypeVector = 23,
-  kTypeStruct = 30,
-  kTypePointer = 32,
-  kTypeFunction = 33,
-  kConstant = 43,
-  kConstantComposite = 44,
-  kFunction = 54,
-  kFunctionEnd = 56,
-  kFunctionCall = 57,
-  kVariable = 59,
-  kLoad = 61,
-  kStore = 62,
-  kAccessChain = 65,
-  kDecorate = 71,
-  kVectorShuffle = 79,
-  kCompositeConstruct = 80,
-  kCompositeExtract = 81,
-  kCopyObject = 83,
-  kImageSampleImplicitLod = 87,
-  kFAdd = 129,
-  kFSub = 131,
-  kFMul = 133,
-  kFDiv = 136,
-  kVectorTimesScalar = 142,
-  kDot = 148,
-  kDPdx = 207,
-  kDPdy = 208,
-  kLabel = 248,
-  kReturn = 253,
-};
+using namespace spirv;
 
 enum : std::uint32_t { kFAbs = 4, kSqrt = 31, kFMax = 40, kFMin = 37, kFClamp = 43, kFMix = 46, kSmoothStep = 49, kLength = 66 };
-enum : std::uint32_t { kStoragePictures = 0, kStorageInput = 1, kStorageUniform = 2, kStorageOutput = 3 };
-enum : std::uint32_t { kDecorationBuiltIn = 11, kDecorationLocation = 30, kDecorationBinding = 33, kDecorationSet = 34 };
 
 constexpr std::uint32_t kModelFragment = 4;
 constexpr std::uint32_t kFirstTypeOp = 19;
@@ -293,83 +254,6 @@ bool Read(const std::uint32_t* words, std::size_t count, Parsed* out, std::strin
   return true;
 }
 
-class Writer {
- public:
-  Writer(std::vector<std::uint32_t>* words, std::uint32_t* next) : words_(words), next_(next) {}
-
-  void Put(std::uint32_t op, const std::vector<std::uint32_t>& operands) {
-    words_->push_back((static_cast<std::uint32_t>(operands.size() + 1) << 16) | op);
-    words_->insert(words_->end(), operands.begin(), operands.end());
-  }
-
-  std::uint32_t Value(std::uint32_t op, std::uint32_t type, const std::vector<std::uint32_t>& operands) {
-    const std::uint32_t id = (*next_)++;
-    std::vector<std::uint32_t> all{type, id};
-    all.insert(all.end(), operands.begin(), operands.end());
-    Put(op, all);
-    return id;
-  }
-
-  std::uint32_t Ext(std::uint32_t type, std::uint32_t set, std::uint32_t function,
-                    const std::vector<std::uint32_t>& operands) {
-    std::vector<std::uint32_t> all{set, function};
-    all.insert(all.end(), operands.begin(), operands.end());
-    return Value(kExtInst, type, all);
-  }
-
- private:
-  std::vector<std::uint32_t>* words_;
-  std::uint32_t* next_;
-};
-
-class Globals {
- public:
-  Globals(std::uint32_t* next, std::uint32_t float_type) : writer_(&words_, next), next_(next), float_type_(float_type) {}
-
-  std::uint32_t Type(std::uint32_t op, const std::vector<std::uint32_t>& operands) {
-    const std::uint32_t id = (*next_)++;
-    std::vector<std::uint32_t> all{id};
-    all.insert(all.end(), operands.begin(), operands.end());
-    writer_.Put(op, all);
-    return id;
-  }
-
-  std::uint32_t Float(float value) {
-    std::uint32_t bits = 0;
-    std::memcpy(&bits, &value, sizeof(bits));
-    const auto known = floats_.find(bits);
-    if (known != floats_.end()) return known->second;
-    const std::uint32_t id = writer_.Value(kConstant, float_type_, {bits});
-    floats_[bits] = id;
-    return id;
-  }
-
-  std::uint32_t Whole(std::uint32_t int_type, std::uint32_t value) {
-    return writer_.Value(kConstant, int_type, {value});
-  }
-
-  std::uint32_t Vec(std::uint32_t type, const std::vector<float>& values) {
-    std::vector<std::uint32_t> parts;
-    for (const float value : values) parts.push_back(Float(value));
-    return writer_.Value(kConstantComposite, type, parts);
-  }
-
-  std::uint32_t Picture(std::uint32_t pointer) {
-    const std::uint32_t id = (*next_)++;
-    writer_.Put(kVariable, {pointer, id, kStoragePictures});
-    return id;
-  }
-
-  const std::vector<std::uint32_t>& words() const { return words_; }
-
- private:
-  std::vector<std::uint32_t> words_;
-  Writer writer_;
-  std::uint32_t* next_;
-  std::uint32_t float_type_;
-  std::unordered_map<std::uint32_t, std::uint32_t> floats_;
-};
-
 std::uint32_t SharpenStep(Writer& body, Globals& globals, const Parsed& parsed, const ShaderLook& look,
                           std::uint32_t image, std::uint32_t original, std::uint32_t vec3, std::uint32_t luma) {
   const std::uint32_t float_type = parsed.float_type;
@@ -451,7 +335,8 @@ bool EditLastPass(const std::uint32_t* words, std::size_t count, const ShaderLoo
   if (edited == nullptr) return Fail(why, "there is nowhere to put the result");
   const bool wants_history = join.history && look.motion_blur > 0.0f;
   const bool wants_bloom = join.bloom && look.bloom > 0.0f;
-  if (!look.Plain() && !wants_history && !wants_bloom) return Fail(why, "no shader is switched on");
+  const bool wants_weather = join.Weather();
+  if (!look.Plain() && !wants_history && !wants_bloom && !wants_weather) return Fail(why, "no shader is switched on");
   Parsed parsed;
   if (!Read(words, count, &parsed, why)) return false;
 
@@ -465,13 +350,16 @@ bool EditLastPass(const std::uint32_t* words, std::size_t count, const ShaderLoo
                   parsed.coordinate != 0 && parsed.block != 0 && parsed.vec[2] != 0;
   made.motion_blur = wants_history && joins;
   made.bloom = wants_bloom && joins;
-  if ((wants_history || wants_bloom) && !made.motion_blur && !made.bloom) {
+  made.weather = wants_weather && joins && shape.whole_view && parsed.block != 0 && parsed.vec[2] != 0;
+  if ((wants_history || wants_bloom || wants_weather) && !joins) {
     return Fail(why, "it does not read its picture the way Elixir knows");
   }
+  if (wants_weather && !made.weather) return Fail(why, "it does not finish a whole view the way Elixir knows");
   if (!made.Any()) return Fail(why, "it does not read or write its picture the way Elixir knows");
 
   std::uint32_t next = parsed.bound;
   Globals globals(&next, parsed.float_type);
+  if (parsed.first_type != 0) globals.Know(words, parsed.first_type, parsed.first_function);
   const std::uint32_t float_type = parsed.float_type;
   const std::uint32_t vec2 = parsed.vec[2];
   const std::uint32_t vec4 = parsed.vec[4];
@@ -490,10 +378,22 @@ bool EditLastPass(const std::uint32_t* words, std::size_t count, const ShaderLoo
   };
   const std::uint32_t history_picture = made.motion_blur ? picture(kJoinHistoryBinding) : 0;
   const std::uint32_t bloom_picture = made.bloom ? picture(kJoinBloomBinding) : 0;
+  GraftedShader weather;
+  if (made.weather) {
+    if (!GraftShader(join.weather, join.weather_words, parsed.version, parsed.ext, join.set, &globals, &weather, why)) {
+      return false;
+    }
+    const std::uint32_t given[3] = {vec4, vec2, vec2};
+    bool fits = weather.inputs[0] != 0 && weather.outputs[0] != 0 && weather.output_types[0] == vec4 &&
+                weather.inputs[3] == 0 && weather.outputs[1] == 0;
+    for (int i = 0; i < 3; ++i) fits = fits && (weather.inputs[i] == 0 || weather.input_types[i] == given[i]);
+    if (!fits) return Fail(why, "Elixir's own shader code takes other values than the last step gives it");
+    decorations.insert(decorations.end(), weather.annotations.begin(), weather.annotations.end());
+  }
 
   std::vector<std::uint32_t> inside;
   std::uint32_t original = 0;
-  if (made.sharpen || made.motion_blur || made.bloom) {
+  if (made.sharpen || made.motion_blur || made.bloom || made.weather) {
     Writer body(&inside, &next);
     const std::uint32_t at = parsed.coordinate_load;
     const std::uint32_t result = words[parsed.sample_at + 2];
@@ -527,6 +427,25 @@ bool EditLastPass(const std::uint32_t* words, std::size_t count, const ShaderLoo
       const std::uint32_t b = body.Value(kCompositeExtract, float_type, {lit, 2});
       const std::uint32_t a = body.Value(kCompositeExtract, float_type, {current, 3});
       current = body.Value(kCompositeConstruct, vec4, {r, g, b, a});
+    }
+    if (made.weather) {
+      const std::uint32_t int_type = parsed.int_type != 0 ? parsed.int_type : globals.Type(kTypeInt, {32, 1});
+      const std::uint32_t pointer = parsed.uniform_vec4_pointer != 0
+                                        ? parsed.uniform_vec4_pointer
+                                        : globals.Type(kTypePointer, {kStorageUniform, vec4});
+      const std::uint32_t first = globals.Whole(int_type, 0);
+      const std::uint32_t second = globals.Whole(int_type, 1);
+      const std::uint32_t least2 = globals.Vec(vec2, {0.0001f, 0.0001f});
+      const std::uint32_t place = body.Value(kAccessChain, pointer, {parsed.block, first, second});
+      const std::uint32_t values = body.Value(kLoad, vec4, {place});
+      const std::uint32_t scale =
+          body.Ext(vec2, parsed.ext, kFMax, {body.Value(kVectorShuffle, vec2, {values, values, 0, 1}), least2});
+      const std::uint32_t screen = body.Value(kFDiv, vec2, {at, scale});
+      body.Put(kStore, {weather.inputs[0], current});
+      if (weather.inputs[1] != 0) body.Put(kStore, {weather.inputs[1], at});
+      if (weather.inputs[2] != 0) body.Put(kStore, {weather.inputs[2], screen});
+      body.Value(kFunctionCall, parsed.void_type, {weather.entry});
+      current = body.Value(kLoad, vec4, {weather.outputs[0]});
     }
     body.Put(kCopyObject, {vec4, result, current});
   }
@@ -614,7 +533,8 @@ bool EditLastPass(const std::uint32_t* words, std::size_t count, const ShaderLoo
   }
 
   std::vector<std::uint32_t> out;
-  out.reserve(count + decorations.size() + globals.words().size() + inside.size() + wrapper.size());
+  out.reserve(count + decorations.size() + globals.words().size() + inside.size() + wrapper.size() +
+              weather.functions.size());
   if (decorations.empty()) {
     out.insert(out.end(), words, words + parsed.first_function);
   } else {
@@ -638,6 +558,7 @@ bool EditLastPass(const std::uint32_t* words, std::size_t count, const ShaderLoo
     out.insert(out.end(), words + parsed.first_function, words + count);
   }
   out.insert(out.end(), wrapper.begin(), wrapper.end());
+  out.insert(out.end(), weather.functions.begin(), weather.functions.end());
   if (next > kLargestBound) return Fail(why, "its id bound is out of range");
   out[3] = next;
   *edited = std::move(out);

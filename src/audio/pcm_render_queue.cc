@@ -14,10 +14,16 @@ namespace {
 
 constexpr std::size_t kMaximumPullBuffersPerRequest = 32;
 
+std::atomic<bool> g_output_muted{false};
+
 }
 
+void SetOutputMuted(bool muted) { g_output_muted.store(muted, std::memory_order_relaxed); }
+
+bool OutputMuted() { return g_output_muted.load(std::memory_order_relaxed); }
+
 PcmRenderQueue::PcmRenderQueue(const PcmSpec& source_spec)
-    : source_spec_(source_spec), source_frame_bytes_(BytesPerFrame(source_spec)) {
+    : source_spec_(source_spec), source_frame_bytes_(BytesPerFrame(source_spec)), level_(OutputMuted() ? 0.0F : 1.0F) {
   pending_releases_.reserve(64);
 }
 
@@ -238,7 +244,13 @@ std::size_t PcmRenderQueue::Render(void* output, std::size_t frames) {
     }
     auto* bytes = static_cast<std::uint8_t*>(output);
     const std::size_t frame_bytes = BytesPerFrame(output_layout_);
-    const float gain = gain_.load(std::memory_order_relaxed);
+    const float wanted = OutputMuted() ? 0.0F : 1.0F;
+    if (level_ != wanted) {
+      const float rate = static_cast<float>(output_layout_.sample_rate_hz > 0 ? output_layout_.sample_rate_hz : 48000);
+      const float step = static_cast<float>(frames) / (kOutputFadeSeconds * rate);
+      level_ = wanted > level_ ? std::min(wanted, level_ + step) : std::max(wanted, level_ - step);
+    }
+    const float gain = gain_.load(std::memory_order_relaxed) * level_;
     for (;;) {
       const bool drain = flushed_ && entries_.empty();
       produced += converter_.Pull(bytes + produced * frame_bytes, frames - produced, gain, drain);

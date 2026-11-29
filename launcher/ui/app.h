@@ -699,6 +699,7 @@ class App final : public AccessibilityHost {
   static constexpr wchar_t kLanguageControl[] = L"settings.language";
   static constexpr wchar_t kSkyControl[] = L"mods.sky";
   bool sky_pending_ = false;
+  bool windows_pending_ = false;
   static constexpr wchar_t kInstanceAccountControl[] = L"bar.window";
   static constexpr wchar_t kPlayAccountControl[] = L"bar.play";
   static constexpr std::array<const wchar_t*, 4> kTextSizes{ELIXIR_TR(L"Medium"), ELIXIR_TR(L"Large"),

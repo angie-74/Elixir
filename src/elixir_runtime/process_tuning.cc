@@ -227,4 +227,51 @@ TuningOutcome EnsureThreadStackGuarantee(unsigned long bytes, unsigned long* eff
   return outcome;
 }
 
+TuningOutcome ApplyMemoryLimit(int megabytes) {
+  TuningOutcome outcome;
+  const HANDLE process = GetCurrentProcess();
+  SIZE_T least = 0, most = 0;
+  DWORD flags = 0;
+  if (!GetProcessWorkingSetSizeEx(process, &least, &most, &flags)) {
+    outcome.detail = "memory limit: GetProcessWorkingSetSizeEx failed: " + WindowsError(GetLastError());
+    return outcome;
+  }
+  if (megabytes <= 0) {
+    if ((flags & QUOTA_LIMITS_HARDWS_MAX_ENABLE) == 0) {
+      outcome.detail = "memory limit: none";
+      return outcome;
+    }
+    const DWORD free_again = QUOTA_LIMITS_HARDWS_MAX_DISABLE |
+                             ((flags & QUOTA_LIMITS_HARDWS_MIN_ENABLE) != 0 ? QUOTA_LIMITS_HARDWS_MIN_ENABLE
+                                                                           : QUOTA_LIMITS_HARDWS_MIN_DISABLE);
+    if (!SetProcessWorkingSetSizeEx(process, least, most, free_again)) {
+      outcome.detail = "memory limit: could not be taken off: " + WindowsError(GetLastError());
+      return outcome;
+    }
+    outcome.applied = true;
+    outcome.detail = "memory limit: taken off";
+    return outcome;
+  }
+  const int bounded = megabytes < kMemoryLimitLeastMb ? kMemoryLimitLeastMb
+                                                      : (megabytes > kMemoryLimitMostMb ? kMemoryLimitMostMb : megabytes);
+  const SIZE_T limit = static_cast<SIZE_T>(bounded) * 1024 * 1024;
+  const SIZE_T floor = least < limit / 2 ? least : limit / 2;
+  if (!SetProcessWorkingSetSizeEx(process, floor, limit, QUOTA_LIMITS_HARDWS_MIN_DISABLE | QUOTA_LIMITS_HARDWS_MAX_ENABLE)) {
+    outcome.detail = "memory limit: Windows did not take " + std::to_string(bounded) + " MB: " +
+                     WindowsError(GetLastError());
+    return outcome;
+  }
+  outcome.applied = CurrentMemoryLimitBytes() == limit;
+  outcome.detail = "memory limit: Windows keeps this window's RAM under " + std::to_string(bounded) +
+                   " MB and moves the rest to disk" + (outcome.applied ? "" : " (not confirmed)");
+  return outcome;
+}
+
+std::uint64_t CurrentMemoryLimitBytes() {
+  SIZE_T least = 0, most = 0;
+  DWORD flags = 0;
+  if (!GetProcessWorkingSetSizeEx(GetCurrentProcess(), &least, &most, &flags)) return 0;
+  return (flags & QUOTA_LIMITS_HARDWS_MAX_ENABLE) != 0 ? static_cast<std::uint64_t>(most) : 0;
+}
+
 }

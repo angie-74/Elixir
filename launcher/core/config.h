@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "core/json.h"
+#include "elixir_runtime/window_limits.h"
 #include "graphics/shader_names.h"
 
 namespace elixir::launcher {
@@ -84,6 +85,17 @@ inline ShaderStrengths ShaderStrengthsOf(const ModSettings& mods) {
   return strengths;
 }
 
+struct WindowSettings {
+  bool background_fps_on = false;
+  int background_fps = kBackgroundFpsDefault;
+  bool background_mute = false;
+  bool memory_limit_on = false;
+  int memory_limit_mb = kMemoryLimitDefaultMb;
+};
+
+int BackgroundFpsOrDefault(std::int64_t fps);
+int MemoryLimitOrDefault(std::int64_t megabytes);
+
 struct InstalledApp {
   std::string package;
   std::int64_t version_code = 0;
@@ -113,6 +125,7 @@ struct LauncherConfig {
   UpdateSettings updates;
   IntegrationSettings integrations;
   ModSettings mods;
+  WindowSettings windows;
   RobloxSourceSettings roblox;
   InstalledApp installed;
   std::string last_page = "home";

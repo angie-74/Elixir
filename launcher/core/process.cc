@@ -313,6 +313,14 @@ std::vector<std::wstring> BuildRuntimeArguments(const LauncherConfig& config, co
   if (IsKnownSkyName(config.mods.sky)) args.insert(args.end(), {L"--sky", Utf8ToWide(config.mods.sky)});
   const std::string shaders = ShaderSpec(ShaderStrengthsOf(config.mods));
   if (!shaders.empty()) args.insert(args.end(), {L"--shaders", Utf8ToWide(shaders)});
+  if (config.windows.background_fps_on) {
+    args.insert(args.end(),
+                {L"--background-fps", std::to_wstring(BackgroundFpsOrDefault(config.windows.background_fps))});
+  }
+  if (config.windows.background_mute) args.insert(args.end(), {L"--background-mute", L"on"});
+  if (config.windows.memory_limit_on) {
+    args.insert(args.end(), {L"--memory-limit", std::to_wstring(MemoryLimitOrDefault(config.windows.memory_limit_mb))});
+  }
   const IntegrationSettings& integrations = config.integrations;
   if (integrations.discord_rich_presence && IsDiscordApplicationId(DiscordApplicationId())) {
     args.insert(args.end(), {L"--discord", Utf8ToWide(std::string(DiscordApplicationId())), L"--discord-game",

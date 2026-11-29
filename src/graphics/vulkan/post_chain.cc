@@ -226,8 +226,8 @@ VkResult MakeSet(const PostVk& vk, const PostShared& shared, VkDescriptorPool po
 }
 
 void WritePicture(const PostVk& vk, const PostShared& shared, VkDescriptorSet set, std::uint32_t binding,
-                  VkImageView view, VkImageLayout layout) {
-  const VkDescriptorImageInfo picture{shared.sampler, view, layout};
+                  VkImageView view, VkImageLayout layout, bool nearest = false) {
+  const VkDescriptorImageInfo picture{nearest ? shared.nearest : shared.sampler, view, layout};
   VkWriteDescriptorSet write{};
   write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
   write.dstSet = set;
@@ -305,7 +305,8 @@ std::vector<VkExtent2D> PostLevelSizes(VkExtent2D scene) {
   return sizes;
 }
 
-bool MakePostShared(const PostVk& vk, VkDevice device, const ShaderLook& look, PostShared* shared, std::string* why) {
+bool MakePostShared(const PostVk& vk, VkDevice device, const ShaderLook& look, bool weather,
+                    const VkPhysicalDeviceMemoryProperties& memory, PostShared* shared, std::string* why) {
   *shared = PostShared();
   if (!vk.Whole() || device == VK_NULL_HANDLE) {
     if (why != nullptr) *why = "the graphics driver lacks a call they need";
@@ -314,7 +315,8 @@ bool MakePostShared(const PostVk& vk, VkDevice device, const ShaderLook& look, P
   shared->device = device;
   shared->history = look.motion_blur > 0.0f;
   shared->bloom = look.bloom > 0.0f;
-  if (!shared->history && !shared->bloom) {
+  shared->weather = weather;
+  if (!shared->history && !shared->bloom && !shared->weather) {
     if (why != nullptr) *why = "neither is switched on";
     return false;
   }
@@ -335,6 +337,38 @@ bool MakePostShared(const PostVk& vk, VkDevice device, const ShaderLook& look, P
   sampler.maxLod = 0.25f;
   VkResult result = vk.CreateSampler(device, &sampler, nullptr, &shared->sampler);
   if (result != VK_SUCCESS) return failed("a sampler", result);
+  if (shared->weather) {
+    sampler.magFilter = VK_FILTER_NEAREST;
+    sampler.minFilter = VK_FILTER_NEAREST;
+    sampler.maxLod = 0.0f;
+    result = vk.CreateSampler(device, &sampler, nullptr, &shared->nearest);
+    if (result != VK_SUCCESS) return failed("a sampler", result);
+    VkBufferCreateInfo buffer{};
+    buffer.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
+    buffer.size = static_cast<VkDeviceSize>(kWeatherSlots) * kWeatherBytes;
+    buffer.usage = VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT;
+    buffer.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+    result = vk.CreateBuffer(device, &buffer, nullptr, &shared->values);
+    if (result != VK_SUCCESS) return failed("a buffer", result);
+    VkMemoryRequirements needs{};
+    vk.GetBufferMemoryRequirements(device, shared->values, &needs);
+    VkMemoryAllocateInfo allocate{};
+    allocate.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
+    allocate.allocationSize = needs.size;
+    if (!FindMemory(memory, needs.memoryTypeBits,
+                    VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
+                    &allocate.memoryTypeIndex)) {
+      return failed("memory the processor can write to", VK_ERROR_FEATURE_NOT_PRESENT);
+    }
+    result = vk.AllocateMemory(device, &allocate, nullptr, &shared->values_memory);
+    if (result != VK_SUCCESS) return failed("memory for the weather's values", result);
+    result = vk.BindBufferMemory(device, shared->values, shared->values_memory, 0);
+    if (result != VK_SUCCESS) return failed("a buffer with memory", result);
+    void* at = nullptr;
+    result = vk.MapMemory(device, shared->values_memory, 0, VK_WHOLE_SIZE, 0, &at);
+    if (result != VK_SUCCESS || at == nullptr) return failed("a way to write the weather's values", result);
+    shared->values_at = static_cast<unsigned char*>(at);
+  }
 
   const VkDescriptorSetLayoutBinding source{0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1,
                                             VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
@@ -344,7 +378,7 @@ bool MakePostShared(const PostVk& vk, VkDevice device, const ShaderLook& look, P
   set.pBindings = &source;
   result = vk.CreateDescriptorSetLayout(device, &set, nullptr, &shared->source_layout);
   if (result != VK_SUCCESS) return failed("a set layout", result);
-  VkDescriptorSetLayoutBinding joined[2] = {};
+  VkDescriptorSetLayoutBinding joined[4] = {};
   std::uint32_t joined_count = 0;
   if (shared->history) {
     joined[joined_count++] = VkDescriptorSetLayoutBinding{kJoinHistoryBinding, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
@@ -353,6 +387,13 @@ bool MakePostShared(const PostVk& vk, VkDevice device, const ShaderLook& look, P
   if (shared->bloom) {
     joined[joined_count++] = VkDescriptorSetLayoutBinding{kJoinBloomBinding, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
                                                           1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
+  }
+  if (shared->weather) {
+    joined[joined_count++] = VkDescriptorSetLayoutBinding{kJoinDepthBinding, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+                                                          1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
+    joined[joined_count++] = VkDescriptorSetLayoutBinding{kJoinWeatherBinding,
+                                                          VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, 1,
+                                                          VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
   }
   set.bindingCount = joined_count;
   set.pBindings = joined;
@@ -379,6 +420,7 @@ bool MakePostShared(const PostVk& vk, VkDevice device, const ShaderLook& look, P
     result = MakePass(vk, device, false, 2, &shared->both_pass);
     if (result != VK_SUCCESS) return failed("a render pass", result);
   }
+  if (!shared->history && !shared->bloom) return true;
 
   for (std::size_t i = 0; i < std::size(kCodes); ++i) {
     VkShaderModuleCreateInfo module{};
@@ -424,6 +466,9 @@ void FreePostShared(const PostVk& vk, PostShared* shared) {
     if (shared->join_layout != VK_NULL_HANDLE) vk.DestroyDescriptorSetLayout(device, shared->join_layout, nullptr);
     if (shared->source_layout != VK_NULL_HANDLE) vk.DestroyDescriptorSetLayout(device, shared->source_layout, nullptr);
     if (shared->sampler != VK_NULL_HANDLE) vk.DestroySampler(device, shared->sampler, nullptr);
+    if (shared->nearest != VK_NULL_HANDLE) vk.DestroySampler(device, shared->nearest, nullptr);
+    if (shared->values != VK_NULL_HANDLE) vk.DestroyBuffer(device, shared->values, nullptr);
+    if (shared->values_memory != VK_NULL_HANDLE) vk.FreeMemory(device, shared->values_memory, nullptr);
   }
   *shared = PostShared();
 }
@@ -448,13 +493,14 @@ bool MakePostPictures(const PostVk& vk, const PostShared& shared, const VkPhysic
     return Fail(why, what, result);
   };
 
-  const VkDescriptorPoolSize pool_size{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
-                                       static_cast<std::uint32_t>(sizes.size()) + 7};
+  const VkDescriptorPoolSize pool_sizes[2] = {
+      {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, static_cast<std::uint32_t>(sizes.size()) + 3 + 3 * kPostMostJoinSets},
+      {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, kPostMostJoinSets}};
   VkDescriptorPoolCreateInfo pool{};
   pool.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
-  pool.maxSets = static_cast<std::uint32_t>(sizes.size()) + 5;
-  pool.poolSizeCount = 1;
-  pool.pPoolSizes = &pool_size;
+  pool.maxSets = static_cast<std::uint32_t>(sizes.size()) + 3 + kPostMostJoinSets;
+  pool.poolSizeCount = shared.weather ? 2 : 1;
+  pool.pPoolSizes = pool_sizes;
   VkResult result = vk.CreateDescriptorPool(shared.device, &pool, nullptr, &pictures->pool);
   if (result != VK_SUCCESS) return failed("a place for its sets", result);
 
@@ -502,17 +548,38 @@ bool MakePostPictures(const PostVk& vk, const PostShared& shared, const VkPhysic
       pictures->joins[1] = pictures->joins[0];
       break;
     }
-    result = MakeSet(vk, shared, pictures->pool, shared.join_layout, &pictures->joins[i]);
-    if (result != VK_SUCCESS) return failed("a set", result);
-    if (shared.history) {
-      WritePicture(vk, shared, pictures->joins[i], kJoinHistoryBinding, pictures->history[i].view,
-                   VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-    }
-    if (shared.bloom) {
-      WritePicture(vk, shared, pictures->joins[i], kJoinBloomBinding, pictures->levels[1].view,
-                   VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    if (!MakeJoinSet(vk, shared, *pictures, i, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_UNDEFINED, &pictures->joins[i])) {
+      return failed("a set", VK_ERROR_OUT_OF_POOL_MEMORY);
     }
   }
+  return true;
+}
+
+bool MakeJoinSet(const PostVk& vk, const PostShared& shared, const PostPictures& pictures, int history,
+                 VkImageView depth, VkImageLayout depth_layout, VkDescriptorSet* set) {
+  if (set == nullptr || pictures.pool == VK_NULL_HANDLE || shared.join_layout == VK_NULL_HANDLE) return false;
+  VkDescriptorSet made = VK_NULL_HANDLE;
+  if (MakeSet(vk, shared, pictures.pool, shared.join_layout, &made) != VK_SUCCESS || made == VK_NULL_HANDLE) return false;
+  if (shared.history && (history == 0 || history == 1) && pictures.history[history].view != VK_NULL_HANDLE) {
+    WritePicture(vk, shared, made, kJoinHistoryBinding, pictures.history[history].view,
+                 VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+  }
+  if (shared.bloom && pictures.levels.size() >= 2) {
+    WritePicture(vk, shared, made, kJoinBloomBinding, pictures.levels[1].view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+  }
+  if (shared.weather) {
+    if (depth != VK_NULL_HANDLE) WritePicture(vk, shared, made, kJoinDepthBinding, depth, depth_layout, true);
+    const VkDescriptorBufferInfo values{shared.values, 0, kWeatherBytes};
+    VkWriteDescriptorSet write{};
+    write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+    write.dstSet = made;
+    write.dstBinding = kJoinWeatherBinding;
+    write.descriptorCount = 1;
+    write.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC;
+    write.pBufferInfo = &values;
+    vk.UpdateDescriptorSets(shared.device, 1, &write, 0, nullptr);
+  }
+  *set = made;
   return true;
 }
 

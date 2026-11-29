@@ -14,6 +14,8 @@ add_library(elixir_vulkan STATIC
   "${ELIXIR_VULKAN_SRC}/texture_override.cc"
   "${ELIXIR_VULKAN_SRC}/shader_pack.cc"
   "${ELIXIR_VULKAN_SRC}/last_pass.cc"
+  "${ELIXIR_VULKAN_SRC}/shader_graft.cc"
+  "${ELIXIR_VULKAN_SRC}/weather.cc"
   "${ELIXIR_VULKAN_SRC}/post_chain.cc"
   "${ELIXIR_VULKAN_SRC}/sky_maps.cc"
   "${ELIXIR_VULKAN_SRC}/sky_shaders.cc"
@@ -47,7 +49,8 @@ if(BUILD_TESTING)
     "${ELIXIR_VULKAN_TESTS}/vulkan_extension_policy_test.cc"
     "${ELIXIR_VULKAN_TESTS}/vulkan_present_scaling_test.cc"
     "${ELIXIR_VULKAN_TESTS}/vulkan_sky_shaders_test.cc"
-    "${ELIXIR_VULKAN_TESTS}/vulkan_last_pass_test.cc")
+    "${ELIXIR_VULKAN_TESTS}/vulkan_last_pass_test.cc"
+    "${ELIXIR_VULKAN_TESTS}/vulkan_weather_test.cc")
   target_link_libraries(elixir_vulkan_unit_test PRIVATE elixir_vulkan)
 
   elixir_gtest(elixir_sky_render_test

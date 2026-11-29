@@ -37,12 +37,17 @@ struct LastPassJoin {
   std::uint32_t set = 0;
   bool history = false;
   bool bloom = false;
+  const std::uint32_t* weather = nullptr;
+  std::size_t weather_words = 0;
 
-  bool Any() const { return history || bloom; }
+  bool Weather() const { return weather != nullptr && weather_words != 0; }
+  bool Any() const { return history || bloom || Weather(); }
 };
 
 inline constexpr std::uint32_t kJoinHistoryBinding = 0;
 inline constexpr std::uint32_t kJoinBloomBinding = 1;
+inline constexpr std::uint32_t kJoinDepthBinding = 2;
+inline constexpr std::uint32_t kJoinWeatherBinding = 3;
 
 struct LastPassDone {
   bool sharpen = false;
@@ -50,8 +55,9 @@ struct LastPassDone {
   bool vignette = false;
   bool bloom = false;
   bool motion_blur = false;
+  bool weather = false;
 
-  bool Any() const { return sharpen || colour || vignette || bloom || motion_blur; }
+  bool Any() const { return sharpen || colour || vignette || bloom || motion_blur || weather; }
 };
 
 ShaderLook ShaderLookFrom(const ShaderStrengths& strengths);

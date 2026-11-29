@@ -2,6 +2,7 @@
 // Licensed under the Apache License, Version 2.0
 
 #define SECONDS (SKY.z)
+#define OVER_ALL (SKY.w)
 
 static const float kPi = 3.14159265;
 static const float kTau = 6.2831853;

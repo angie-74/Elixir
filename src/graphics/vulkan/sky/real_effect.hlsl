@@ -52,14 +52,20 @@
 #endif
 #if !ENV
 #if RAIN_ON
-    float rain = Rainfall(i);
-    float mist = saturate(rain) * 0.25;
-    sky = lerp(sky, float3(0.62, 0.66, 0.72) * lerp(1.0, 0.55, DARK), mist);
-    sky += float3(0.78, 0.84, 0.92) * rain * lerp(0.19, 0.13, DARK);
+    if (OVER_ALL < 0.5)
+    {
+        float rain = Rainfall(i);
+        float mist = saturate(rain) * 0.25;
+        sky = lerp(sky, float3(0.62, 0.66, 0.72) * lerp(1.0, 0.55, DARK), mist);
+        sky += float3(0.78, 0.84, 0.92) * rain * lerp(0.19, 0.13, DARK);
+    }
 #endif
 #if SNOW_ON
-    float snow = Snowfall(i);
-    sky = lerp(sky, float3(0.97, 0.98, 1.00), saturate(snow));
+    if (OVER_ALL < 0.5)
+    {
+        float snow = Snowfall(i);
+        sky = lerp(sky, float3(0.97, 0.98, 1.00), saturate(snow));
+    }
 #endif
 #endif
     return Sent(saturate(sky));

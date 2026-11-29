@@ -1654,8 +1654,15 @@ ELIXIR_SYSV VkResult elixir_vk_intercept_vkCreateImage(VkDevice device, const Vk
     vk::PrepareEmulatedImageInfo(*pCreateInfo, &info);
     return etc2->CreateImage(device, &info.create_info, nullptr, pImage);
   }
-  const VkResult result = ELIXIR_VK_HOST(vkCreateImage)(device, pCreateInfo, nullptr, pImage);
-  if (result == VK_SUCCESS && pCreateInfo != nullptr && pImage != nullptr) vk::RememberSkyTarget(*pImage, *pCreateInfo);
+  VkImageCreateInfo wider;
+  const VkImageCreateInfo* used = pCreateInfo;
+  if (pCreateInfo != nullptr && vk::WidenSkyTarget(device, *pCreateInfo, &wider)) used = &wider;
+  VkResult result = ELIXIR_VK_HOST(vkCreateImage)(device, used, nullptr, pImage);
+  if (result != VK_SUCCESS && used != pCreateInfo) {
+    used = pCreateInfo;
+    result = ELIXIR_VK_HOST(vkCreateImage)(device, pCreateInfo, nullptr, pImage);
+  }
+  if (result == VK_SUCCESS && used != nullptr && pImage != nullptr) vk::RememberSkyTarget(*pImage, *used);
   return result;
 }
 

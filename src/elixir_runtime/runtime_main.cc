@@ -68,6 +68,7 @@
 #endif
 
 #if defined(ELIXIR_RUNTIME_HAS_WINDOW)
+#include "elixir_runtime/background_window.h"
 #include "elixir_runtime/game_session.h"
 #include "window/window.h"
 #endif
@@ -515,6 +516,7 @@ int RunElixirRuntime(const std::vector<std::string>& arguments) {
                           " us before it sleeps, while that keeps paying off"
                     : "waits: a thread sleeps at once");
     Log(std::string("MMCSS for render/audio threads: ") + (MmcssEnabled() ? "on" : "off"));
+    if (options.memory_limit_mb > 0) Log(ApplyMemoryLimit(options.memory_limit_mb).detail);
   }
 
   StartGuestSymbolizer();
@@ -807,6 +809,8 @@ int RunElixirRuntime(const std::vector<std::string>& arguments) {
     }
     const char* trace_pipelines = std::getenv("ELIXIR_VK_TRACE_PIPELINES");
     sky.trace_pipelines = trace_pipelines != nullptr && trace_pipelines[0] == '1';
+    const char* weather = std::getenv("ELIXIR_SKY_TEST_WEATHER");
+    if (weather != nullptr && weather[0] >= '0' && weather[0] <= '2' && weather[1] == '\0') sky.weather = weather[0] - '0';
     const char* clock_rate = std::getenv("ELIXIR_SKY_TEST_CLOCK");
     if (clock_rate != nullptr) {
       const double rate = std::atof(clock_rate);
@@ -1021,6 +1025,17 @@ int RunElixirRuntime(const std::vector<std::string>& arguments) {
     game.SetMicrophonePicker(std::move(microphone_picker));
 #endif
     game.SetFrameRateCap(options.frame_rate_cap > 0 ? static_cast<unsigned>(options.frame_rate_cap) : 0);
+    BackgroundOptions background;
+    background.fps = options.background_fps;
+    background.mute = options.background_mute.value_or(false);
+    if (background.Any()) {
+      Log(DescribeBackgroundOptions(background));
+#if defined(ELIXIR_RUNTIME_HAS_AUDIO_JNI)
+      StartBackgroundWatch(background, &mocktail::audio::SetOutputMuted);
+#else
+      StartBackgroundWatch(background, nullptr);
+#endif
+    }
     const GameSessionGeometry geometry = game.Geometry();
     startup.native_window = game.native_window();
     startup.window = {geometry.width, geometry.height};
@@ -1156,6 +1171,11 @@ int RunElixirRuntime(const std::vector<std::string>& arguments) {
                                    ? "Roblox presented " + std::to_string(game.frames()) + " frames"
                                    : std::string("Roblox presented no frame");
     Log("session: " + frames);
+    if (BackgroundFramesPaced() != 0) {
+      Log("background: " + std::to_string(BackgroundFramesPaced()) + " frames were held back while another program was "
+          "in front");
+    }
+    StopBackgroundWatch();
     game.Close(started.surface);
     if (end == GameSessionEnd::kFailed) {
       EmitEvent(2, "error", "the game session ended unexpectedly");

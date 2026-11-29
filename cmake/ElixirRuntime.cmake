@@ -50,6 +50,7 @@ target_compile_definitions(elixir_runtime_mocktail PRIVATE
 target_link_libraries(elixir_runtime_mocktail PUBLIC nlohmann_json::nlohmann_json psapi user32 shell32 ole32)
 
 add_library(elixir_runtime_core STATIC
+  src/elixir_runtime/background_window.cc
   src/elixir_runtime/cli.cc
   src/elixir_runtime/elf_dynamic.cc
   src/elixir_runtime/guest_environment.cc
@@ -153,6 +154,7 @@ set_source_files_properties(tests/crash_report_policy_test.cc PROPERTIES
   COMPILE_OPTIONS "/FI${ELIXIR_RUNTIME_TESTS}/mocktail_test_compat.h")
 
 elixir_gtest(elixir_runtime_test
+  "${ELIXIR_RUNTIME_TESTS}/background_window_test.cc"
   "${ELIXIR_RUNTIME_TESTS}/cli_test.cc"
   "${ELIXIR_RUNTIME_TESTS}/config_test.cc"
   "${ELIXIR_RUNTIME_TESTS}/network_trace_test.cc"

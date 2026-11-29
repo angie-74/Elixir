@@ -93,6 +93,15 @@ const char* ToString(PresentMode mode) { return kPresentModeNames[static_cast<in
 bool ParsePresentMode(std::string_view text, PresentMode* mode) { return ParseEnum(text, kPresentModeNames, mode); }
 
 double ResolutionScaleOrDefault(double scale) { return IsValidResolutionScale(scale) ? scale : 1.0; }
+int BackgroundFpsOrDefault(std::int64_t fps) {
+  return fps < kBackgroundFpsLeast || fps > kBackgroundFpsMost ? kBackgroundFpsDefault : static_cast<int>(fps);
+}
+
+int MemoryLimitOrDefault(std::int64_t megabytes) {
+  return megabytes < kMemoryLimitLeastMb || megabytes > kMemoryLimitMostMb ? kMemoryLimitDefaultMb
+                                                                           : static_cast<int>(megabytes);
+}
+
 double StretchOrDefault(double stretch) { return stretch >= 0.0 && stretch <= kStretchMax ? stretch : 0.0; }
 
 
@@ -163,6 +172,12 @@ Json ConfigToJson(const LauncherConfig& config) {
     shader.Set("on", config.mods.shaders[i].on);
     shader.Set("strength", std::clamp(config.mods.shaders[i].strength, 1, kShaderStrengthMax));
   }
+  Json& windows = root.Set("windows", Json::MakeObject());
+  windows.Set("background_fps_on", config.windows.background_fps_on);
+  windows.Set("background_fps", BackgroundFpsOrDefault(config.windows.background_fps));
+  windows.Set("background_mute", config.windows.background_mute);
+  windows.Set("memory_limit_on", config.windows.memory_limit_on);
+  windows.Set("memory_limit_mb", MemoryLimitOrDefault(config.windows.memory_limit_mb));
 
   const auto app_json = [](Json& out, const InstalledApp& app) {
     out.Set("package", app.package);
@@ -299,6 +314,23 @@ LauncherConfig ConfigFromJson(const Json& json, std::vector<std::string>* warnin
         config.mods.shaders[i].strength = static_cast<int>(strength);
       }
     }
+  }
+
+  if (const Json* windows = reader.Section("windows")) {
+    WindowSettings& out = config.windows;
+    reader.Bool(windows, "windows", "background_fps_on", &out.background_fps_on);
+    reader.Bool(windows, "windows", "background_mute", &out.background_mute);
+    reader.Bool(windows, "windows", "memory_limit_on", &out.memory_limit_on);
+    const std::int64_t fps = windows->GetInt("background_fps", kBackgroundFpsDefault);
+    if (fps < kBackgroundFpsLeast || fps > kBackgroundFpsMost) {
+      reader.Warn("windows.background_fps is not from 5 to 60; using 15");
+    }
+    out.background_fps = BackgroundFpsOrDefault(fps);
+    const std::int64_t memory = windows->GetInt("memory_limit_mb", kMemoryLimitDefaultMb);
+    if (memory < kMemoryLimitLeastMb || memory > kMemoryLimitMostMb) {
+      reader.Warn("windows.memory_limit_mb is not from 512 to 8192; using 2048");
+    }
+    out.memory_limit_mb = MemoryLimitOrDefault(memory);
   }
 
   const auto read_app = [&reader](const Json* section, const char* name) {

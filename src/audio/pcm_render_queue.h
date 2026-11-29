@@ -21,6 +21,11 @@ namespace mocktail::audio {
 using AudioDataNeededCallback = bool (*)(void* context, const void** data,
                                          std::size_t* size_bytes);
 
+inline constexpr float kOutputFadeSeconds = 0.04F;
+
+void SetOutputMuted(bool muted);
+bool OutputMuted();
+
 struct PcmRenderQueueStats {
   std::uint64_t enqueued_buffers = 0;
   std::uint64_t enqueued_bytes = 0;
@@ -96,6 +101,7 @@ class PcmRenderQueue final {
   bool flushed_ = false;
   bool closed_ = false;
   std::atomic<float> gain_{1.0F};
+  float level_ = 1.0F;
   std::atomic<bool> playing_{false};
   AudioDataNeededCallback data_needed_ = nullptr;
   void* data_needed_context_ = nullptr;

@@ -167,6 +167,34 @@ const std::vector<OptionSpec>& Options() {
          o->frame_rate_cap = static_cast<int>(parsed);
          return {};
        }},
+      {"--background-fps", true,
+       [](LaunchOptions* o, const std::string& v) -> std::string {
+         errno = 0;
+         char* end = nullptr;
+         const long parsed = std::strtol(v.c_str(), &end, 10);
+         if (v.empty() || end != v.c_str() + v.size() || errno != 0 || parsed < kBackgroundFpsLeast ||
+             parsed > kBackgroundFpsMost) {
+           return "expected a frame rate from " + std::to_string(kBackgroundFpsLeast) + " to " +
+                  std::to_string(kBackgroundFpsMost) + ", got " + Quoted(v);
+         }
+         o->background_fps = static_cast<int>(parsed);
+         return {};
+       }},
+      {"--background-mute", true,
+       [](LaunchOptions* o, const std::string& v) { return OnOff(&o->background_mute, v); }},
+      {"--memory-limit", true,
+       [](LaunchOptions* o, const std::string& v) -> std::string {
+         errno = 0;
+         char* end = nullptr;
+         const long parsed = std::strtol(v.c_str(), &end, 10);
+         if (v.empty() || end != v.c_str() + v.size() || errno != 0 || parsed < kMemoryLimitLeastMb ||
+             parsed > kMemoryLimitMostMb) {
+           return "expected megabytes from " + std::to_string(kMemoryLimitLeastMb) + " to " +
+                  std::to_string(kMemoryLimitMostMb) + ", got " + Quoted(v);
+         }
+         o->memory_limit_mb = static_cast<int>(parsed);
+         return {};
+       }},
       {"--resolution-scale", true,
        [](LaunchOptions* o, const std::string& v) -> std::string {
          errno = 0;
@@ -413,6 +441,9 @@ std::string RuntimeUsage() {
            "  --sky <name>                one of Elixir's moving skies in place of each game's own\n"
            "  --shaders <name=1-100,...>  sharpen, vibrance, contrast, warmth, vignette on the game's picture\n"
            "  (no frame-rate cap or window mode: Roblox's own settings decide both)\n"
+           "  --background-fps <5-60>     frames a second while another program is in front (default: no limit)\n"
+           "  --background-mute on|off    no sound while another program is in front (default off)\n"
+           "  --memory-limit <512-8192>   megabytes of RAM Windows lets this window keep (default: no limit)\n"
            "  --wait-spin <0-200>         microseconds a thread watches for its wake before it sleeps (0: never)\n"
            "  --audio-device default|<endpoint id>\n"
            "  --audio-input-device default|disabled|<capture endpoint id>\n"
@@ -468,6 +499,9 @@ std::vector<std::string> FormatRuntimeArguments(const LaunchOptions& options) {
   if (!options.renderer.empty()) add("--renderer", options.renderer);
   if (!options.present_mode.empty()) add("--present-mode", options.present_mode);
   if (options.frame_rate_cap > 0) add("--frame-rate-cap", std::to_string(options.frame_rate_cap));
+  if (options.background_fps > 0) add("--background-fps", std::to_string(options.background_fps));
+  if (options.background_mute) add("--background-mute", on_off(*options.background_mute));
+  if (options.memory_limit_mb > 0) add("--memory-limit", std::to_string(options.memory_limit_mb));
   if (options.resolution_scale) {
     char scale[32];
     const double value = *options.resolution_scale;

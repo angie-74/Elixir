@@ -24,6 +24,7 @@ struct SkyOptions {
   std::uint32_t map_size = 0;
   ShaderLook look;
   double clock_rate = 1.0;
+  int weather = 1;
 };
 
 std::vector<std::string> SkyNames();
@@ -40,6 +41,7 @@ void RememberSkyBuffer(VkBuffer buffer, VkDeviceMemory memory, VkDeviceSize offs
 void ForgetSkyBuffer(VkBuffer buffer);
 void RememberSkyMemory(VkDeviceMemory memory, VkDeviceSize offset, VkDeviceSize size, void* data);
 void ForgetSkyMemory(VkDeviceMemory memory);
+bool WidenSkyTarget(VkDevice device, const VkImageCreateInfo& info, VkImageCreateInfo* wider);
 void RememberSkyTarget(VkImage image, const VkImageCreateInfo& info);
 void ForgetSkyTarget(VkImage image);
 void RememberSkyView(VkImageView view, const VkImageViewCreateInfo& info);
