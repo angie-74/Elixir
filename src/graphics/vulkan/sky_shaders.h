@@ -9,6 +9,7 @@
 #include <string_view>
 #include <vector>
 
+#include "graphics/vulkan/last_pass.h"
 #include "graphics/vulkan/shader_pack.h"
 #include "graphics/vulkan/vulkan_host_headers.h"
 
@@ -19,7 +20,9 @@ struct SkyOptions {
   std::wstring shader_pack;
   bool trace_pipelines = false;
   bool hide_interface = false;
+  bool keep_interface_boxes = false;
   std::uint32_t map_size = 0;
+  ShaderLook look;
 };
 
 std::vector<std::string> SkyNames();

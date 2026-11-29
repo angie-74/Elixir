@@ -46,6 +46,7 @@ struct LaunchOptions {
   std::filesystem::path fflags_file;
   std::filesystem::path mods_dir;
   std::string sky;
+  std::string shaders;
   std::filesystem::path accounts_dir;
   std::filesystem::path activity_dir;
   std::optional<int> wait_spin_us;

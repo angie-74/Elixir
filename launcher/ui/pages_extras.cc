@@ -126,6 +126,36 @@ float App::BuildMods(Ui& ui, float x, float y, float width) {
       SetMenu(kSkyControl, sky_open ? -1 : sky_index, count);
     });
   }
+  y = EndOptions(cy) + 24.0f;
+
+  y = SectionTitle(ui, x, y, width, T(L"Shaders"));
+  y += ui.Text(x, y - 4.0f, width, T(L"They change the game’s picture, not the interface or the mouse."),
+               TextStyle::kSecondary, theme::kTextSecondary) +
+       8.0f;
+  BeginOptions();
+  cy = y;
+  const auto& shaders = ShaderChoices();
+  const float toggle_width = ui.ToggleWidth();
+  for (std::size_t i = 0; i < shaders.size(); ++i) {
+    ShaderSetting& setting = config_.mods.shaders[i];
+    const std::wstring id = L"mods.shader." + Utf8ToWide(shaders[i].id);
+    cy = SettingRow(ui, cx, cy, cw, T(shaders[i].title), T(shaders[i].description), 220.0f + 12.0f + toggle_width,
+                    32.0f, &control, i == 0);
+    double strength = setting.strength;
+    if (ui.Slider(id + L".strength",
+                  D2D1::RectF(control.left, control.top, control.right - toggle_width - 12.0f, control.bottom),
+                  &strength, 5.0, static_cast<double>(kShaderStrengthMax), 5.0, T(L"Strength"),
+                  std::to_wstring(setting.strength) + L"%", setting.on, 48.0f)) {
+      setting.strength = static_cast<int>(std::lround(strength));
+      sky_pending_ = runtime_.running;
+      SaveConfig();
+    }
+    if (ui.Toggle(id, D2D1::RectF(control.right - toggle_width, control.top, control.right, control.bottom),
+                  &setting.on, T(shaders[i].title))) {
+      sky_pending_ = runtime_.running;
+      SaveConfig();
+    }
+  }
   y = EndOptions(cy) + 16.0f;
   if (sky_pending_) y = Banner(ui, x, y, width, 4, T(L"Changes show the next time Roblox starts."), L"") + 12.0f;
 

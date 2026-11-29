@@ -157,6 +157,12 @@ Json ConfigToJson(const LauncherConfig& config) {
   Json& mods = root.Set("mods", Json::MakeObject());
   mods.Set("enabled", config.mods.enabled);
   mods.Set("sky", IsKnownSkyName(config.mods.sky) ? config.mods.sky : std::string());
+  Json& shaders = mods.Set("shaders", Json::MakeObject());
+  for (std::size_t i = 0; i < kShaderCount; ++i) {
+    Json& shader = shaders.Set(kShaderNames[i], Json::MakeObject());
+    shader.Set("on", config.mods.shaders[i].on);
+    shader.Set("strength", std::clamp(config.mods.shaders[i].strength, 1, kShaderStrengthMax));
+  }
 
   const auto app_json = [](Json& out, const InstalledApp& app) {
     out.Set("package", app.package);
@@ -279,6 +285,19 @@ LauncherConfig ConfigFromJson(const Json& json, std::vector<std::string>* warnin
       config.mods.sky = sky;
     } else if (!sky.empty()) {
       reader.Warn("mods.sky is not a sky Elixir has; using Roblox's own");
+    }
+    const Json* shaders = mods->Find("shaders");
+    for (std::size_t i = 0; shaders != nullptr && shaders->is_object() && i < kShaderCount; ++i) {
+      const Json* shader = shaders->Find(kShaderNames[i]);
+      if (shader == nullptr || !shader->is_object()) continue;
+      config.mods.shaders[i].on = shader->GetBool("on", false);
+      const std::int64_t strength = shader->GetInt("strength", kShaderStrengthDefault);
+      if (strength < 1 || strength > kShaderStrengthMax) {
+        reader.Warn("mods.shaders." + std::string(kShaderNames[i]) + ".strength is not from 1 to 100; using 50");
+        config.mods.shaders[i].strength = kShaderStrengthDefault;
+      } else {
+        config.mods.shaders[i].strength = static_cast<int>(strength);
+      }
     }
   }
 

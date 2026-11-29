@@ -311,6 +311,8 @@ std::vector<std::wstring> BuildRuntimeArguments(const LauncherConfig& config, co
     if (PathIsDirectory(mods)) args.insert(args.end(), {L"--mods-dir", mods});
   }
   if (IsKnownSkyName(config.mods.sky)) args.insert(args.end(), {L"--sky", Utf8ToWide(config.mods.sky)});
+  const std::string shaders = ShaderSpec(ShaderStrengthsOf(config.mods));
+  if (!shaders.empty()) args.insert(args.end(), {L"--shaders", Utf8ToWide(shaders)});
   const IntegrationSettings& integrations = config.integrations;
   if (integrations.discord_rich_presence && IsDiscordApplicationId(DiscordApplicationId())) {
     args.insert(args.end(), {L"--discord", Utf8ToWide(std::string(DiscordApplicationId())), L"--discord-game",

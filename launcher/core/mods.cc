@@ -220,4 +220,15 @@ const std::array<SkyChoice, 12>& SkyChoices() {
   return kChoices;
 }
 
+const std::array<ShaderChoice, kShaderCount>& ShaderChoices() {
+  static constexpr std::array<ShaderChoice, kShaderCount> kChoices = {{
+      {"sharpen", ELIXIR_TR(L"Sharpen"), ELIXIR_TR(L"Makes edges and details crisper.")},
+      {"vibrance", ELIXIR_TR(L"Vibrance"), ELIXIR_TR(L"Makes dull colors richer.")},
+      {"contrast", ELIXIR_TR(L"Contrast"), ELIXIR_TR(L"Makes darks darker and lights lighter.")},
+      {"warmth", ELIXIR_TR(L"Warmth"), ELIXIR_TR(L"Gives the picture a warmer tone.")},
+      {"vignette", ELIXIR_TR(L"Vignette"), ELIXIR_TR(L"Darkens the corners of the picture.")},
+  }};
+  return kChoices;
+}
+
 }

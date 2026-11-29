@@ -222,6 +222,13 @@ struct Shaders {
   std::mutex mutex;
   bool trace = false;
   bool hide_interface = false;
+  bool keep_interface_boxes = false;
+  ShaderLook look;
+  std::unordered_map<std::uint64_t, std::vector<std::uint32_t>> last_pass_code;
+  std::map<std::string, LastPassDone> edited;
+  std::unordered_map<std::uint64_t, std::string> pipeline_labels;
+  std::unordered_map<std::uint64_t, std::vector<std::uint64_t>> bound;
+  std::set<std::string> bind_orders;
   std::string sky;
   std::string classic_changed;
   std::string atmosphere_changed;
@@ -331,6 +338,43 @@ VkShaderModule OwnModuleLocked(Shaders& state, VkDevice device, const std::strin
     if (ELIXIR_VK_HOST(vkCreateShaderModule)(device, &info, nullptr, &module) != VK_SUCCESS) module = VK_NULL_HANDLE;
   }
   state.own_modules[key] = module;
+  return module;
+}
+
+VkShaderModule EditedModuleLocked(Shaders& state, VkDevice device, VkShaderModule plain, const LastPassShape& shape,
+                                  const std::string& label, LastPassDone* done) {
+  const std::string name = Format("last pass %llx %d%d", static_cast<unsigned long long>(Key(plain)),
+                                  shape.linear ? 1 : 0, shape.whole_view ? 1 : 0);
+  const auto key = std::make_pair(Key(device), name);
+  const auto known = state.own_modules.find(key);
+  if (known != state.own_modules.end()) {
+    *done = state.edited[name];
+    return known->second;
+  }
+  VkShaderModule module = VK_NULL_HANDLE;
+  LastPassDone made;
+  std::string why;
+  std::vector<std::uint32_t> words;
+  const auto code = state.last_pass_code.find(Key(plain));
+  if (code == state.last_pass_code.end()) {
+    why = "its code was not seen when Roblox made it";
+  } else if (EditLastPass(code->second.data(), code->second.size(), state.look, shape, &words, &made, &why)) {
+    VkShaderModuleCreateInfo info{};
+    info.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
+    info.codeSize = words.size() * sizeof(std::uint32_t);
+    info.pCode = words.data();
+    if (ELIXIR_VK_HOST(vkCreateShaderModule)(device, &info, nullptr, &module) != VK_SUCCESS) {
+      module = VK_NULL_HANDLE;
+      why = "the graphics driver refused the changed shader";
+    }
+  }
+  if (module == VK_NULL_HANDLE) {
+    made = LastPassDone();
+    SayOnceLocked(state, "shaders: " + label + " keeps Roblox's own code: " + why);
+  }
+  state.own_modules[key] = module;
+  state.edited[name] = made;
+  *done = made;
   return module;
 }
 
@@ -631,6 +675,7 @@ struct Replacement {
   bool sky = false;
   bool undrawn = false;
   bool scene_values = false;
+  std::string shaders;
 };
 
 std::string PipelineShape(const Shaders& state, const VkGraphicsPipelineCreateInfo& info) {
@@ -662,6 +707,16 @@ std::string PipelineShape(const Shaders& state, const VkGraphicsPipelineCreateIn
   return shape;
 }
 
+std::string PipelineNames(const Shaders& state, const VkGraphicsPipelineCreateInfo& info) {
+  std::string names;
+  for (std::uint32_t s = 0; s < info.stageCount; ++s) {
+    const auto module = state.modules.find(Key(info.pStages[s].module));
+    if (!names.empty()) names += "+";
+    names += module == state.modules.end() ? std::string("?") : module->second;
+  }
+  return names;
+}
+
 std::unique_ptr<Replacement> PlanReplacementLocked(Shaders& state, VkDevice device,
                                                    const VkGraphicsPipelineCreateInfo& info) {
   if (info.pStages == nullptr) return nullptr;
@@ -678,7 +733,22 @@ std::unique_ptr<Replacement> PlanReplacementLocked(Shaders& state, VkDevice devi
   const std::string& vertex_name = vertex_module->second;
   const std::string& fragment_name = fragment_module->second;
 
-  if (state.hide_interface && fragment_name.rfind("UI", 0) == 0) {
+  if (state.look.Any() && IsLastPassShader(fragment_name)) {
+    const std::string label = vertex_name + " + " + fragment_name;
+    LastPassDone done;
+    const VkShaderModule edited = EditedModuleLocked(state, device, info.pStages[fragment].module,
+                                                     LastPassShapeFor(vertex_name, fragment_name), label, &done);
+    if (edited == VK_NULL_HANDLE) return nullptr;
+    auto replacement = std::make_unique<Replacement>();
+    replacement->label = label;
+    replacement->shaders = ShaderLookText(state.look, done);
+    replacement->stages.assign(info.pStages, info.pStages + info.stageCount);
+    replacement->stages[fragment].module = edited;
+    return replacement;
+  }
+
+  if (state.hide_interface && fragment_name.rfind("UI", 0) == 0 &&
+      (!state.keep_interface_boxes || fragment_name == "UIFS")) {
     const VkShaderModule clear = OwnModuleLocked(state, device, "test_clear");
     if (clear == VK_NULL_HANDLE) return nullptr;
     auto replacement = std::make_unique<Replacement>();
@@ -1124,6 +1194,13 @@ void ConfigureSkyShaders(const SkyOptions& options) {
   std::lock_guard<std::mutex> lock(state.mutex);
   state.trace = options.trace_pipelines;
   state.hide_interface = options.hide_interface;
+  state.keep_interface_boxes = options.keep_interface_boxes;
+  state.look = options.look;
+  state.last_pass_code.clear();
+  state.edited.clear();
+  state.pipeline_labels.clear();
+  state.bound.clear();
+  state.bind_orders.clear();
   state.sky.clear();
   state.names.clear();
   state.classic_changed.clear();
@@ -1138,7 +1215,7 @@ void ConfigureSkyShaders(const SkyOptions& options) {
       Log("sky: \"%.40s\" is not a sky Elixir has; Roblox's own sky stays", options.sky.c_str());
     }
   }
-  const bool wanted = state.trace || state.hide_interface || !state.sky.empty();
+  const bool wanted = state.trace || state.hide_interface || !state.sky.empty() || state.look.Any();
   if (wanted) {
     std::string bytes;
     std::vector<ShaderPackEntry> entries;
@@ -1170,6 +1247,7 @@ void ConfigureSkyShaders(const SkyOptions& options) {
       Log("sky: Roblox's shader pack could not be read, so its shaders cannot be told apart; nothing is changed");
       state.sky.clear();
       state.hide_interface = false;
+      state.look = ShaderLook();
     } else if (!state.sky.empty()) {
       Log("sky: %s is chosen; Roblox's sky shaders are replaced when it builds its sky pipelines (%zu shaders known)",
           state.sky.c_str(), state.names.size());
@@ -1180,7 +1258,16 @@ void ConfigureSkyShaders(const SkyOptions& options) {
         Log("sky: skies with an Atmosphere keep Roblox's own: %s", state.atmosphere_changed.c_str());
       }
     }
-    if (state.hide_interface) Log("sky: test switch: Roblox's interface is not drawn");
+    if (state.hide_interface) {
+      Log(state.keep_interface_boxes ? "sky: test switch: of Roblox's interface only the boxes are drawn"
+                                     : "sky: test switch: Roblox's interface is not drawn");
+    }
+    if (state.look.Any()) {
+      LastPassDone all;
+      all.sharpen = all.colour = all.vignette = true;
+      Log("shaders: %s; they go into the step Roblox finishes the game's picture with, before its interface is drawn",
+          ShaderLookText(state.look, all).c_str());
+    }
   }
   state.set_buffers.clear();
   state.buffer_places.clear();
@@ -1197,7 +1284,8 @@ void ConfigureSkyShaders(const SkyOptions& options) {
   }
   g_trace.store(state.trace, std::memory_order_release);
   g_clock_wanted.store(!state.sky.empty(), std::memory_order_release);
-  g_active.store(state.trace || state.hide_interface || !state.sky.empty(), std::memory_order_release);
+  g_active.store(state.trace || state.hide_interface || !state.sky.empty() || state.look.Any(),
+                 std::memory_order_release);
 }
 
 void RememberSkyDevice(VkDevice device, VkPhysicalDevice physical_device,
@@ -1227,6 +1315,8 @@ void ForgetSkyDevice(VkDevice device) {
     }
     state.sky_pipelines.clear();
     RebuildBloomLocked(state);
+    state.pipeline_labels.clear();
+    state.bound.clear();
     if (state.trace) {
       Log("trace: %llu sets filled from templates, %llu of them named a buffer first (%zu sets, %zu templates kept)",
           static_cast<unsigned long long>(g_template_updates.exchange(0)),
@@ -1253,7 +1343,52 @@ void ForgetSkyDevice(VkDevice device) {
   for (const VkShaderModule module : modules) ELIXIR_VK_HOST(vkDestroyShaderModule)(device, module, nullptr);
 }
 
+namespace {
+
+void TraceBoundPipeline(VkCommandBuffer commands, VkPipeline pipeline) {
+  Shaders& state = State();
+  std::lock_guard<std::mutex> lock(state.mutex);
+  std::vector<std::uint64_t>& order = state.bound[Key(commands)];
+  if (order.size() < 512) order.push_back(Key(pipeline));
+}
+
+void TraceBindOrder(VkCommandBuffer commands) {
+  Shaders& state = State();
+  std::lock_guard<std::mutex> lock(state.mutex);
+  const auto recorded = state.bound.find(Key(commands));
+  if (recorded == state.bound.end()) return;
+  std::string order;
+  std::string last;
+  int repeats = 0;
+  const auto flush = [&order, &last, &repeats] {
+    if (last.empty()) return;
+    if (!order.empty()) order += " > ";
+    order += last;
+    if (repeats > 1) order += Format(" x%d", repeats);
+  };
+  for (const std::uint64_t pipeline : recorded->second) {
+    const auto label = state.pipeline_labels.find(pipeline);
+    const std::string name = label == state.pipeline_labels.end() ? std::string("?") : label->second;
+    if (name == last) {
+      ++repeats;
+      continue;
+    }
+    flush();
+    last = name;
+    repeats = 1;
+  }
+  flush();
+  state.bound.erase(recorded);
+  if (order.empty() || state.bind_orders.size() >= 48 || !state.bind_orders.insert(order).second) return;
+  for (std::size_t at = 0; at < order.size(); at += 900) {
+    Log("trace: one command buffer binds%s %s", at == 0 ? ":" : " (on):", order.substr(at, 900).c_str());
+  }
+}
+
+}
+
 void ForgetSkyCommands(VkCommandBuffer commands) {
+  if (g_trace.load(std::memory_order_relaxed)) TraceBindOrder(commands);
   if ((g_tenures.load(std::memory_order_relaxed) & BloomBit(Key(commands))) == 0) return;
   Shaders& state = State();
   std::lock_guard<std::mutex> lock(state.mutex);
@@ -1338,7 +1473,13 @@ ELIXIR_SYSV VkResult elixir_vk_intercept_vkCreateShaderModule(VkDevice device,
   vk::Shaders& state = vk::State();
   std::lock_guard<std::mutex> lock(state.mutex);
   const auto named = state.names.find(key);
-  if (named != state.names.end()) state.modules[vk::Key(*pShaderModule)] = named->second;
+  if (named != state.names.end()) {
+    state.modules[vk::Key(*pShaderModule)] = named->second;
+    if (state.look.Any() && vk::IsLastPassShader(named->second) && pCreateInfo->codeSize % 4 == 0) {
+      state.last_pass_code[vk::Key(*pShaderModule)].assign(pCreateInfo->pCode,
+                                                           pCreateInfo->pCode + pCreateInfo->codeSize / 4);
+    }
+  }
   return result;
 }
 
@@ -1348,6 +1489,7 @@ ELIXIR_SYSV void elixir_vk_intercept_vkDestroyShaderModule(VkDevice device, VkSh
     vk::Shaders& state = vk::State();
     std::lock_guard<std::mutex> lock(state.mutex);
     state.modules.erase(vk::Key(shaderModule));
+    state.last_pass_code.erase(vk::Key(shaderModule));
   }
   ELIXIR_VK_HOST(vkDestroyShaderModule)(device, shaderModule, nullptr);
 }
@@ -1507,8 +1649,15 @@ ELIXIR_SYSV VkResult elixir_vk_intercept_vkCreateGraphicsPipelines(VkDevice devi
     }
   }
   if (infos.empty()) {
-    return ELIXIR_VK_HOST(vkCreateGraphicsPipelines)(device, pipelineCache, createInfoCount, pCreateInfos, nullptr,
-                                                     pPipelines);
+    const VkResult plain = ELIXIR_VK_HOST(vkCreateGraphicsPipelines)(device, pipelineCache, createInfoCount,
+                                                                    pCreateInfos, nullptr, pPipelines);
+    if (plain == VK_SUCCESS && vk::g_trace.load(std::memory_order_relaxed)) {
+      std::lock_guard<std::mutex> lock(state.mutex);
+      for (std::uint32_t i = 0; i < createInfoCount; ++i) {
+        state.pipeline_labels[vk::Key(pPipelines[i])] = vk::PipelineNames(state, pCreateInfos[i]);
+      }
+    }
+    return plain;
   }
   const VkResult result =
       ELIXIR_VK_HOST(vkCreateGraphicsPipelines)(device, pipelineCache, createInfoCount, infos.data(), nullptr, pPipelines);
@@ -1519,7 +1668,7 @@ ELIXIR_SYSV VkResult elixir_vk_intercept_vkCreateGraphicsPipelines(VkDevice devi
     }
     {
       std::lock_guard<std::mutex> lock(state.mutex);
-      vk::SayOnceLocked(state, vk::Format("sky: the graphics driver refused a replaced pipeline (result %d); "
+      vk::SayOnceLocked(state, vk::Format("sky: the graphics driver refused a changed pipeline (result %d); "
                                           "Roblox's own shaders are used for it",
                                           static_cast<int>(result)));
     }
@@ -1528,9 +1677,15 @@ ELIXIR_SYSV VkResult elixir_vk_intercept_vkCreateGraphicsPipelines(VkDevice devi
   }
   std::lock_guard<std::mutex> lock(state.mutex);
   for (std::uint32_t i = 0; i < createInfoCount; ++i) {
+    if (replacements[i] != nullptr && !replacements[i]->shaders.empty() && pPipelines[i] != VK_NULL_HANDLE) {
+      vk::SayOnceLocked(state, "shaders: " + replacements[i]->shaders + " in " + replacements[i]->label);
+    }
     if (replacements[i] != nullptr && replacements[i]->undrawn && pPipelines[i] != VK_NULL_HANDLE) {
       vk::SayOnceLocked(state, "sky: " + state.sky + " leaves " + replacements[i]->label +
                                    " undrawn: Roblox lays it over the sky, which has its own sun, moon and stars");
+    }
+    if (state.trace && pPipelines[i] != VK_NULL_HANDLE) {
+      state.pipeline_labels[vk::Key(pPipelines[i])] = vk::PipelineNames(state, pCreateInfos[i]);
     }
     if (replacements[i] == nullptr || !replacements[i]->sky || pPipelines[i] == VK_NULL_HANDLE) continue;
     vk::SkyPipeline pipeline;
@@ -1560,6 +1715,7 @@ ELIXIR_SYSV void elixir_vk_intercept_vkCmdBindPipeline(VkCommandBuffer commandBu
                                                        VkPipelineBindPoint pipelineBindPoint, VkPipeline pipeline) {
   ELIXIR_VK_HOST(vkCmdBindPipeline)(commandBuffer, pipelineBindPoint, pipeline);
   if (pipelineBindPoint != VK_PIPELINE_BIND_POINT_GRAPHICS) return;
+  if (vk::g_trace.load(std::memory_order_relaxed)) vk::TraceBoundPipeline(commandBuffer, pipeline);
   const std::uint64_t bloom = vk::g_bloom.load(std::memory_order_relaxed);
   const bool sky = (bloom & vk::BloomBit(vk::Key(pipeline))) != 0;
   const bool held = (vk::g_tenures.load(std::memory_order_relaxed) & vk::BloomBit(vk::Key(commandBuffer))) != 0;

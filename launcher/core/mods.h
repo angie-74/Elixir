@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "core/paths.h"
+#include "graphics/shader_names.h"
 
 namespace elixir::launcher {
 
@@ -50,6 +51,14 @@ struct SkyChoice {
 };
 
 const std::array<SkyChoice, 12>& SkyChoices();
+
+struct ShaderChoice {
+  const char* id;
+  const wchar_t* title;
+  const wchar_t* description;
+};
+
+const std::array<ShaderChoice, kShaderCount>& ShaderChoices();
 
 }
 

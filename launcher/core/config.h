@@ -3,11 +3,14 @@
 #ifndef ELIXIR_LAUNCHER_CORE_CONFIG_H_
 #define ELIXIR_LAUNCHER_CORE_CONFIG_H_
 
+#include <algorithm>
+#include <array>
 #include <cstdint>
 #include <string>
 #include <vector>
 
 #include "core/json.h"
+#include "graphics/shader_names.h"
 
 namespace elixir::launcher {
 
@@ -62,10 +65,24 @@ struct IntegrationSettings {
   bool activity_history = true;
 };
 
+struct ShaderSetting {
+  bool on = false;
+  int strength = kShaderStrengthDefault;
+};
+
 struct ModSettings {
   bool enabled = true;
   std::string sky;
+  std::array<ShaderSetting, kShaderCount> shaders{};
 };
+
+inline ShaderStrengths ShaderStrengthsOf(const ModSettings& mods) {
+  ShaderStrengths strengths{};
+  for (std::size_t i = 0; i < kShaderCount; ++i) {
+    strengths[i] = mods.shaders[i].on ? std::clamp(mods.shaders[i].strength, 1, kShaderStrengthMax) : 0;
+  }
+  return strengths;
+}
 
 struct InstalledApp {
   std::string package;
