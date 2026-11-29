@@ -69,6 +69,11 @@ struct SkyBinding {
 bool SkyPlanFits(const SkyPlan& plan, const std::vector<SkyBinding>& buffers, const std::vector<SkyBinding>& textures,
                  const std::vector<std::uint32_t>& vertex_locations, std::string* why);
 
+enum class SkyPaint { kSky, kNothing };
+
+SkyPaint SkyPaintFor(const SkyPlan& plan, bool blended, VkBlendFactor source, VkBlendFactor destination,
+                     VkBlendOp operation);
+
 bool SkyShaderIsKnown(std::string_view name, const ShaderInterface& shader, std::string* why);
 
 struct SkyClock {

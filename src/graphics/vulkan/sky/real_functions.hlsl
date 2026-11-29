@@ -362,15 +362,104 @@ float3 Meteor(float3 n)
     return float3(0.90, 0.95, 1.00) * (tail * tail * thin * life * front * 2.4 * step(0.45, Hash1(slot + 0.9)));
 }
 
+float3 Spin(float3 n)
+{
+#if TURNING
+    float angle = SECONDS * (kTau / 900.0);
+    float3 axis = normalize(float3(0.22, 0.78, 0.58));
+    float c = cos(angle);
+    float s = sin(angle);
+    return (n * c) + (cross(axis, n) * s) + (axis * (dot(axis, n) * (1.0 - c)));
+#else
+    return n;
+#endif
+}
+
+float3 Galaxy(float3 m, out float band)
+{
+    float3 pole = normalize(float3(-0.850, -0.333, 0.408));
+    float3 centre = normalize(float3(0.345, 0.234, 0.909));
+    float3 side = cross(pole, centre);
+    float lat = asin(clamp(dot(m, pole), -1.0, 1.0));
+    float lon = atan2(dot(m, side), dot(m, centre));
+    float2 uv = float2(lon / kTau, lat / kPi);
+    float warp = MapAt(float2(uv.x * 2.0, (uv.y * 3.0) + 0.37), 0.0, 3.0).r - 0.5;
+    float bent = lat + (warp * 0.11);
+    float core = exp(-lon * lon * 1.9);
+    float4 swell = MapAt(float2(uv.x * 3.0, (uv.y * 1.2) + 0.11), 0.0, 4.0);
+    float width = (0.115 + (0.105 * core)) * (0.82 + (0.36 * swell.g));
+    float disc = exp(-(bent * bent) / (width * width)) * (0.66 + (0.68 * swell.r));
+    float bulge = exp(-(lon * lon * 4.6) - (lat * lat * 19.0));
+    float toward = 0.42 + (0.58 * (0.5 + (0.5 * cos(lon))));
+    float4 big = MapAt(float2(uv.x * 4.0, (uv.y * 2.6) + 0.5), 0.0, 1.0);
+    float4 small = MapAt(float2(uv.x * 12.0, (uv.y * 7.0) + 0.21), 0.0, 1.0);
+    float4 tiny = MapAt(float2(uv.x * 31.0, (uv.y * 17.0) + 0.63), 0.0, 0.5);
+    float clumps = saturate((big.r * 0.80) + (small.r * 0.52) + (tiny.r * 0.30) - 0.44);
+    float lane = MapAt(float2(uv.x * 3.0, (bent * 2.1) + 0.5), 0.0, 1.0).a;
+    float rift = MapAt(float2((uv.x * 7.0) + 0.3, (bent * 4.6) + 0.5), 0.0, 1.0).b;
+    float torn = (small.g * 0.60) + (tiny.g * 0.40);
+    float middle = exp(-(bent * bent) / (0.0046 + (0.0070 * core)));
+    float dust = saturate(smoothstep(0.50, 0.90, (lane * 0.60) + (rift * 0.32) + (torn * 0.34)) * middle * 1.25);
+    float glow = disc * toward * (0.20 + (1.25 * clumps)) * (0.72 + (0.56 * tiny.b));
+    float3 colour = lerp(float3(0.58, 0.70, 1.00), float3(1.00, 0.86, 0.62), saturate((bulge * 1.5) + (core * disc * 0.40)));
+    float3 light = (colour * glow * 0.95) + (float3(1.00, 0.80, 0.52) * bulge * 2.0);
+    light *= 1.0 - (0.82 * dust);
+    light += float3(0.60, 0.24, 0.12) * (dust * disc * 0.05);
+    float knots = smoothstep(0.72, 0.93, small.g) * smoothstep(0.45, 0.80, big.b) * disc;
+    light += float3(1.00, 0.28, 0.44) * knots * 1.5;
+    float veils = smoothstep(0.70, 0.94, small.b) * smoothstep(0.50, 0.85, big.g) * disc;
+    light += float3(0.30, 0.52, 1.00) * veils * 0.75;
+    band = saturate((disc * toward * 1.3) + bulge);
+    return light * GALAXY_GLOW;
+}
+
+float3 Spiral(float3 m)
+{
+    float3 at = normalize(float3(0.470, 0.871, 0.111));
+    float facing = dot(m, at);
+    float3 light = float3(0.0, 0.0, 0.0);
+    if (facing > 0.93)
+    {
+        float3 right = normalize(cross(at, float3(0.0, 1.0, 0.0)));
+        float3 over = cross(right, at);
+        float2 p = float2(dot(m, right), dot(m, over)) / facing;
+        p = Turn(p, float2(0.80, 0.60));
+        p.y *= 2.3;
+        p /= 0.150;
+        float r = length(p);
+        float swirl = (2.0 * atan2(p.y, p.x)) - (5.2 * log(r + 0.07));
+        float arm = pow(0.5 + (0.5 * cos(swirl)), 1.7);
+        float lanes = pow(0.5 + (0.5 * cos(swirl + 1.15)), 3.0) * saturate(r * 2.6);
+        float4 fluff = MapAt((p * 0.17) + 0.5, 0.0, 0.5);
+        float fall = exp(-r * 2.2);
+        float heart = exp(-r * r * 34.0);
+        float3 colour = lerp(float3(0.56, 0.72, 1.00), float3(1.00, 0.87, 0.67), saturate((heart * 3.0) + exp(-r * 6.5)));
+        light = colour * (fall * (0.14 + (1.50 * arm * (0.40 + (1.05 * fluff.r)))) * (1.0 - (0.55 * lanes)));
+        light += float3(1.00, 0.30, 0.46) * (smoothstep(0.74, 0.92, fluff.g) * arm * fall * 1.3);
+        light += float3(1.00, 0.90, 0.74) * heart * 2.3;
+        light *= (1.0 - smoothstep(1.15, 1.75, r)) * smoothstep(0.93, 0.95, facing) * 0.17;
+    }
+    return light;
+}
+
 float3 NightSky(float3 n)
 {
     float height = max(n.y, 0.0);
-    float3 base = lerp(float3(0.016, 0.024, 0.048), float3(0.0025, 0.0045, 0.012), pow(height, 0.42));
+    float3 m = Spin(n);
     float clear = exp(-0.11 / (height + 0.02));
     float band;
-    float3 galaxy = MilkyWay(n, band);
-    float3 stars = (StarField(n, 1.0, 0.0) * 1.35) + (StarField(n, 2.3, 0.41) * (0.22 + (0.50 * band))) +
-                   (StarField(n, 4.7, 0.77) * (0.42 * band));
+#if GALAXY
+    float3 base = lerp(float3(0.011, 0.016, 0.030), float3(0.0014, 0.0022, 0.0058), pow(height, 0.42));
+    base += float3(0.010, 0.026, 0.014) * (exp(-height * 8.0) * (0.75 + (0.25 * sin((SECONDS * 0.21) + (n.x * 3.0)))));
+    float3 galaxy = Galaxy(m, band) + Spiral(m);
+    float3 stars = (StarField(m, 1.0, 0.0) * 1.45) + (StarField(m, 2.3, 0.41) * (0.30 + (0.70 * band))) +
+                   (StarField(m, 4.7, 0.77) * (0.10 + (0.80 * band))) + (StarField(m, 8.3, 0.19) * (0.62 * band));
+#else
+    float3 base = lerp(float3(0.016, 0.024, 0.048), float3(0.0025, 0.0045, 0.012), pow(height, 0.42));
+    float3 galaxy = MilkyWay(m, band);
+    float3 stars = (StarField(m, 1.0, 0.0) * 1.35) + (StarField(m, 2.3, 0.41) * (0.22 + (0.50 * band))) +
+                   (StarField(m, 4.7, 0.77) * (0.42 * band));
+#endif
     return base + ((stars + galaxy) * clear);
 }
 

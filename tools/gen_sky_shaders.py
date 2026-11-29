@@ -27,7 +27,7 @@ NAME_BYTES = 48
 REAL = {'SCENE': 0, 'COVER': 0.0, 'WISPS_ON': 0, 'WISPS': 0.0, 'HAZE': 1.0, 'SHADE': 1.2, 'GLOOM': 1.0, 'DRIFT': 1.0,
         'SUN_POWER': 30.0, 'SUN_SIZE': 1.0, 'CLOUD_LIGHT': 1.9, 'AURORA_GLOW': 0.9, 'AURORA_TOP': 62.0, 'EXPOSURE': 1.0, 'SUN_LOW': 0, 'SUN_HEIGHT': 4.0, 'DARK': 0.0, 'RAIN_ON': 0, 'RAIN': 0.0,
         'SLANT': 0.0, 'SNOW_ON': 0, 'SNOW': 0.0, 'LIGHTNING': 0, 'SEA': 0, 'METEORS': 0, 'AURORA': 0, 'MOON': 0,
-        'KEEP': 0.0, 'MILKY': 0.040}
+        'KEEP': 0.0, 'MILKY': 0.040, 'GALAXY': 0, 'GALAXY_GLOW': 0.17, 'TURNING': 0}
 
 
 def real(**values):
@@ -50,6 +50,8 @@ EFFECTS = [
     ('snow', ['real_functions'], 'real_effect', real(SCENE=1, DARK=0.0, SNOW_ON=1, SNOW=1.0, DRIFT=1.2), True),
     ('aurora', ['real_functions'], 'real_effect', real(SCENE=2, EXPOSURE=1.6, AURORA=1, KEEP=0.6, MILKY=0.022), True),
     ('stars', ['real_functions'], 'real_effect', real(SCENE=2, EXPOSURE=1.6, METEORS=1, MOON=1), True),
+    ('galaxy', ['real_functions'], 'real_effect',
+     real(SCENE=2, EXPOSURE=1.6, GALAXY=1, TURNING=1, METEORS=1, KEEP=0.5), True),
     ('sakura', ['sakura_functions'], 'sakura_effect',
      {'PETALS': 0.70, 'SPEED': 1.0, 'GLIDE': 1.0, 'SWAYS': 0.8, 'TREES': 1.0, 'LEVEL': 0.58}, False),
     ('lanterns', ['lanterns_functions'], 'lanterns_effect', {'LANTERNS': 1.0, 'LEVEL': 1.0}, False),
@@ -67,7 +69,7 @@ FRAGMENTS = [
     ('adv_env', 'adv_pixel', {'ENV': 1}),
 ]
 
-PLAIN = [('classic_vertex', 'vert'), ('adv_vertex', 'vert'), ('test_clear', 'frag')]
+PLAIN = [('classic_vertex', 'vert'), ('adv_vertex', 'vert'), ('test_clear', 'frag'), ('nothing', 'frag')]
 
 LEGAL = ('// Copyright 2026 Elixir Project Authors\n'
          '// Licensed under the Apache License, Version 2.0\n'

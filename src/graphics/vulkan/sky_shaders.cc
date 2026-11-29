@@ -459,7 +459,6 @@ bool MakeMapsLocked(Shaders& state, VkDevice device, DeviceInfo* info) {
   info->layers = maps->layers;
   info->levels = maps->levels;
   info->upload_pending = true;
-  state.maps = std::shared_future<std::shared_ptr<const SkyMaps>>();
   NoteUploadsLocked(state);
   Log("sky: %s draws from Elixir's own pictures (%u x %u, %u layers)", state.sky.c_str(), info->size, info->size,
       info->layers);
@@ -585,6 +584,7 @@ struct Replacement {
   VkDescriptorSet pictures = VK_NULL_HANDLE;
   VkShaderStageFlags picture_stages = 0;
   bool sky = false;
+  bool undrawn = false;
 };
 
 std::string PipelineShape(const Shaders& state, const VkGraphicsPipelineCreateInfo& info) {
@@ -643,6 +643,26 @@ std::unique_ptr<Replacement> PlanReplacementLocked(Shaders& state, VkDevice devi
     return replacement;
   }
 
+  const bool classic_bodies = vertex_name == "StarsVS" && fragment_name == "StarsFS";
+  const bool atmosphere_bodies = (vertex_name == "AdvSunVS" && fragment_name == "AdvSunFS") ||
+                                 (vertex_name == "AdvStarsVS" && fragment_name == "AdvStarsFS");
+  if (classic_bodies || atmosphere_bodies) {
+    if (state.sky.empty() || !SkyUsesMaps(state.sky)) return nullptr;
+    const std::string& family_changed = atmosphere_bodies ? state.atmosphere_changed : state.classic_changed;
+    const auto known = state.devices.find(Key(device));
+    if (!family_changed.empty() || known == state.devices.end() || !known->second.refused.empty()) return nullptr;
+    const VkShaderModule nothing = OwnModuleLocked(state, device, "nothing");
+    if (nothing == VK_NULL_HANDLE) return nullptr;
+    auto replacement = std::make_unique<Replacement>();
+    replacement->undrawn = true;
+    replacement->label = vertex_name + " + " + fragment_name;
+    replacement->stages.assign(info.pStages, info.pStages + info.stageCount);
+    replacement->stages[fragment].module = nothing;
+    replacement->stages[fragment].pName = "main";
+    replacement->stages[fragment].pSpecializationInfo = nullptr;
+    return replacement;
+  }
+
   SkyPlan plan;
   if (state.sky.empty() || !PlanSkyPipeline(state.sky, vertex_name, fragment_name, true, &plan)) return nullptr;
   const VkPipelineDepthStencilStateCreateInfo* depth = info.pDepthStencilState;
@@ -689,6 +709,33 @@ std::unique_ptr<Replacement> PlanReplacementLocked(Shaders& state, VkDevice devi
   if (!why.empty()) {
     SayOnceLocked(state, "sky: " + pair + " keeps Roblox's own shaders: " + why);
     return nullptr;
+  }
+  bool blended = false;
+  VkBlendFactor source = VK_BLEND_FACTOR_ONE;
+  VkBlendFactor destination = VK_BLEND_FACTOR_ZERO;
+  VkBlendOp operation = VK_BLEND_OP_ADD;
+  if (info.pColorBlendState != nullptr && info.pColorBlendState->attachmentCount != 0 &&
+      info.pColorBlendState->pAttachments != nullptr) {
+    const VkPipelineColorBlendAttachmentState& blend = info.pColorBlendState->pAttachments[0];
+    blended = blend.blendEnable != VK_FALSE;
+    source = blend.srcColorBlendFactor;
+    destination = blend.dstColorBlendFactor;
+    operation = blend.colorBlendOp;
+  }
+  if (SkyPaintFor(plan, blended, source, destination, operation) == SkyPaint::kNothing) {
+    const VkShaderModule nothing = OwnModuleLocked(state, device, "nothing");
+    if (nothing == VK_NULL_HANDLE) {
+      SayOnceLocked(state, "sky: " + pair + " keeps Roblox's own shaders: the graphics driver did not take nothing");
+      return nullptr;
+    }
+    auto replacement = std::make_unique<Replacement>();
+    replacement->undrawn = true;
+    replacement->label = pair + Format(" (blend %d,%d)", static_cast<int>(source), static_cast<int>(destination));
+    replacement->stages.assign(info.pStages, info.pStages + info.stageCount);
+    replacement->stages[fragment].module = nothing;
+    replacement->stages[fragment].pName = "main";
+    replacement->stages[fragment].pSpecializationInfo = nullptr;
+    return replacement;
   }
   const VkShaderModule vertex_own = OwnModuleLocked(state, device, plan.vertex);
   const VkShaderModule fragment_own = OwnModuleLocked(state, device, plan.fragment);
@@ -828,6 +875,15 @@ bool SkyPlanFits(const SkyPlan& plan, const std::vector<SkyBinding>& buffers, co
     *why = "the sky's vertices are laid out differently";
   }
   return why->empty();
+}
+
+SkyPaint SkyPaintFor(const SkyPlan& plan, bool blended, VkBlendFactor source, VkBlendFactor destination,
+                     VkBlendOp operation) {
+  if (!plan.maps || !blended) return SkyPaint::kSky;
+  const bool covers = operation == VK_BLEND_OP_ADD &&
+                      (source == VK_BLEND_FACTOR_ONE || source == VK_BLEND_FACTOR_SRC_ALPHA) &&
+                      (destination == VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA || destination == VK_BLEND_FACTOR_ZERO);
+  return covers ? SkyPaint::kSky : SkyPaint::kNothing;
 }
 
 bool SkyShaderIsKnown(std::string_view name, const ShaderInterface& shader, std::string* why) {
@@ -1252,6 +1308,10 @@ ELIXIR_SYSV VkResult elixir_vk_intercept_vkCreateGraphicsPipelines(VkDevice devi
   }
   std::lock_guard<std::mutex> lock(state.mutex);
   for (std::uint32_t i = 0; i < createInfoCount; ++i) {
+    if (replacements[i] != nullptr && replacements[i]->undrawn && pPipelines[i] != VK_NULL_HANDLE) {
+      vk::SayOnceLocked(state, "sky: " + state.sky + " leaves " + replacements[i]->label +
+                                   " undrawn: Roblox lays it over the sky, which has its own sun, moon and stars");
+    }
     if (replacements[i] == nullptr || !replacements[i]->sky || pPipelines[i] == VK_NULL_HANDLE) continue;
     vk::SkyPipeline pipeline;
     pipeline.layout = pCreateInfos[i].layout;
