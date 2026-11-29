@@ -11,6 +11,7 @@
 #include "core/json.h"
 #include "core/util.h"
 #include "core/i18n.h"
+#include "graphics/sky_names.h"
 #include "runtime/mod_paths.h"
 
 namespace elixir::launcher {
@@ -198,6 +199,23 @@ bool RemoveCustomFont(const std::wstring& mods_directory, std::wstring* error) {
   RemoveDirectoryW(FontsDirectory(mods_directory).c_str());
   RemoveDirectoryW(JoinPath(mods_directory, L"content").c_str());
   return ok;
+}
+
+const std::array<SkyChoice, 10>& SkyChoices() {
+  static constexpr std::array<SkyChoice, 10> kChoices = {{
+      {"rain", ELIXIR_TR(L"Rain")},
+      {"storm", ELIXIR_TR(L"Storm")},
+      {"snow", ELIXIR_TR(L"Snow")},
+      {"aurora", ELIXIR_TR(L"Aurora")},
+      {"sakura", ELIXIR_TR(L"Cherry blossom")},
+      {"stars", ELIXIR_TR(L"Shooting stars")},
+      {"lanterns", ELIXIR_TR(L"Lanterns")},
+      {"sunset", ELIXIR_TR(L"Sunset")},
+      {"synthwave", ELIXIR_TR(L"Synthwave")},
+      {"bloodmoon", ELIXIR_TR(L"Blood moon")},
+  }};
+  static_assert(kChoices.size() == kSkyNames.size());
+  return kChoices;
 }
 
 }

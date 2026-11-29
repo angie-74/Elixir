@@ -459,6 +459,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int show_command) {
     result.signed_in = answer.signed_in;
     result.status = answer.status;
     result.body = std::move(answer.body);
+    result.detail = std::move(answer.detail);
     return result;
   };
   int exit_code = 0;

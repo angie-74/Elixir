@@ -28,6 +28,7 @@ struct AssetFetchResult {
   bool signed_in = false;
   long status = 0;
   std::string body;
+  std::string detail;
 };
 
 using AssetFetchFunction = std::function<AssetFetchResult(std::uint64_t asset, std::uint64_t place, bool texture_pack)>;
@@ -72,6 +73,7 @@ std::vector<AssetRule> LoadEnabledPackRules(const LauncherPaths& paths);
 struct AssetLookup {
   long status = 0;
   std::vector<std::string> targets;
+  std::string detail;
 };
 
 using AssetLookups = std::map<std::uint64_t, AssetLookup>;

@@ -8,6 +8,7 @@
 
 #include "core/i18n.h"
 #include "core/util.h"
+#include "graphics/sky_names.h"
 
 namespace elixir::launcher {
 
@@ -155,6 +156,7 @@ Json ConfigToJson(const LauncherConfig& config) {
   integrations.Set("activity_history", config.integrations.activity_history);
   Json& mods = root.Set("mods", Json::MakeObject());
   mods.Set("enabled", config.mods.enabled);
+  mods.Set("sky", IsKnownSkyName(config.mods.sky) ? config.mods.sky : std::string());
 
   const auto app_json = [](Json& out, const InstalledApp& app) {
     out.Set("package", app.package);
@@ -272,6 +274,12 @@ LauncherConfig ConfigFromJson(const Json& json, std::vector<std::string>* warnin
   }
   if (const Json* mods = reader.Section("mods")) {
     reader.Bool(mods, "mods", "enabled", &config.mods.enabled);
+    const std::string sky = mods->GetString("sky");
+    if (IsKnownSkyName(sky)) {
+      config.mods.sky = sky;
+    } else if (!sky.empty()) {
+      reader.Warn("mods.sky is not a sky Elixir has; using Roblox's own");
+    }
   }
 
   const auto read_app = [&reader](const Json* section, const char* name) {

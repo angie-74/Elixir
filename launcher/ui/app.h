@@ -444,6 +444,7 @@ class App final : public AccessibilityHost {
   float FastFlagsWarning(Ui& ui, float x, float y, float width);
   void BuildOverlays(Ui& ui, float width, float height);
   void ChooseLanguage(int option);
+  void ChooseSky(int option);
   void BuildOverlay(Ui& ui, float width, float height, const Overlay& overlay, float shown);
   float PageHeader(Ui& ui, float x, float y, float width, std::wstring_view title, std::wstring_view subtitle);
   float Banner(Ui& ui, float x, float y, float width, int status, std::wstring_view title, std::wstring_view body,
@@ -696,6 +697,8 @@ class App final : public AccessibilityHost {
   bool global_data_in_use_ = false;
   static constexpr wchar_t kTextSizeControl[] = L"global.textsize";
   static constexpr wchar_t kLanguageControl[] = L"settings.language";
+  static constexpr wchar_t kSkyControl[] = L"mods.sky";
+  bool sky_pending_ = false;
   static constexpr wchar_t kInstanceAccountControl[] = L"bar.window";
   static constexpr wchar_t kPlayAccountControl[] = L"bar.play";
   static constexpr std::array<const wchar_t*, 4> kTextSizes{ELIXIR_TR(L"Medium"), ELIXIR_TR(L"Large"),

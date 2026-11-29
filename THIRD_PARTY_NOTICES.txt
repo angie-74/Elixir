@@ -212,8 +212,8 @@ Fishstrap and Bloxstrap (design reference)
 Bloxstrap: the same MIT terms, Copyright (c) 2022 pizzaboxer
 (references/fishstrap/LICENSE.Bloxstrap).
 
-rbxcache (design and file layouts)
-----------------------------------
+rbxcache (design, file layouts and sky effects)
+-----------------------------------------------
 
 - Source: https://github.com/PirxcyFinal/rbxcache (studied at version 1.2.0)
 - License: MIT (notice below)
@@ -231,6 +231,18 @@ rbxcache (design and file layouts)
   https://raw.githubusercontent.com/PirxcyFinal/rbxcache/main/packs.json;
   the packs are their authors' work and are fetched when the user turns
   one on, not shipped with Elixir.
+- The moving skies of the Mods page are rbxcache's sky effects. The files
+  src/graphics/vulkan/sky/*_effect.hlsl and *_functions.hlsl are its HLSL
+  sources (src/skies/hlsl) with the comments removed, the values they read
+  from Roblox's Direct3D shaders replaced by Elixir's own clock and screen
+  helpers, and their hash functions left out; classic_pixel.hlsl,
+  adv_pixel.hlsl, classic_vertex.hlsl and adv_vertex.hlsl follow its
+  frames. They are compiled into
+  src/graphics/vulkan/generated/sky_shaders_data.inc, which is part of
+  Elixir.exe. The layout of Roblox's shader pack
+  (src/graphics/vulkan/shader_pack.cc) is the one rbxcache describes, and
+  the order in which Roblox is asked for an asset
+  (src/elixir_runtime/signed_in_assets.cc) follows its.
 
     MIT License
 

@@ -2,6 +2,7 @@
 // Licensed under the Apache License, Version 2.0
 #include "elixir_runtime/cli.h"
 
+#include <algorithm>
 #include <cerrno>
 #include <cstdio>
 #include <cstdlib>
@@ -188,6 +189,15 @@ const std::vector<OptionSpec>& Options() {
          return {};
        }},
       {"--mods-dir", true, [](LaunchOptions* o, const std::string& v) { return PathOption(&o->mods_dir, v); }},
+      {"--sky", true,
+       [](LaunchOptions* o, const std::string& v) -> std::string {
+         const bool plain = !v.empty() && v.size() <= 24 && std::all_of(v.begin(), v.end(), [](unsigned char c) {
+           return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9');
+         });
+         if (!plain) return "expected the name of a sky, got " + Quoted(v);
+         o->sky = v;
+         return {};
+       }},
       {"--accounts-dir", true,
        [](LaunchOptions* o, const std::string& v) { return PathOption(&o->accounts_dir, v); }},
       {"--activity-dir", true,
@@ -391,6 +401,7 @@ std::string RuntimeUsage() {
            "Settings (default: config.json):\n"
            "  --renderer vulkan  --present-mode fifo|mailbox|immediate  --frame-rate-cap <fps>\n"
            "  --resolution-scale <0.25-1.00>  --stretch <0.00-0.50>  --controller on|off\n"
+           "  --sky <name>                one of Elixir's moving skies in place of each game's own\n"
            "  (no frame-rate cap or window mode: Roblox's own settings decide both)\n"
            "  --wait-spin <0-200>         microseconds a thread watches for its wake before it sleeps (0: never)\n"
            "  --audio-device default|<endpoint id>\n"
@@ -438,6 +449,7 @@ std::vector<std::string> FormatRuntimeArguments(const LaunchOptions& options) {
   if (!options.crash_dir.empty()) add("--crash-dir", NativeUtf8(options.crash_dir));
   if (!options.fflags_file.empty()) add("--fflags", NativeUtf8(options.fflags_file));
   if (!options.mods_dir.empty()) add("--mods-dir", NativeUtf8(options.mods_dir));
+  if (!options.sky.empty()) add("--sky", options.sky);
   if (!options.accounts_dir.empty()) add("--accounts-dir", NativeUtf8(options.accounts_dir));
   if (!options.activity_dir.empty()) add("--activity-dir", NativeUtf8(options.activity_dir));
   if (options.wait_spin_us) add("--wait-spin", std::to_string(*options.wait_spin_us));

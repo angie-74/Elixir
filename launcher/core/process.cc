@@ -21,6 +21,7 @@
 #include "core/mods.h"
 #include "core/util.h"
 #include "core/i18n.h"
+#include "graphics/sky_names.h"
 
 namespace elixir::launcher {
 
@@ -309,6 +310,7 @@ std::vector<std::wstring> BuildRuntimeArguments(const LauncherConfig& config, co
     const std::wstring mods = ModsDirectory(paths);
     if (PathIsDirectory(mods)) args.insert(args.end(), {L"--mods-dir", mods});
   }
+  if (IsKnownSkyName(config.mods.sky)) args.insert(args.end(), {L"--sky", Utf8ToWide(config.mods.sky)});
   const IntegrationSettings& integrations = config.integrations;
   if (integrations.discord_rich_presence && IsDiscordApplicationId(DiscordApplicationId())) {
     args.insert(args.end(), {L"--discord", Utf8ToWide(std::string(DiscordApplicationId())), L"--discord-game",

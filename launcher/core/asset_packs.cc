@@ -29,6 +29,7 @@ constexpr wchar_t kLookupsFile[] = L"ids.json";
 constexpr wchar_t kFilesFolder[] = L"files";
 constexpr int kMaxGroupDepth = 8;
 constexpr DWORD kLookupPauseMs = 60;
+constexpr std::size_t kLongestLookupDetail = 120;
 
 struct RawRule {
   std::string name;
@@ -169,6 +170,16 @@ std::string TextureHashOf(std::string_view body) {
   TexturePack pack;
   if (SniffAsset(body).kind != AssetKind::kTexture || !ParseTexturePack(body, &pack)) return {};
   return pack.content_hash.size() <= 64 ? pack.content_hash : std::string();
+}
+
+std::string PlainDetail(std::string_view text) {
+  std::string out;
+  for (const char c : text.substr(0, kLongestLookupDetail)) {
+    const bool plain = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == ' ' ||
+                       c == '.' || c == '-';
+    out.push_back(plain ? c : '_');
+  }
+  return out;
 }
 
 std::wstring Lower(std::wstring text) {
@@ -437,6 +448,7 @@ AssetLookups LoadAssetLookups(const LauncherPaths& paths) {
     if (number == 0 || !member.second.is_object()) continue;
     AssetLookup lookup;
     lookup.status = static_cast<long>(member.second.GetInt("status", 0));
+    lookup.detail = PlainDetail(member.second.GetString("detail"));
     const Json* targets = member.second.Find("targets");
     if (targets != nullptr && targets->is_array()) {
       for (const Json& target : targets->items()) {
@@ -458,6 +470,7 @@ bool SaveAssetLookups(const LauncherPaths& paths, const AssetLookups& lookups) {
     Json item = Json::MakeObject();
     item.Set("status", Json(static_cast<std::int64_t>(lookup.status)));
     item.Set("targets", std::move(targets));
+    if (!lookup.detail.empty()) item.Set("detail", Json(PlainDetail(lookup.detail)));
     assets.Set(std::to_string(number), std::move(item));
   }
   Json root = Json::MakeObject();
@@ -507,6 +520,7 @@ AssetLookupSummary LookUpAssetNumbers(const LauncherPaths& paths, const std::vec
     }
     AssetLookup& lookup = lookups[todo[i]];
     lookup.status = plain.status == 200 && plain.body.empty() ? 0 : plain.status;
+    lookup.detail = lookup.status == 0 ? PlainDetail(plain.detail.empty() ? "no answer" : plain.detail) : std::string();
     if (plain.status == 200 && !plain.body.empty()) {
       AddTarget(&lookup, AssetFingerprint(AssetChecksum(plain.body), static_cast<std::uint32_t>(plain.body.size())));
       const AssetKind kind = SniffAsset(plain.body).kind;

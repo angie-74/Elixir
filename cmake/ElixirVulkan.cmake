@@ -12,6 +12,8 @@ add_library(elixir_vulkan STATIC
   "${ELIXIR_VULKAN_SRC}/present_scaling.cc"
   "${ELIXIR_VULKAN_SRC}/etc2_emulation.cc"
   "${ELIXIR_VULKAN_SRC}/texture_override.cc"
+  "${ELIXIR_VULKAN_SRC}/shader_pack.cc"
+  "${ELIXIR_VULKAN_SRC}/sky_shaders.cc"
 )
 elixir_target(elixir_vulkan)
 add_library(elixir_etc2 STATIC
@@ -23,6 +25,7 @@ set_source_files_properties("${ELIXIR_VULKAN_SRC}/etc2_decoder.cc" PROPERTIES
 target_include_directories(elixir_vulkan SYSTEM PUBLIC
   "${CMAKE_SOURCE_DIR}/third_party/Vulkan-Headers/include")
 target_link_libraries(elixir_vulkan PUBLIC elixir_etc2 elixir_platform_windows windowscodecs ole32)
+target_link_libraries(elixir_vulkan PRIVATE zlibstatic)
 
 find_package(Python3 COMPONENTS Interpreter QUIET)
 if(Python3_Interpreter_FOUND)
@@ -39,7 +42,8 @@ if(BUILD_TESTING)
   elixir_gtest(elixir_vulkan_unit_test
     "${ELIXIR_VULKAN_TESTS}/vulkan_thunk_table_test.cc"
     "${ELIXIR_VULKAN_TESTS}/vulkan_extension_policy_test.cc"
-    "${ELIXIR_VULKAN_TESTS}/vulkan_present_scaling_test.cc")
+    "${ELIXIR_VULKAN_TESTS}/vulkan_present_scaling_test.cc"
+    "${ELIXIR_VULKAN_TESTS}/vulkan_sky_shaders_test.cc")
   target_link_libraries(elixir_vulkan_unit_test PRIVATE elixir_vulkan)
 
   elixir_gtest(elixir_vulkan_integration_test

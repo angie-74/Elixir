@@ -57,6 +57,7 @@ float App::BuildMods(Ui& ui, float x, float y, float width) {
   assets_.tab = std::clamp(assets_.tab, 0, 2);
   if (ui.Tabs(L"mods.tab", x, y, tabs, &assets_.tab, T(L"Mods"))) {
     Defer([this] {
+      if (MenuOpen(kSkyControl)) CloseMenu();
       if (assets_.tab == 1) RefreshAssets(false);
       if (assets_.tab == 2) RefreshPacks(false);
       Invalidate();
@@ -110,7 +111,23 @@ float App::BuildMods(Ui& ui, float x, float y, float width) {
       Defer([this] { RemoveCustomFontMod(); });
     }
   }
+  const auto& skies = SkyChoices();
+  int sky_index = 0;
+  for (std::size_t i = 0; i < skies.size(); ++i) {
+    if (config_.mods.sky == skies[i].id) sky_index = static_cast<int>(i) + 1;
+  }
+  D2D1_RECT_F sky_button{};
+  cy = SettingRow(ui, cx, cy, cw, T(L"Sky"), T(L"A moving sky in place of each game’s own."), std::min(200.0f, cw), 32.0f,
+                  &sky_button, false);
+  const bool sky_open = MenuOpen(kSkyControl);
+  if (ui.ComboBox(kSkyControl, sky_button, T(L"Sky"), sky_index == 0 ? T(L"Off") : T(skies[sky_index - 1].title),
+                  sky_open, true)) {
+    Defer([this, sky_open, sky_index, count = static_cast<int>(skies.size()) + 1] {
+      SetMenu(kSkyControl, sky_open ? -1 : sky_index, count);
+    });
+  }
   y = EndOptions(cy) + 16.0f;
+  if (sky_pending_) y = Banner(ui, x, y, width, 4, T(L"Changes show the next time Roblox starts."), L"") + 12.0f;
 
   if (mods_.scanned) {
     if (summary.used_files == 0 && summary.unused_files == 0) {
@@ -141,6 +158,17 @@ float App::BuildMods(Ui& ui, float x, float y, float width) {
     }
   }
   if (!mods_.message.empty()) y = Banner(ui, x, y, width, mods_.message_status, mods_.message, L"") + 12.0f;
+  if (sky_open) {
+    std::vector<std::wstring> names{T(L"Off")};
+    for (const SkyChoice& sky : skies) names.emplace_back(T(sky.title));
+    const int chosen = MenuPanel(ui, kSkyControl, sky_button, names, sky_index);
+    if (chosen >= 0) {
+      Defer([this, chosen] {
+        CloseMenu();
+        ChooseSky(chosen);
+      });
+    }
+  }
   return y - 12.0f;
 }
 

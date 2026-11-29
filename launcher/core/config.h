@@ -64,6 +64,7 @@ struct IntegrationSettings {
 
 struct ModSettings {
   bool enabled = true;
+  std::string sky;
 };
 
 struct InstalledApp {

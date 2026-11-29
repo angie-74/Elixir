@@ -60,6 +60,7 @@
 #if defined(ELIXIR_RUNTIME_HAS_VULKAN)
 #include "elixir_runtime/gpu_memory.h"
 #include "graphics/vulkan/present_scaling.h"
+#include "graphics/vulkan/sky_shaders.h"
 #endif
 
 #if defined(ELIXIR_RUNTIME_HAS_ANDROID)
@@ -791,6 +792,18 @@ int RunElixirRuntime(const std::vector<std::string>& arguments) {
   const bool renders_smaller = render_scale.smaller() && !config.config.headless();
 #if defined(ELIXIR_RUNTIME_HAS_VULKAN)
   vulkan::SetPresentStretchWanted(renders_smaller);
+  {
+    vulkan::SkyOptions sky;
+    sky.sky = options.sky;
+    const char* hide_interface = std::getenv("ELIXIR_SKY_TEST_HIDE_UI");
+    sky.hide_interface = hide_interface != nullptr && hide_interface[0] == '1';
+    if (!location.app_dir.empty()) {
+      sky.shader_pack = (location.app_dir / L"assets" / L"shaders" / L"shaders_vulkan_mobile.pack").wstring();
+    }
+    const char* trace_pipelines = std::getenv("ELIXIR_VK_TRACE_PIPELINES");
+    sky.trace_pipelines = trace_pipelines != nullptr && trace_pipelines[0] == '1';
+    vulkan::ConfigureSkyShaders(sky);
+  }
 #endif
   if (renders_smaller && RendersSmaller(render_scale.size)) {
     Log("resolution scale: games render at " + std::to_string(static_cast<int>(render_scale.size * 100.0f + 0.5f)) +

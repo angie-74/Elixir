@@ -1258,6 +1258,17 @@ void App::ChooseLanguage(int option) {
   Invalidate();
 }
 
+void App::ChooseSky(int option) {
+  const auto& choices = SkyChoices();
+  const std::string wanted =
+      option >= 1 && option <= static_cast<int>(choices.size()) ? std::string(choices[option - 1].id) : std::string();
+  if (config_.mods.sky == wanted) return;
+  config_.mods.sky = wanted;
+  sky_pending_ = runtime_.running;
+  SaveConfig();
+  Invalidate();
+}
+
 void App::MoveFocus(bool forward) {
   std::vector<std::size_t> stops;
   for (std::size_t i = 0; i < records_.size(); ++i) {
@@ -2174,6 +2185,7 @@ void App::OnRuntimeExited(DWORD exit_code) {
   runtime_.connected = false;
   runtime_.in_game = false;
   runtime_.exited = true;
+  sky_pending_ = false;
   runtime_.exit_code = exit_code;
   DropPendingJoin();
   if (runtime_.ipc_pipe != nullptr) {

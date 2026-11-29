@@ -21,6 +21,7 @@ struct SignedInAsset {
   bool signed_in = false;
   long status = 0;
   std::string body;
+  std::string detail;
 };
 
 struct SignedInAssetRequest {

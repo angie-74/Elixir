@@ -1,7 +1,7 @@
 // Copyright 2026 Elixir Project Authors
 // Licensed under the Apache License, Version 2.0
 //
-// The request for a texture pack follows rbxcache (MIT), Copyright (c) 2026 pirxcy.
+// The request for a texture pack and the order of the requests follow rbxcache (MIT), Copyright (c) 2026 pirxcy.
 
 #include "elixir_runtime/signed_in_assets.h"
 
@@ -21,10 +21,13 @@ namespace {
 
 namespace ms = mocktail::services;
 
+constexpr std::string_view kAssetHost = "assetdelivery.roblox.com";
 constexpr std::string_view kAssetAddress = "https://assetdelivery.roblox.com/v1/asset/?id=";
 constexpr std::string_view kTexturePacks =
     R"([{"format":"ktx2","majorVersion":"8","fidelity":"/////AE="},{"format":"ktx2","majorVersion":"7rdo","fidelity":"/////AE="}])";
-constexpr std::string_view kAllowedHostEnding = ".rbxcdn.com";
+constexpr std::string_view kRobloxFileHost = "contentdelivery.roblox.com";
+constexpr std::string_view kCdnHostEnding = ".rbxcdn.com";
+constexpr std::size_t kLongestHost = 80;
 constexpr long kTimeoutMs = 40000;
 
 std::string Base64ForQuery(std::string_view text) {
@@ -75,14 +78,86 @@ std::string LocationOf(const std::vector<std::string>& headers) {
   return {};
 }
 
-bool IsRobloxCdn(std::string_view address) {
+std::string HostOf(std::string_view address) {
   constexpr std::string_view scheme = "https://";
-  if (address.size() <= scheme.size() || address.substr(0, scheme.size()) != scheme) return false;
+  if (address.size() <= scheme.size() || address.substr(0, scheme.size()) != scheme) return {};
   const std::size_t end = address.find_first_of("/?#", scheme.size());
   const std::string_view host = address.substr(scheme.size(), end == std::string_view::npos ? end : end - scheme.size());
-  if (host.find('@') != std::string_view::npos || host.find(':') != std::string_view::npos) return false;
-  return host.size() > kAllowedHostEnding.size() &&
-         host.substr(host.size() - kAllowedHostEnding.size()) == kAllowedHostEnding;
+  if (host.empty() || host.size() > kLongestHost) return {};
+  std::string out;
+  for (const char raw : host) {
+    const char c = raw >= 'A' && raw <= 'Z' ? static_cast<char>(raw - 'A' + 'a') : raw;
+    if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '.' || c == '-')) return {};
+    out.push_back(c);
+  }
+  return out;
+}
+
+bool IsRobloxFileHost(std::string_view host) {
+  if (host == kRobloxFileHost) return true;
+  return host.size() > kCdnHostEnding.size() && host.substr(host.size() - kCdnHostEnding.size()) == kCdnHostEnding;
+}
+
+SignedInAsset Ask(const std::string& credential, ms::HttpClient& http, const SignedInAssetRequest& request,
+                  std::uint64_t place) {
+  SignedInAsset result;
+  result.signed_in = true;
+  ms::HttpRequest first;
+  first.url = std::string(kAssetAddress) + std::to_string(request.asset);
+  if (request.texture_pack) first.url += "&contentRepresentationPriorityList=" + Base64ForQuery(kTexturePacks);
+  first.timeout_ms = kTimeoutMs;
+  first.maximum_body_bytes = request.maximum_bytes;
+  first.follow_redirects = false;
+  if (place != 0) first.headers.push_back("Roblox-Place-Id: " + std::to_string(place));
+  first.headers.push_back("Cookie: " + credential);
+  ms::HttpResponse response = http.Get(first);
+  for (std::string& header : first.headers) Wipe(&header);
+  std::string location = LocationOf(response.headers);
+  for (std::string& header : response.headers) Wipe(&header);
+  if (!response.transport_ok) {
+    Wipe(&location);
+    result.detail = "no answer from " + std::string(kAssetHost);
+    return result;
+  }
+  if (response.status_code < 300 || response.status_code >= 400) {
+    Wipe(&location);
+    if (response.status_code == 200 && response.body.empty()) {
+      result.detail = std::string(kAssetHost) + " sent an empty file";
+      return result;
+    }
+    result.status = response.status_code;
+    if (result.status == 200) result.body = std::move(response.body);
+    return result;
+  }
+  const std::string host = HostOf(location);
+  if (!IsRobloxFileHost(host)) {
+    Wipe(&location);
+    result.detail = host.empty() ? std::string("sent on without a usable address") : "sent on to " + host;
+    return result;
+  }
+  ms::HttpRequest second;
+  second.url = std::move(location);
+  second.timeout_ms = kTimeoutMs;
+  second.maximum_body_bytes = request.maximum_bytes;
+  second.follow_redirects = false;
+  response = http.Get(second);
+  Wipe(&second.url);
+  for (std::string& header : response.headers) Wipe(&header);
+  if (!response.transport_ok) {
+    result.detail = "no answer from " + host;
+    return result;
+  }
+  if (response.status_code != 200) {
+    result.detail = host + " answered " + std::to_string(response.status_code);
+    return result;
+  }
+  if (response.body.empty()) {
+    result.detail = host + " sent an empty file";
+    return result;
+  }
+  result.status = 200;
+  result.body = std::move(response.body);
+  return result;
 }
 
 }
@@ -106,40 +181,11 @@ SignedInAsset FetchSignedInAsset(const std::filesystem::path& auth_folder, ms::H
     Wipe(&credential);
     return result;
   }
-  result.signed_in = true;
-  ms::HttpRequest first;
-  first.url = std::string(kAssetAddress) + std::to_string(request.asset);
-  if (request.texture_pack) first.url += "&contentRepresentationPriorityList=" + Base64ForQuery(kTexturePacks);
-  first.timeout_ms = kTimeoutMs;
-  first.maximum_body_bytes = request.maximum_bytes;
-  first.follow_redirects = false;
-  if (request.place != 0) first.headers.push_back("Roblox-Place-Id: " + std::to_string(request.place));
-  first.headers.push_back("Cookie: " + credential);
-  Wipe(&credential);
-  ms::HttpResponse response = http.Get(first);
-  for (std::string& header : first.headers) Wipe(&header);
-  const std::string location = LocationOf(response.headers);
-  for (std::string& header : response.headers) Wipe(&header);
-  if (!response.transport_ok) return result;
-  result.status = response.status_code;
-  if (response.status_code >= 300 && response.status_code < 400) {
-    if (!IsRobloxCdn(location)) {
-      result.status = 0;
-      return result;
-    }
-    ms::HttpRequest second;
-    second.url = location;
-    second.timeout_ms = kTimeoutMs;
-    second.maximum_body_bytes = request.maximum_bytes;
-    second.follow_redirects = false;
-    response = http.Get(second);
-    if (!response.transport_ok) {
-      result.status = 0;
-      return result;
-    }
-    result.status = response.status_code;
+  result = Ask(credential, http, request, 0);
+  if ((result.status == 401 || result.status == 403) && request.place != 0) {
+    result = Ask(credential, http, request, request.place);
   }
-  if (result.status == 200) result.body = std::move(response.body);
+  Wipe(&credential);
   return result;
 }
 

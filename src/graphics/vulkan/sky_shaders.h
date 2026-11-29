@@ -1,0 +1,76 @@
+// Copyright 2026 Elixir Project Authors
+// Licensed under the Apache License, Version 2.0
+#ifndef ELIXIR_GRAPHICS_VULKAN_SKY_SHADERS_H_
+#define ELIXIR_GRAPHICS_VULKAN_SKY_SHADERS_H_
+
+#include <cstddef>
+#include <cstdint>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "graphics/vulkan/shader_pack.h"
+#include "graphics/vulkan/vulkan_host_headers.h"
+
+namespace elixir::vulkan {
+
+struct SkyOptions {
+  std::string sky;
+  std::wstring shader_pack;
+  bool trace_pipelines = false;
+  bool hide_interface = false;
+};
+
+std::vector<std::string> SkyNames();
+bool IsSkyName(std::string_view name);
+
+void ConfigureSkyShaders(const SkyOptions& options);
+void ForgetSkyDevice(VkDevice device);
+
+struct SkyShaderCode {
+  const std::uint32_t* words = nullptr;
+  std::size_t bytes = 0;
+};
+
+SkyShaderCode FindSkyShader(std::string_view name);
+std::vector<std::string> SkyShaderNames();
+
+enum class SkyFamily { kNone, kClassic, kAtmosphere };
+
+struct SkyPlan {
+  SkyFamily family = SkyFamily::kNone;
+  std::string vertex;
+  std::string fragment;
+  bool globals = false;
+  bool params_in_fragment = false;
+  bool reflection = false;
+  bool rgbe = false;
+  bool vertex_colour = false;
+  bool linear = false;
+};
+
+bool PlanSkyPipeline(std::string_view sky, std::string_view vertex_shader, std::string_view fragment_shader,
+                     bool depth_test, SkyPlan* plan);
+
+struct SkyBinding {
+  std::uint32_t binding = 0;
+  VkDescriptorType type = VK_DESCRIPTOR_TYPE_SAMPLER;
+  VkShaderStageFlags stages = 0;
+};
+
+bool SkyPlanFits(const SkyPlan& plan, const std::vector<SkyBinding>& buffers, const std::vector<SkyBinding>& textures,
+                 const std::vector<std::uint32_t>& vertex_locations, std::string* why);
+
+bool SkyShaderIsKnown(std::string_view name, const ShaderInterface& shader, std::string* why);
+
+struct SkyClock {
+  float turn = 0.0f;
+  float pace = 0.0f;
+  float seconds = 0.0f;
+};
+
+SkyClock SkyClockAt(double seconds);
+
+}
+
+#endif

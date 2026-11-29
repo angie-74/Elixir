@@ -21,6 +21,7 @@
 #include "graphics/vulkan/generated/vk_sysv_thunks.h"
 #include "graphics/vulkan/present_policy.h"
 #include "graphics/vulkan/present_scaling.h"
+#include "graphics/vulkan/sky_shaders.h"
 #include "platform/windows/guest_tls.h"
 
 namespace elixir::vulkan {
@@ -1250,6 +1251,7 @@ ELIXIR_SYSV void elixir_vk_intercept_vkDestroyDevice(VkDevice device,
     vk::RespecializeLocked(state);
   }
   vk::Etc2Emulation().DestroyDevice(device);
+  vk::ForgetSkyDevice(device);
   if (destroy != nullptr) destroy(device, nullptr);
 }
 

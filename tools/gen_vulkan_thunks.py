@@ -108,6 +108,15 @@ INTERCEPTED = [
     'vkCmdCopyImageToBuffer',
     'vkCmdCopyImageToBuffer2',
     'vkCmdCopyImageToBuffer2KHR',
+    'vkCreateShaderModule',
+    'vkDestroyShaderModule',
+    'vkCreateDescriptorSetLayout',
+    'vkDestroyDescriptorSetLayout',
+    'vkCreatePipelineLayout',
+    'vkDestroyPipelineLayout',
+    'vkCreateGraphicsPipelines',
+    'vkDestroyPipeline',
+    'vkCmdBindPipeline',
 ]
 
 SAFE_SCALARS = {
