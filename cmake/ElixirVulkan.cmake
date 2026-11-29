@@ -13,6 +13,7 @@ add_library(elixir_vulkan STATIC
   "${ELIXIR_VULKAN_SRC}/etc2_emulation.cc"
   "${ELIXIR_VULKAN_SRC}/texture_override.cc"
   "${ELIXIR_VULKAN_SRC}/shader_pack.cc"
+  "${ELIXIR_VULKAN_SRC}/sky_maps.cc"
   "${ELIXIR_VULKAN_SRC}/sky_shaders.cc"
 )
 elixir_target(elixir_vulkan)
@@ -45,6 +46,10 @@ if(BUILD_TESTING)
     "${ELIXIR_VULKAN_TESTS}/vulkan_present_scaling_test.cc"
     "${ELIXIR_VULKAN_TESTS}/vulkan_sky_shaders_test.cc")
   target_link_libraries(elixir_vulkan_unit_test PRIVATE elixir_vulkan)
+
+  elixir_gtest(elixir_sky_render_test
+    "${ELIXIR_VULKAN_TESTS}/vulkan_sky_render_test.cc")
+  target_link_libraries(elixir_sky_render_test PRIVATE elixir_vulkan)
 
   elixir_gtest(elixir_vulkan_integration_test
     "${ELIXIR_VULKAN_TESTS}/vulkan_guest_integration_test.cc")

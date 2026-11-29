@@ -107,6 +107,7 @@ bool ReadShaderInterface(const std::uint32_t* words, std::size_t count, ShaderIn
   constexpr std::uint32_t kNone = 0xFFFFFFFFu;
   constexpr std::uint32_t kOpTypeFloat = 22;
   constexpr std::uint32_t kOpTypeVector = 23;
+  constexpr std::uint32_t kOpTypeImage = 25;
   constexpr std::uint32_t kOpTypeStruct = 30;
   constexpr std::uint32_t kOpTypePointer = 32;
   constexpr std::uint32_t kOpVariable = 59;
@@ -159,6 +160,8 @@ bool ReadShaderInterface(const std::uint32_t* words, std::size_t count, ShaderIn
       components[args[0]] = 1;
     } else if (op == kOpTypeVector && given >= 3 && args[0] < bound && args[1] < bound) {
       components[args[0]] = components[args[1]] == 1 && args[2] <= 4 ? static_cast<std::uint8_t>(args[2]) : 0;
+    } else if (op == kOpTypeImage && given >= 5 && args[4] == 1) {
+      out->array_textures = true;
     } else if (op == kOpTypeStruct && given >= 1 && args[0] < bound) {
       members[args[0]].assign(args + 1, args + given);
     } else if (op == kOpTypePointer && given >= 3 && args[0] < bound && args[2] < bound) {

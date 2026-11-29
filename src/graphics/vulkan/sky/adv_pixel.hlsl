@@ -8,8 +8,13 @@
 
 [[vk::binding(0, 0)]] cbuffer CB0 { float4 G[21]; };
 [[vk::binding(1, 0)]] cbuffer CB1 { float4 P[22]; };
+#if MAPS
+[[vk::binding(0, 1)]] Texture2DArray SkyMapTexture;
+[[vk::binding(0, 1)]] SamplerState SkyMapSampler;
+#else
 [[vk::binding(0, 1)]] Texture2D DiffuseMapTexture;
 [[vk::binding(0, 1)]] SamplerState DiffuseMapSampler;
+#endif
 
 #define CAMERA_POSITION (G[11].xyz)
 #define SUN_DIRECTION (G[16].xyz)
@@ -34,6 +39,18 @@ float3 Effect(float3 rgb, SkyIn i, float3 n)
 
 float4 main(SkyIn i) : SV_Target
 {
+#if MAPS
+    float3 sent = Effect(float3(0.0, 0.0, 0.0), i, normalize(i.direction));
+    if (LINEAR != 0)
+    {
+        sent = sent * sent;
+    }
+    else
+    {
+        sent = saturate(sent + Grain(i));
+    }
+    return float4(sent, 1.0);
+#else
     float4 texel = DiffuseMapTexture.Sample(DiffuseMapSampler, i.uv);
     float4 c;
     if (RGBE != 0)
@@ -68,4 +85,5 @@ float4 main(SkyIn i) : SV_Target
         rgb = Effect(rgb, i, n);
     }
     return float4(rgb * c.w, max(1.0 - fs, step(0.5, min(texel.x, texel.w))));
+#endif
 }

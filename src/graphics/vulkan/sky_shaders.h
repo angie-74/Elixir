@@ -19,17 +19,24 @@ struct SkyOptions {
   std::wstring shader_pack;
   bool trace_pipelines = false;
   bool hide_interface = false;
+  std::uint32_t map_size = 0;
 };
 
 std::vector<std::string> SkyNames();
 bool IsSkyName(std::string_view name);
+bool SkyUsesMaps(std::string_view name);
 
 void ConfigureSkyShaders(const SkyOptions& options);
+void RememberSkyDevice(VkDevice device, VkPhysicalDevice physical_device,
+                       const VkPhysicalDeviceMemoryProperties& memory);
 void ForgetSkyDevice(VkDevice device);
+void ForgetSkyCommands(VkCommandBuffer commands);
+void SendSkyMaps(VkQueue queue);
 
 struct SkyShaderCode {
   const std::uint32_t* words = nullptr;
   std::size_t bytes = 0;
+  bool maps = false;
 };
 
 SkyShaderCode FindSkyShader(std::string_view name);
@@ -47,6 +54,7 @@ struct SkyPlan {
   bool rgbe = false;
   bool vertex_colour = false;
   bool linear = false;
+  bool maps = false;
 };
 
 bool PlanSkyPipeline(std::string_view sky, std::string_view vertex_shader, std::string_view fragment_shader,

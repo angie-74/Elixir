@@ -168,10 +168,6 @@ ELIXIR_SYSV void elixir_vk_sysv_vkCmdBindDescriptorBuffersEXT(VkCommandBuffer co
   ELIXIR_VK_HOST(vkCmdBindDescriptorBuffersEXT)(commandBuffer, bufferCount, pBindingInfos);
 }
 
-ELIXIR_SYSV void elixir_vk_sysv_vkCmdBindDescriptorSets(VkCommandBuffer commandBuffer, VkPipelineBindPoint pipelineBindPoint, VkPipelineLayout layout, uint32_t firstSet, uint32_t descriptorSetCount, const VkDescriptorSet* pDescriptorSets, uint32_t dynamicOffsetCount, const uint32_t* pDynamicOffsets) {
-  ELIXIR_VK_HOST(vkCmdBindDescriptorSets)(commandBuffer, pipelineBindPoint, layout, firstSet, descriptorSetCount, pDescriptorSets, dynamicOffsetCount, pDynamicOffsets);
-}
-
 ELIXIR_SYSV void elixir_vk_sysv_vkCmdBindDescriptorSets2(VkCommandBuffer commandBuffer, const VkBindDescriptorSetsInfo* pBindDescriptorSetsInfo) {
   ELIXIR_VK_HOST(vkCmdBindDescriptorSets2)(commandBuffer, pBindDescriptorSetsInfo);
 }
@@ -1968,14 +1964,6 @@ ELIXIR_SYSV void elixir_vk_sysv_vkGetDeviceMicromapCompatibilityEXT(VkDevice dev
   ELIXIR_VK_HOST(vkGetDeviceMicromapCompatibilityEXT)(device, pVersionInfo, pCompatibility);
 }
 
-ELIXIR_SYSV void elixir_vk_sysv_vkGetDeviceQueue(VkDevice device, uint32_t queueFamilyIndex, uint32_t queueIndex, VkQueue* pQueue) {
-  ELIXIR_VK_HOST(vkGetDeviceQueue)(device, queueFamilyIndex, queueIndex, pQueue);
-}
-
-ELIXIR_SYSV void elixir_vk_sysv_vkGetDeviceQueue2(VkDevice device, const VkDeviceQueueInfo2* pQueueInfo, VkQueue* pQueue) {
-  ELIXIR_VK_HOST(vkGetDeviceQueue2)(device, pQueueInfo, pQueue);
-}
-
 ELIXIR_SYSV VkResult elixir_vk_sysv_vkGetDeviceSubpassShadingMaxWorkgroupSizeHUAWEI(VkDevice device, VkRenderPass renderpass, VkExtent2D* pMaxWorkgroupSize) {
   return ELIXIR_VK_HOST(vkGetDeviceSubpassShadingMaxWorkgroupSizeHUAWEI)(device, renderpass, pMaxWorkgroupSize);
 }
@@ -2844,7 +2832,7 @@ ELIXIR_VK_SIGNATURE(vkCmdBeginVideoCodingKHR, elixir_vk_sysv_vkCmdBeginVideoCodi
 ELIXIR_VK_SIGNATURE(vkCmdBindDescriptorBufferEmbeddedSamplers2EXT, elixir_vk_sysv_vkCmdBindDescriptorBufferEmbeddedSamplers2EXT)
 ELIXIR_VK_SIGNATURE(vkCmdBindDescriptorBufferEmbeddedSamplersEXT, elixir_vk_sysv_vkCmdBindDescriptorBufferEmbeddedSamplersEXT)
 ELIXIR_VK_SIGNATURE(vkCmdBindDescriptorBuffersEXT, elixir_vk_sysv_vkCmdBindDescriptorBuffersEXT)
-ELIXIR_VK_SIGNATURE(vkCmdBindDescriptorSets, elixir_vk_sysv_vkCmdBindDescriptorSets)
+ELIXIR_VK_SIGNATURE(vkCmdBindDescriptorSets, elixir_vk_intercept_vkCmdBindDescriptorSets)
 ELIXIR_VK_SIGNATURE(vkCmdBindDescriptorSets2, elixir_vk_sysv_vkCmdBindDescriptorSets2)
 ELIXIR_VK_SIGNATURE(vkCmdBindDescriptorSets2KHR, elixir_vk_sysv_vkCmdBindDescriptorSets2KHR)
 ELIXIR_VK_SIGNATURE(vkCmdBindIndexBuffer, elixir_vk_sysv_vkCmdBindIndexBuffer)
@@ -3347,8 +3335,8 @@ ELIXIR_VK_SIGNATURE(vkGetDeviceMemoryOpaqueCaptureAddress, elixir_vk_sysv_vkGetD
 ELIXIR_VK_SIGNATURE(vkGetDeviceMemoryOpaqueCaptureAddressKHR, elixir_vk_sysv_vkGetDeviceMemoryOpaqueCaptureAddressKHR)
 ELIXIR_VK_SIGNATURE(vkGetDeviceMicromapCompatibilityEXT, elixir_vk_sysv_vkGetDeviceMicromapCompatibilityEXT)
 ELIXIR_VK_SIGNATURE(vkGetDeviceProcAddr, elixir_vk_intercept_vkGetDeviceProcAddr)
-ELIXIR_VK_SIGNATURE(vkGetDeviceQueue, elixir_vk_sysv_vkGetDeviceQueue)
-ELIXIR_VK_SIGNATURE(vkGetDeviceQueue2, elixir_vk_sysv_vkGetDeviceQueue2)
+ELIXIR_VK_SIGNATURE(vkGetDeviceQueue, elixir_vk_intercept_vkGetDeviceQueue)
+ELIXIR_VK_SIGNATURE(vkGetDeviceQueue2, elixir_vk_intercept_vkGetDeviceQueue2)
 ELIXIR_VK_SIGNATURE(vkGetDeviceSubpassShadingMaxWorkgroupSizeHUAWEI, elixir_vk_sysv_vkGetDeviceSubpassShadingMaxWorkgroupSizeHUAWEI)
 ELIXIR_VK_SIGNATURE(vkGetDeviceTensorMemoryRequirementsARM, elixir_vk_sysv_vkGetDeviceTensorMemoryRequirementsARM)
 ELIXIR_VK_SIGNATURE(vkGetDisplayModeProperties2KHR, elixir_vk_sysv_vkGetDisplayModeProperties2KHR)
@@ -3634,7 +3622,7 @@ const CommandInfo kCommands[kCommandCount] = {
     {"vkCmdBindDescriptorBufferEmbeddedSamplers2EXT", ELIXIR_VK_PROC(elixir_vk_sysv_vkCmdBindDescriptorBufferEmbeddedSamplers2EXT), 0, "VK_KHR_maintenance6", CommandLevel::kDevice, 0},
     {"vkCmdBindDescriptorBufferEmbeddedSamplersEXT", ELIXIR_VK_PROC(elixir_vk_sysv_vkCmdBindDescriptorBufferEmbeddedSamplersEXT), 0, "VK_EXT_descriptor_buffer", CommandLevel::kDevice, 0},
     {"vkCmdBindDescriptorBuffersEXT", ELIXIR_VK_PROC(elixir_vk_sysv_vkCmdBindDescriptorBuffersEXT), 0, "VK_EXT_descriptor_buffer", CommandLevel::kDevice, 0},
-    {"vkCmdBindDescriptorSets", ELIXIR_VK_PROC(elixir_vk_sysv_vkCmdBindDescriptorSets), VK_API_VERSION_1_0, nullptr, CommandLevel::kDevice, kCommandCore | kCommandLibvulkanExport},
+    {"vkCmdBindDescriptorSets", ELIXIR_VK_PROC(elixir_vk_intercept_vkCmdBindDescriptorSets), VK_API_VERSION_1_0, nullptr, CommandLevel::kDevice, kCommandCore | kCommandIntercepted | kCommandLibvulkanExport},
     {"vkCmdBindDescriptorSets2", ELIXIR_VK_PROC(elixir_vk_sysv_vkCmdBindDescriptorSets2), VK_API_VERSION_1_4, nullptr, CommandLevel::kDevice, kCommandCore | kCommandLibvulkanExport},
     {"vkCmdBindDescriptorSets2KHR", ELIXIR_VK_PROC(elixir_vk_sysv_vkCmdBindDescriptorSets2KHR), 0, "VK_KHR_maintenance6", CommandLevel::kDevice, kCommandAlias},
     {"vkCmdBindIndexBuffer", ELIXIR_VK_PROC(elixir_vk_sysv_vkCmdBindIndexBuffer), VK_API_VERSION_1_0, nullptr, CommandLevel::kDevice, kCommandCore | kCommandLibvulkanExport},
@@ -4139,8 +4127,8 @@ const CommandInfo kCommands[kCommandCount] = {
     {"vkGetDeviceMemoryOpaqueCaptureAddressKHR", ELIXIR_VK_PROC(elixir_vk_sysv_vkGetDeviceMemoryOpaqueCaptureAddressKHR), 0, "VK_KHR_buffer_device_address", CommandLevel::kDevice, kCommandAlias},
     {"vkGetDeviceMicromapCompatibilityEXT", ELIXIR_VK_PROC(elixir_vk_sysv_vkGetDeviceMicromapCompatibilityEXT), 0, "VK_EXT_opacity_micromap", CommandLevel::kDevice, 0},
     {"vkGetDeviceProcAddr", ELIXIR_VK_PROC(elixir_vk_intercept_vkGetDeviceProcAddr), VK_API_VERSION_1_0, nullptr, CommandLevel::kDevice, kCommandCore | kCommandIntercepted | kCommandLibvulkanExport},
-    {"vkGetDeviceQueue", ELIXIR_VK_PROC(elixir_vk_sysv_vkGetDeviceQueue), VK_API_VERSION_1_0, nullptr, CommandLevel::kDevice, kCommandCore | kCommandLibvulkanExport},
-    {"vkGetDeviceQueue2", ELIXIR_VK_PROC(elixir_vk_sysv_vkGetDeviceQueue2), VK_API_VERSION_1_1, nullptr, CommandLevel::kDevice, kCommandCore | kCommandLibvulkanExport},
+    {"vkGetDeviceQueue", ELIXIR_VK_PROC(elixir_vk_intercept_vkGetDeviceQueue), VK_API_VERSION_1_0, nullptr, CommandLevel::kDevice, kCommandCore | kCommandIntercepted | kCommandLibvulkanExport},
+    {"vkGetDeviceQueue2", ELIXIR_VK_PROC(elixir_vk_intercept_vkGetDeviceQueue2), VK_API_VERSION_1_1, nullptr, CommandLevel::kDevice, kCommandCore | kCommandIntercepted | kCommandLibvulkanExport},
     {"vkGetDeviceSubpassShadingMaxWorkgroupSizeHUAWEI", ELIXIR_VK_PROC(elixir_vk_sysv_vkGetDeviceSubpassShadingMaxWorkgroupSizeHUAWEI), 0, "VK_HUAWEI_subpass_shading", CommandLevel::kDevice, 0},
     {"vkGetDeviceTensorMemoryRequirementsARM", ELIXIR_VK_PROC(elixir_vk_sysv_vkGetDeviceTensorMemoryRequirementsARM), 0, "VK_ARM_tensors", CommandLevel::kDevice, 0},
     {"vkGetDisplayModeProperties2KHR", ELIXIR_VK_PROC(elixir_vk_sysv_vkGetDisplayModeProperties2KHR), 0, "VK_KHR_get_display_properties2", CommandLevel::kInstance, 0},

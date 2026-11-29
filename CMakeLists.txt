@@ -10,7 +10,7 @@
 
 cmake_minimum_required(VERSION 3.20)
 project(Elixir
-  VERSION 0.1.17
+  VERSION 0.1.18
   DESCRIPTION "Native Android Gaming for Windows"
   LANGUAGES CXX
 )

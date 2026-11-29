@@ -14,8 +14,13 @@
 #define CAMERA_POSITION (float3(0.0, 0.0, 0.0))
 #define SUN_DIRECTION (float3(-0.45, -0.35, -0.82))
 #endif
+#if MAPS
+[[vk::binding(0, 1)]] Texture2DArray SkyMapTexture;
+[[vk::binding(0, 1)]] SamplerState SkyMapSampler;
+#else
 [[vk::binding(0, 1)]] Texture2D DiffuseMapTexture;
 [[vk::binding(0, 1)]] SamplerState DiffuseMapSampler;
+#endif
 
 struct SkyIn
 {
@@ -49,8 +54,17 @@ float SkyboxFace(float3 p)
 
 float4 main(SkyIn i) : SV_Target
 {
-    float face = SkyboxFace(i.direction);
     float3 n = normalize(i.direction);
+#if MAPS
+    float3 sent = Effect(float3(0.0, 0.0, 0.0), i, n);
+#if GLOBALS
+    sent = saturate(sent + Grain(i));
+#else
+    sent = sqr3(sent);
+#endif
+    return float4(sent, 1.0);
+#else
+    float face = SkyboxFace(i.direction);
     float4 texel = DiffuseMapTexture.Sample(DiffuseMapSampler, i.uv);
     float4 tint = (VCOLOR != 0) ? i.colour : float4(1.0, 1.0, 1.0, 1.0);
     float3 rgb;
@@ -75,4 +89,5 @@ float4 main(SkyIn i) : SV_Target
     rgb = lerp(rgb, sqr3(Effect(sqrt(saturate(rgb)), i, n)), face);
 #endif
     return float4(rgb * scale, alpha);
+#endif
 }

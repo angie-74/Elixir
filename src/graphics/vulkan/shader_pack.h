@@ -53,6 +53,7 @@ struct ShaderInterface {
   std::vector<ShaderBlock> blocks;
   std::vector<ShaderTexture> textures;
   bool push_constants = false;
+  bool array_textures = false;
 };
 
 bool ReadShaderInterface(const std::uint32_t* words, std::size_t count, ShaderInterface* out);

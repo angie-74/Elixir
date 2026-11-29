@@ -231,13 +231,16 @@ rbxcache (design, file layouts and sky effects)
   https://raw.githubusercontent.com/PirxcyFinal/rbxcache/main/packs.json;
   the packs are their authors' work and are fetched when the user turns
   one on, not shipped with Elixir.
-- The moving skies of the Mods page are rbxcache's sky effects. The files
-  src/graphics/vulkan/sky/*_effect.hlsl and *_functions.hlsl are its HLSL
-  sources (src/skies/hlsl) with the comments removed, the values they read
-  from Roblox's Direct3D shaders replaced by Elixir's own clock and screen
-  helpers, and their hash functions left out; classic_pixel.hlsl,
-  adv_pixel.hlsl, classic_vertex.hlsl and adv_vertex.hlsl follow its
-  frames. They are compiled into
+- Four of the moving skies of the Mods page (Cherry blossom, Lanterns,
+  Synthwave, Blood moon) are rbxcache's sky effects. The files
+  src/graphics/vulkan/sky/sakura_*.hlsl, lanterns_*.hlsl, synthwave_*.hlsl
+  and bloodmoon_*.hlsl are its HLSL sources (src/skies/hlsl) with the
+  comments removed, the values they read from Roblox's Direct3D shaders
+  replaced by Elixir's own clock and screen helpers, and their hash
+  functions left out; classic_pixel.hlsl, adv_pixel.hlsl,
+  classic_vertex.hlsl and adv_vertex.hlsl follow its frames. The other
+  eight skies (real_functions.hlsl, real_effect.hlsl, sky_maps.cc) are
+  Elixir's own code. They are compiled into
   src/graphics/vulkan/generated/sky_shaders_data.inc, which is part of
   Elixir.exe. The layout of Roblox's shader pack
   (src/graphics/vulkan/shader_pack.cc) is the one rbxcache describes, and

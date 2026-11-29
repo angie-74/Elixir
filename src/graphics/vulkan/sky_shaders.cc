@@ -1,7 +1,7 @@
 // Copyright 2026 Elixir Project Authors
 // Licensed under the Apache License, Version 2.0
 //
-// The sky effects follow rbxcache (MIT), Copyright (c) 2026 pirxcy.
+// Four of the sky effects follow rbxcache (MIT), Copyright (c) 2026 pirxcy.
 #include "graphics/vulkan/sky_shaders.h"
 
 #include <zlib.h>
@@ -13,6 +13,7 @@
 #include <cstdarg>
 #include <cstdio>
 #include <cstring>
+#include <future>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -22,6 +23,7 @@
 
 #include "graphics/vulkan/generated/vk_sysv_thunks.h"
 #include "graphics/vulkan/shader_pack.h"
+#include "graphics/vulkan/sky_maps.h"
 
 namespace elixir::vulkan {
 
@@ -36,6 +38,8 @@ constexpr double kClockWrapSeconds = 3600.0;
 constexpr double kTurnSeconds = 3.6;
 constexpr double kPacePerSecond = 1.15;
 constexpr double kTau = 6.283185307179586;
+constexpr std::uint32_t kMostOwnSets = 8;
+constexpr std::uint64_t kUploadWaitNanoseconds = 5'000'000'000ull;
 
 constexpr std::uint32_t kGlobalsOffsets[] = {0, 128, 144, 160, 176, 208, 224, 240, 256, 272, 288, 304, 320};
 constexpr std::uint32_t kClassicParams[] = {0, 64, 192, 208};
@@ -71,6 +75,7 @@ struct DataEntry {
   std::string name;
   std::uint32_t offset = 0;
   std::uint32_t size = 0;
+  bool maps = false;
 };
 
 struct ShaderData {
@@ -102,6 +107,8 @@ const ShaderData& Data() {
         loaded->entries.clear();
         return loaded;
       }
+      ShaderInterface shader;
+      entry.maps = ReadShaderInterface(words.data() + entry.offset / 4, entry.size / 4, &shader) && shader.array_textures;
       loaded->entries.push_back(std::move(entry));
     }
     loaded->words = std::move(words);
@@ -123,16 +130,64 @@ struct CodeKey {
   bool operator<(const CodeKey& other) const { return hash != other.hash ? hash < other.hash : size < other.size; }
 };
 
+struct SetShape {
+  std::vector<SkyBinding> bindings;
+  bool known = false;
+  bool one_picture = false;
+  VkShaderStageFlags picture_stages = 0;
+};
+
 struct LayoutInfo {
   std::vector<std::uint64_t> sets;
+  std::vector<SetShape> shapes;
   bool clock = false;
   int trace_id = 0;
 };
 
 struct SkyPipeline {
   VkPipelineLayout layout = VK_NULL_HANDLE;
+  VkDescriptorSet pictures = VK_NULL_HANDLE;
+  VkShaderStageFlags picture_stages = 0;
   std::string label;
   bool drawn = false;
+};
+
+struct OwnSet {
+  VkDescriptorSetLayout layout = VK_NULL_HANDLE;
+  VkDescriptorSet set = VK_NULL_HANDLE;
+};
+
+struct DeviceInfo {
+  VkPhysicalDevice physical = VK_NULL_HANDLE;
+  VkPhysicalDeviceMemoryProperties memory{};
+  std::vector<VkQueueFlags> families;
+  bool tried = false;
+  std::string refused;
+  VkImage image = VK_NULL_HANDLE;
+  VkDeviceMemory image_memory = VK_NULL_HANDLE;
+  VkImageView view = VK_NULL_HANDLE;
+  VkSampler sampler = VK_NULL_HANDLE;
+  VkDescriptorPool pool = VK_NULL_HANDLE;
+  std::map<VkShaderStageFlags, OwnSet> sets;
+  VkBuffer staging = VK_NULL_HANDLE;
+  VkDeviceMemory staging_memory = VK_NULL_HANDLE;
+  VkCommandPool upload_pool = VK_NULL_HANDLE;
+  VkFence upload_fence = VK_NULL_HANDLE;
+  std::uint32_t size = 0;
+  std::uint32_t layers = 0;
+  std::uint32_t levels = 0;
+  bool upload_pending = false;
+};
+
+struct QueueInfo {
+  VkDevice device = VK_NULL_HANDLE;
+  std::uint32_t family = 0;
+};
+
+struct Tenure {
+  VkPipelineLayout layout = VK_NULL_HANDLE;
+  VkDescriptorSet pictures = VK_NULL_HANDLE;
+  VkShaderStageFlags picture_stages = 0;
 };
 
 struct Shaders {
@@ -143,11 +198,16 @@ struct Shaders {
   std::string classic_changed;
   std::string atmosphere_changed;
   std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
+  std::uint32_t map_size = kSkyMapSize;
+  std::shared_future<std::shared_ptr<const SkyMaps>> maps;
   std::map<CodeKey, std::string> names;
   std::unordered_map<std::uint64_t, std::string> modules;
-  std::unordered_map<std::uint64_t, std::vector<SkyBinding>> set_bindings;
+  std::unordered_map<std::uint64_t, SetShape> set_layouts;
   std::unordered_map<std::uint64_t, LayoutInfo> layouts;
   std::unordered_map<std::uint64_t, SkyPipeline> sky_pipelines;
+  std::unordered_map<std::uint64_t, DeviceInfo> devices;
+  std::unordered_map<std::uint64_t, QueueInfo> queues;
+  std::unordered_map<std::uint64_t, Tenure> tenures;
   std::map<std::pair<std::uint64_t, std::string>, VkShaderModule> own_modules;
   std::set<std::string> said;
   std::unordered_map<std::uint64_t, int> set_ids;
@@ -158,7 +218,9 @@ struct Shaders {
 
 std::atomic<bool> g_active{false};
 std::atomic<bool> g_clock_wanted{false};
+std::atomic<bool> g_upload_pending{false};
 std::atomic<std::uint64_t> g_bloom{0};
+std::atomic<std::uint64_t> g_tenures{0};
 
 Shaders& State() {
   static Shaders* state = new Shaders();
@@ -176,6 +238,12 @@ void RebuildBloomLocked(Shaders& state) {
   std::uint64_t bloom = 0;
   for (const auto& pipeline : state.sky_pipelines) bloom |= BloomBit(pipeline.first);
   g_bloom.store(bloom, std::memory_order_release);
+}
+
+void RebuildTenuresLocked(Shaders& state) {
+  std::uint64_t bloom = 0;
+  for (const auto& tenure : state.tenures) bloom |= BloomBit(tenure.first);
+  g_tenures.store(bloom, std::memory_order_release);
 }
 
 void SayOnceLocked(Shaders& state, const std::string& line) {
@@ -221,12 +289,301 @@ VkShaderModule OwnModuleLocked(Shaders& state, VkDevice device, const std::strin
   return module;
 }
 
+bool FindMemoryType(const VkPhysicalDeviceMemoryProperties& memory, std::uint32_t allowed, VkMemoryPropertyFlags wanted,
+                    std::uint32_t* type) {
+  for (std::uint32_t i = 0; i < memory.memoryTypeCount && i < VK_MAX_MEMORY_TYPES; ++i) {
+    if ((allowed & (1u << i)) != 0 && (memory.memoryTypes[i].propertyFlags & wanted) == wanted) {
+      *type = i;
+      return true;
+    }
+  }
+  return false;
+}
+
+void ReleaseUploadLocked(VkDevice device, DeviceInfo* info) {
+  if (info->upload_fence != VK_NULL_HANDLE) ELIXIR_VK_HOST(vkDestroyFence)(device, info->upload_fence, nullptr);
+  if (info->upload_pool != VK_NULL_HANDLE) ELIXIR_VK_HOST(vkDestroyCommandPool)(device, info->upload_pool, nullptr);
+  if (info->staging != VK_NULL_HANDLE) ELIXIR_VK_HOST(vkDestroyBuffer)(device, info->staging, nullptr);
+  if (info->staging_memory != VK_NULL_HANDLE) ELIXIR_VK_HOST(vkFreeMemory)(device, info->staging_memory, nullptr);
+  info->upload_fence = VK_NULL_HANDLE;
+  info->upload_pool = VK_NULL_HANDLE;
+  info->staging = VK_NULL_HANDLE;
+  info->staging_memory = VK_NULL_HANDLE;
+  info->upload_pending = false;
+}
+
+void ReleaseMapsLocked(VkDevice device, DeviceInfo* info) {
+  ReleaseUploadLocked(device, info);
+  for (const auto& own : info->sets) {
+    if (own.second.layout != VK_NULL_HANDLE) {
+      ELIXIR_VK_HOST(vkDestroyDescriptorSetLayout)(device, own.second.layout, nullptr);
+    }
+  }
+  info->sets.clear();
+  if (info->pool != VK_NULL_HANDLE) ELIXIR_VK_HOST(vkDestroyDescriptorPool)(device, info->pool, nullptr);
+  if (info->sampler != VK_NULL_HANDLE) ELIXIR_VK_HOST(vkDestroySampler)(device, info->sampler, nullptr);
+  if (info->view != VK_NULL_HANDLE) ELIXIR_VK_HOST(vkDestroyImageView)(device, info->view, nullptr);
+  if (info->image != VK_NULL_HANDLE) ELIXIR_VK_HOST(vkDestroyImage)(device, info->image, nullptr);
+  if (info->image_memory != VK_NULL_HANDLE) ELIXIR_VK_HOST(vkFreeMemory)(device, info->image_memory, nullptr);
+  info->pool = VK_NULL_HANDLE;
+  info->sampler = VK_NULL_HANDLE;
+  info->view = VK_NULL_HANDLE;
+  info->image = VK_NULL_HANDLE;
+  info->image_memory = VK_NULL_HANDLE;
+}
+
+void NoteUploadsLocked(Shaders& state) {
+  bool pending = false;
+  for (const auto& device : state.devices) pending = pending || device.second.upload_pending;
+  g_upload_pending.store(pending, std::memory_order_release);
+}
+
+bool MakeMapsLocked(Shaders& state, VkDevice device, DeviceInfo* info) {
+  if (info->tried) return info->refused.empty();
+  info->tried = true;
+  std::shared_ptr<const SkyMaps> maps;
+  try {
+    if (state.maps.valid()) maps = state.maps.get();
+    if (maps == nullptr) maps = std::make_shared<const SkyMaps>(GenerateSkyMaps(state.map_size));
+  } catch (const std::exception&) {
+    maps.reset();
+  }
+  if (maps == nullptr || maps->pixels.empty() || maps->levels == 0 || maps->layers == 0) {
+    info->refused = "its pictures could not be made";
+    return false;
+  }
+  const auto refuse = [device, info](const char* what, VkResult result) {
+    ReleaseMapsLocked(device, info);
+    info->refused = Format("the graphics driver did not make %s (result %d)", what, static_cast<int>(result));
+    return false;
+  };
+
+  VkImageCreateInfo image{};
+  image.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
+  image.imageType = VK_IMAGE_TYPE_2D;
+  image.format = VK_FORMAT_R8G8B8A8_UNORM;
+  image.extent = VkExtent3D{maps->size, maps->size, 1};
+  image.mipLevels = maps->levels;
+  image.arrayLayers = maps->layers;
+  image.samples = VK_SAMPLE_COUNT_1_BIT;
+  image.tiling = VK_IMAGE_TILING_OPTIMAL;
+  image.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+  image.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+  image.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+  VkResult result = ELIXIR_VK_HOST(vkCreateImage)(device, &image, nullptr, &info->image);
+  if (result != VK_SUCCESS) return refuse("the sky's pictures", result);
+
+  VkMemoryRequirements needs{};
+  ELIXIR_VK_HOST(vkGetImageMemoryRequirements)(device, info->image, &needs);
+  VkMemoryAllocateInfo allocate{};
+  allocate.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
+  allocate.allocationSize = needs.size;
+  if (!FindMemoryType(info->memory, needs.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
+                      &allocate.memoryTypeIndex) &&
+      !FindMemoryType(info->memory, needs.memoryTypeBits, 0, &allocate.memoryTypeIndex)) {
+    return refuse("room for the sky's pictures", VK_ERROR_OUT_OF_DEVICE_MEMORY);
+  }
+  result = ELIXIR_VK_HOST(vkAllocateMemory)(device, &allocate, nullptr, &info->image_memory);
+  if (result != VK_SUCCESS) return refuse("room for the sky's pictures", result);
+  result = ELIXIR_VK_HOST(vkBindImageMemory)(device, info->image, info->image_memory, 0);
+  if (result != VK_SUCCESS) return refuse("room for the sky's pictures", result);
+
+  VkImageViewCreateInfo view{};
+  view.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
+  view.image = info->image;
+  view.viewType = VK_IMAGE_VIEW_TYPE_2D_ARRAY;
+  view.format = image.format;
+  view.subresourceRange = VkImageSubresourceRange{VK_IMAGE_ASPECT_COLOR_BIT, 0, maps->levels, 0, maps->layers};
+  result = ELIXIR_VK_HOST(vkCreateImageView)(device, &view, nullptr, &info->view);
+  if (result != VK_SUCCESS) return refuse("a view of the sky's pictures", result);
+
+  VkSamplerCreateInfo sampler{};
+  sampler.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
+  sampler.magFilter = VK_FILTER_LINEAR;
+  sampler.minFilter = VK_FILTER_LINEAR;
+  sampler.mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR;
+  sampler.addressModeU = VK_SAMPLER_ADDRESS_MODE_REPEAT;
+  sampler.addressModeV = VK_SAMPLER_ADDRESS_MODE_REPEAT;
+  sampler.addressModeW = VK_SAMPLER_ADDRESS_MODE_REPEAT;
+  sampler.maxAnisotropy = 1.0f;
+  sampler.maxLod = VK_LOD_CLAMP_NONE;
+  result = ELIXIR_VK_HOST(vkCreateSampler)(device, &sampler, nullptr, &info->sampler);
+  if (result != VK_SUCCESS) return refuse("a sampler for the sky's pictures", result);
+
+  const VkDescriptorPoolSize pool_size{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, kMostOwnSets};
+  VkDescriptorPoolCreateInfo pool{};
+  pool.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
+  pool.maxSets = kMostOwnSets;
+  pool.poolSizeCount = 1;
+  pool.pPoolSizes = &pool_size;
+  result = ELIXIR_VK_HOST(vkCreateDescriptorPool)(device, &pool, nullptr, &info->pool);
+  if (result != VK_SUCCESS) return refuse("a place for the sky's picture sets", result);
+
+  VkBufferCreateInfo buffer{};
+  buffer.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
+  buffer.size = maps->pixels.size();
+  buffer.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
+  buffer.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+  result = ELIXIR_VK_HOST(vkCreateBuffer)(device, &buffer, nullptr, &info->staging);
+  if (result != VK_SUCCESS) return refuse("a buffer for the sky's pictures", result);
+  ELIXIR_VK_HOST(vkGetBufferMemoryRequirements)(device, info->staging, &needs);
+  allocate.allocationSize = needs.size;
+  bool coherent = true;
+  if (!FindMemoryType(info->memory, needs.memoryTypeBits,
+                      VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
+                      &allocate.memoryTypeIndex)) {
+    coherent = false;
+    if (!FindMemoryType(info->memory, needs.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT,
+                        &allocate.memoryTypeIndex)) {
+      return refuse("a buffer for the sky's pictures", VK_ERROR_OUT_OF_HOST_MEMORY);
+    }
+  }
+  result = ELIXIR_VK_HOST(vkAllocateMemory)(device, &allocate, nullptr, &info->staging_memory);
+  if (result != VK_SUCCESS) return refuse("a buffer for the sky's pictures", result);
+  result = ELIXIR_VK_HOST(vkBindBufferMemory)(device, info->staging, info->staging_memory, 0);
+  if (result != VK_SUCCESS) return refuse("a buffer for the sky's pictures", result);
+  void* mapped = nullptr;
+  result = ELIXIR_VK_HOST(vkMapMemory)(device, info->staging_memory, 0, VK_WHOLE_SIZE, 0, &mapped);
+  if (result != VK_SUCCESS || mapped == nullptr) return refuse("a buffer for the sky's pictures", result);
+  std::memcpy(mapped, maps->pixels.data(), maps->pixels.size());
+  if (!coherent) {
+    VkMappedMemoryRange range{};
+    range.sType = VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE;
+    range.memory = info->staging_memory;
+    range.size = VK_WHOLE_SIZE;
+    ELIXIR_VK_HOST(vkFlushMappedMemoryRanges)(device, 1, &range);
+  }
+  ELIXIR_VK_HOST(vkUnmapMemory)(device, info->staging_memory);
+
+  info->size = maps->size;
+  info->layers = maps->layers;
+  info->levels = maps->levels;
+  info->upload_pending = true;
+  state.maps = std::shared_future<std::shared_ptr<const SkyMaps>>();
+  NoteUploadsLocked(state);
+  Log("sky: %s draws from Elixir's own pictures (%u x %u, %u layers)", state.sky.c_str(), info->size, info->size,
+      info->layers);
+  return true;
+}
+
+VkDescriptorSet OwnSetLocked(VkDevice device, DeviceInfo* info, VkShaderStageFlags stages) {
+  const auto known = info->sets.find(stages);
+  if (known != info->sets.end()) return known->second.set;
+  if (info->sets.size() >= kMostOwnSets) return VK_NULL_HANDLE;
+  OwnSet own;
+  const VkDescriptorSetLayoutBinding binding{0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, stages, nullptr};
+  VkDescriptorSetLayoutCreateInfo layout{};
+  layout.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
+  layout.bindingCount = 1;
+  layout.pBindings = &binding;
+  if (ELIXIR_VK_HOST(vkCreateDescriptorSetLayout)(device, &layout, nullptr, &own.layout) != VK_SUCCESS) {
+    return VK_NULL_HANDLE;
+  }
+  VkDescriptorSetAllocateInfo allocate{};
+  allocate.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
+  allocate.descriptorPool = info->pool;
+  allocate.descriptorSetCount = 1;
+  allocate.pSetLayouts = &own.layout;
+  if (ELIXIR_VK_HOST(vkAllocateDescriptorSets)(device, &allocate, &own.set) != VK_SUCCESS || own.set == VK_NULL_HANDLE) {
+    ELIXIR_VK_HOST(vkDestroyDescriptorSetLayout)(device, own.layout, nullptr);
+    return VK_NULL_HANDLE;
+  }
+  const VkDescriptorImageInfo picture{info->sampler, info->view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+  VkWriteDescriptorSet write{};
+  write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+  write.dstSet = own.set;
+  write.descriptorCount = 1;
+  write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+  write.pImageInfo = &picture;
+  ELIXIR_VK_HOST(vkUpdateDescriptorSets)(device, 1, &write, 0, nullptr);
+  info->sets[stages] = own;
+  return own.set;
+}
+
+std::string UploadMapsLocked(VkDevice device, VkQueue queue, std::uint32_t family, DeviceInfo* info) {
+  const auto failed = [device, info](const char* what, VkResult result) {
+    ReleaseUploadLocked(device, info);
+    return Format("%s (result %d)", what, static_cast<int>(result));
+  };
+  VkCommandPoolCreateInfo pool{};
+  pool.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
+  pool.flags = VK_COMMAND_POOL_CREATE_TRANSIENT_BIT;
+  pool.queueFamilyIndex = family;
+  VkResult result = ELIXIR_VK_HOST(vkCreateCommandPool)(device, &pool, nullptr, &info->upload_pool);
+  if (result != VK_SUCCESS) return failed("no command pool", result);
+  VkCommandBufferAllocateInfo allocate{};
+  allocate.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
+  allocate.commandPool = info->upload_pool;
+  allocate.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+  allocate.commandBufferCount = 1;
+  VkCommandBuffer commands = VK_NULL_HANDLE;
+  result = ELIXIR_VK_HOST(vkAllocateCommandBuffers)(device, &allocate, &commands);
+  if (result != VK_SUCCESS || commands == VK_NULL_HANDLE) return failed("no command buffer", result);
+  VkCommandBufferBeginInfo begin{};
+  begin.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+  begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+  result = ELIXIR_VK_HOST(vkBeginCommandBuffer)(commands, &begin);
+  if (result != VK_SUCCESS) return failed("the command buffer did not start", result);
+
+  VkImageMemoryBarrier barrier{};
+  barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+  barrier.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+  barrier.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+  barrier.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+  barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+  barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+  barrier.image = info->image;
+  barrier.subresourceRange = VkImageSubresourceRange{VK_IMAGE_ASPECT_COLOR_BIT, 0, info->levels, 0, info->layers};
+  ELIXIR_VK_HOST(vkCmdPipelineBarrier)(commands, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0,
+                                       nullptr, 0, nullptr, 1, &barrier);
+  std::vector<VkBufferImageCopy> regions;
+  VkDeviceSize offset = 0;
+  for (std::uint32_t level = 0; level < info->levels; ++level) {
+    const std::uint32_t extent = std::max<std::uint32_t>(1, info->size >> level);
+    VkBufferImageCopy region{};
+    region.bufferOffset = offset;
+    region.imageSubresource = VkImageSubresourceLayers{VK_IMAGE_ASPECT_COLOR_BIT, level, 0, info->layers};
+    region.imageExtent = VkExtent3D{extent, extent, 1};
+    regions.push_back(region);
+    offset += static_cast<VkDeviceSize>(extent) * extent * 4 * info->layers;
+  }
+  ELIXIR_VK_HOST(vkCmdCopyBufferToImage)(commands, info->staging, info->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                                         static_cast<std::uint32_t>(regions.size()), regions.data());
+  barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+  barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+  barrier.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+  barrier.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+  ELIXIR_VK_HOST(vkCmdPipelineBarrier)(commands, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+                                       0, 0, nullptr, 0, nullptr, 1, &barrier);
+  result = ELIXIR_VK_HOST(vkEndCommandBuffer)(commands);
+  if (result != VK_SUCCESS) return failed("the command buffer did not end", result);
+  VkFenceCreateInfo fence{};
+  fence.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
+  result = ELIXIR_VK_HOST(vkCreateFence)(device, &fence, nullptr, &info->upload_fence);
+  if (result != VK_SUCCESS) return failed("no fence", result);
+  VkSubmitInfo submit{};
+  submit.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+  submit.commandBufferCount = 1;
+  submit.pCommandBuffers = &commands;
+  result = ELIXIR_VK_HOST(vkQueueSubmit)(queue, 1, &submit, info->upload_fence);
+  if (result != VK_SUCCESS) return failed("the graphics card did not take them", result);
+  result = ELIXIR_VK_HOST(vkWaitForFences)(device, 1, &info->upload_fence, VK_TRUE, kUploadWaitNanoseconds);
+  if (result != VK_SUCCESS) {
+    info->upload_pending = false;
+    return Format("the graphics card did not finish taking them (result %d)", static_cast<int>(result));
+  }
+  ReleaseUploadLocked(device, info);
+  return {};
+}
+
 struct Replacement {
   std::vector<VkPipelineShaderStageCreateInfo> stages;
   VkSpecializationInfo specialization{};
   VkSpecializationMapEntry entries[2]{};
   std::int32_t values[2]{};
   std::string label;
+  VkDescriptorSet pictures = VK_NULL_HANDLE;
+  VkShaderStageFlags picture_stages = 0;
   bool sky = false;
 };
 
@@ -296,25 +653,37 @@ std::unique_ptr<Replacement> PlanReplacementLocked(Shaders& state, VkDevice devi
   std::string why;
   const std::string& changed = plan.family == SkyFamily::kClassic ? state.classic_changed : state.atmosphere_changed;
   const auto layout = state.layouts.find(Key(info.layout));
+  VkDescriptorSet pictures = VK_NULL_HANDLE;
+  VkShaderStageFlags picture_stages = 0;
   if (!changed.empty()) {
     why = "this version of Roblox has other sky shaders than Elixir knows (" + changed + ")";
-  } else if (layout == state.layouts.end() || layout->second.sets.size() < 2) {
+  } else if (layout == state.layouts.end() || layout->second.shapes.size() < 2) {
     why = "its pipeline layout is not one Elixir has seen";
   } else if (!layout->second.clock) {
     why = "its pipeline layout has no room for the clock";
+  } else if (!layout->second.shapes[0].known || !layout->second.shapes[1].known) {
+    why = "its descriptor layouts are not ones Elixir has seen";
   } else {
-    const auto buffers = state.set_bindings.find(layout->second.sets[0]);
-    const auto textures = state.set_bindings.find(layout->second.sets[1]);
     std::vector<std::uint32_t> locations;
     if (info.pVertexInputState != nullptr) {
       for (std::uint32_t a = 0; a < info.pVertexInputState->vertexAttributeDescriptionCount; ++a) {
         locations.push_back(info.pVertexInputState->pVertexAttributeDescriptions[a].location);
       }
     }
-    if (buffers == state.set_bindings.end() || textures == state.set_bindings.end()) {
-      why = "its descriptor layouts are not ones Elixir has seen";
-    } else {
-      SkyPlanFits(plan, buffers->second, textures->second, locations, &why);
+    const SetShape& textures = layout->second.shapes[1];
+    if (SkyPlanFits(plan, layout->second.shapes[0].bindings, textures.bindings, locations, &why) && plan.maps) {
+      const auto known = state.devices.find(Key(device));
+      if (!textures.one_picture) {
+        why = "the sky's picture is not bound on its own";
+      } else if (known == state.devices.end()) {
+        why = "its graphics device is not one Elixir has seen";
+      } else if (!MakeMapsLocked(state, device, &known->second)) {
+        why = known->second.refused;
+      } else {
+        picture_stages = textures.picture_stages;
+        pictures = OwnSetLocked(device, &known->second, picture_stages);
+        if (pictures == VK_NULL_HANDLE) why = "the graphics driver did not make a set for the sky's pictures";
+      }
     }
   }
   if (!why.empty()) {
@@ -330,6 +699,8 @@ std::unique_ptr<Replacement> PlanReplacementLocked(Shaders& state, VkDevice devi
   auto replacement = std::make_unique<Replacement>();
   replacement->sky = true;
   replacement->label = pair + " as " + plan.fragment;
+  replacement->pictures = pictures;
+  replacement->picture_stages = picture_stages;
   replacement->stages.assign(info.pStages, info.pStages + info.stageCount);
   replacement->values[0] = plan.rgbe ? 1 : 0;
   replacement->values[1] = plan.family == SkyFamily::kClassic ? (plan.vertex_colour ? 1 : 0) : (plan.linear ? 1 : 0);
@@ -349,6 +720,25 @@ std::unique_ptr<Replacement> PlanReplacementLocked(Shaders& state, VkDevice devi
   return replacement;
 }
 
+VkDescriptorSet PicturesFor(VkCommandBuffer commands, VkPipelineLayout layout) {
+  Shaders& state = State();
+  std::lock_guard<std::mutex> lock(state.mutex);
+  const auto tenure = state.tenures.find(Key(commands));
+  if (tenure == state.tenures.end()) return VK_NULL_HANDLE;
+  bool fits = layout == tenure->second.layout;
+  if (!fits) {
+    const auto known = state.layouts.find(Key(layout));
+    fits = known != state.layouts.end() && known->second.shapes.size() >= 2 && known->second.shapes[1].one_picture &&
+           known->second.shapes[1].picture_stages == tenure->second.picture_stages;
+  }
+  if (!fits) {
+    SayOnceLocked(state, "sky: a set bound through another layout was left where the sky's pictures go");
+    return VK_NULL_HANDLE;
+  }
+  SayOnceLocked(state, "sky: Roblox's sky picture gives way to Elixir's pictures as it is bound");
+  return tenure->second.pictures;
+}
+
 }
 
 std::vector<std::string> SkyShaderNames() {
@@ -360,7 +750,7 @@ std::vector<std::string> SkyShaderNames() {
 SkyShaderCode FindSkyShader(std::string_view name) {
   const ShaderData& data = Data();
   for (const DataEntry& entry : data.entries) {
-    if (entry.name == name) return SkyShaderCode{data.words.data() + entry.offset / 4, entry.size};
+    if (entry.name == name) return SkyShaderCode{data.words.data() + entry.offset / 4, entry.size, entry.maps};
   }
   return {};
 }
@@ -381,6 +771,8 @@ bool IsSkyName(std::string_view name) {
   const std::vector<std::string> names = SkyNames();
   return std::find(names.begin(), names.end(), name) != names.end();
 }
+
+bool SkyUsesMaps(std::string_view name) { return FindSkyShader(std::string(name) + ".classic_globals").maps; }
 
 bool PlanSkyPipeline(std::string_view sky, std::string_view vertex_shader, std::string_view fragment_shader,
                      bool depth_test, SkyPlan* plan) {
@@ -407,6 +799,7 @@ bool PlanSkyPipeline(std::string_view sky, std::string_view vertex_shader, std::
   }
   plan->rgbe = Contains(fragment_shader, "RGBE");
   plan->fragment = std::string(sky) + "." + kind + (plan->reflection ? "_env" : "");
+  plan->maps = FindSkyShader(plan->fragment).maps;
   return true;
 }
 
@@ -507,6 +900,8 @@ void ConfigureSkyShaders(const SkyOptions& options) {
   state.classic_changed.clear();
   state.atmosphere_changed.clear();
   state.start = std::chrono::steady_clock::now();
+  state.maps = std::shared_future<std::shared_ptr<const SkyMaps>>();
+  state.map_size = options.map_size != 0 ? options.map_size : kSkyMapSize;
   if (!options.sky.empty()) {
     if (IsSkyName(options.sky)) {
       state.sky = options.sky;
@@ -558,8 +953,25 @@ void ConfigureSkyShaders(const SkyOptions& options) {
     }
     if (state.hide_interface) Log("sky: test switch: Roblox's interface is not drawn");
   }
+  if (!state.sky.empty() && SkyUsesMaps(state.sky)) {
+    const std::uint32_t size = state.map_size;
+    state.maps = std::async(std::launch::async, [size] {
+                   return std::make_shared<const SkyMaps>(GenerateSkyMaps(size));
+                 }).share();
+  }
   g_clock_wanted.store(!state.sky.empty(), std::memory_order_release);
   g_active.store(state.trace || state.hide_interface || !state.sky.empty(), std::memory_order_release);
+}
+
+void RememberSkyDevice(VkDevice device, VkPhysicalDevice physical_device,
+                       const VkPhysicalDeviceMemoryProperties& memory) {
+  if (!g_active.load(std::memory_order_acquire) || device == VK_NULL_HANDLE) return;
+  Shaders& state = State();
+  std::lock_guard<std::mutex> lock(state.mutex);
+  DeviceInfo info;
+  info.physical = physical_device;
+  info.memory = memory;
+  state.devices[Key(device)] = std::move(info);
 }
 
 void ForgetSkyDevice(VkDevice device) {
@@ -578,8 +990,56 @@ void ForgetSkyDevice(VkDevice device) {
     }
     state.sky_pipelines.clear();
     RebuildBloomLocked(state);
+    state.tenures.clear();
+    RebuildTenuresLocked(state);
+    for (auto it = state.queues.begin(); it != state.queues.end();) {
+      it = it->second.device == device ? state.queues.erase(it) : std::next(it);
+    }
+    const auto known = state.devices.find(Key(device));
+    if (known != state.devices.end()) {
+      ReleaseMapsLocked(device, &known->second);
+      state.devices.erase(known);
+    }
+    NoteUploadsLocked(state);
   }
   for (const VkShaderModule module : modules) ELIXIR_VK_HOST(vkDestroyShaderModule)(device, module, nullptr);
+}
+
+void ForgetSkyCommands(VkCommandBuffer commands) {
+  if ((g_tenures.load(std::memory_order_relaxed) & BloomBit(Key(commands))) == 0) return;
+  Shaders& state = State();
+  std::lock_guard<std::mutex> lock(state.mutex);
+  if (state.tenures.erase(Key(commands)) != 0) RebuildTenuresLocked(state);
+}
+
+void SendSkyMaps(VkQueue queue) {
+  if (!g_upload_pending.load(std::memory_order_acquire)) return;
+  Shaders& state = State();
+  std::lock_guard<std::mutex> lock(state.mutex);
+  const auto known = state.queues.find(Key(queue));
+  if (known == state.queues.end()) return;
+  const VkDevice device = known->second.device;
+  const std::uint32_t family = known->second.family;
+  const auto found = state.devices.find(Key(device));
+  if (found == state.devices.end() || !found->second.upload_pending) return;
+  DeviceInfo& info = found->second;
+  if (info.families.empty()) {
+    std::uint32_t count = 0;
+    ELIXIR_VK_HOST(vkGetPhysicalDeviceQueueFamilyProperties)(info.physical, &count, nullptr);
+    std::vector<VkQueueFamilyProperties> families(count);
+    if (count != 0) ELIXIR_VK_HOST(vkGetPhysicalDeviceQueueFamilyProperties)(info.physical, &count, families.data());
+    for (std::uint32_t i = 0; i < count && i < families.size(); ++i) info.families.push_back(families[i].queueFlags);
+  }
+  if (family >= info.families.size() || (info.families[family] & VK_QUEUE_GRAPHICS_BIT) == 0) return;
+  const auto started = std::chrono::steady_clock::now();
+  const std::string failed = UploadMapsLocked(device, queue, family, &info);
+  NoteUploadsLocked(state);
+  if (failed.empty()) {
+    Log("sky: its pictures are in the graphics card's memory (%.1f ms)",
+        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count());
+  } else {
+    SayOnceLocked(state, "sky: its pictures could not be sent to the graphics card: " + failed);
+  }
 }
 
 }
@@ -625,18 +1085,25 @@ ELIXIR_SYSV VkResult elixir_vk_intercept_vkCreateDescriptorSetLayout(VkDevice de
       pSetLayout == nullptr) {
     return result;
   }
-  std::vector<vk::SkyBinding> bindings;
+  vk::SetShape made;
+  made.known = true;
   std::string shape;
   for (std::uint32_t i = 0; i < pCreateInfo->bindingCount; ++i) {
     const VkDescriptorSetLayoutBinding& binding = pCreateInfo->pBindings[i];
-    bindings.push_back(vk::SkyBinding{binding.binding, binding.descriptorType, binding.stageFlags});
+    made.bindings.push_back(vk::SkyBinding{binding.binding, binding.descriptorType, binding.stageFlags});
     shape += vk::Format("%sb%u type%d x%u %s", i == 0 ? "" : "; ", binding.binding,
                         static_cast<int>(binding.descriptorType), binding.descriptorCount,
                         vk::Stages(binding.stageFlags).c_str());
   }
+  if (pCreateInfo->flags == 0 && pCreateInfo->pNext == nullptr && pCreateInfo->bindingCount == 1) {
+    const VkDescriptorSetLayoutBinding& only = pCreateInfo->pBindings[0];
+    made.one_picture = only.binding == 0 && only.descriptorType == VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER &&
+                       only.descriptorCount == 1 && only.pImmutableSamplers == nullptr;
+    if (made.one_picture) made.picture_stages = only.stageFlags;
+  }
   vk::Shaders& state = vk::State();
   std::lock_guard<std::mutex> lock(state.mutex);
-  state.set_bindings[vk::Key(*pSetLayout)] = std::move(bindings);
+  state.set_layouts[vk::Key(*pSetLayout)] = std::move(made);
   if (state.trace) {
     const auto inserted = state.set_shapes.emplace(shape, static_cast<int>(state.set_shapes.size()) + 1);
     if (inserted.second) vk::Log("trace: set layout S%d: %s", inserted.first->second, shape.c_str());
@@ -651,7 +1118,7 @@ ELIXIR_SYSV void elixir_vk_intercept_vkDestroyDescriptorSetLayout(VkDevice devic
   if (vk::g_active.load(std::memory_order_acquire)) {
     vk::Shaders& state = vk::State();
     std::lock_guard<std::mutex> lock(state.mutex);
-    state.set_bindings.erase(vk::Key(descriptorSetLayout));
+    state.set_layouts.erase(vk::Key(descriptorSetLayout));
     state.set_ids.erase(vk::Key(descriptorSetLayout));
   }
   ELIXIR_VK_HOST(vkDestroyDescriptorSetLayout)(device, descriptorSetLayout, nullptr);
@@ -683,6 +1150,10 @@ ELIXIR_SYSV VkResult elixir_vk_intercept_vkCreatePipelineLayout(VkDevice device,
   for (std::uint32_t i = 0; i < pCreateInfo->setLayoutCount; ++i) layout.sets.push_back(vk::Key(pCreateInfo->pSetLayouts[i]));
   vk::Shaders& state = vk::State();
   std::lock_guard<std::mutex> lock(state.mutex);
+  for (const std::uint64_t set : layout.sets) {
+    const auto known = state.set_layouts.find(set);
+    layout.shapes.push_back(known == state.set_layouts.end() ? vk::SetShape{} : known->second);
+  }
   if (state.trace) {
     std::string shape = "sets";
     for (const std::uint64_t set : layout.sets) {
@@ -717,6 +1188,16 @@ ELIXIR_SYSV void elixir_vk_intercept_vkDestroyPipelineLayout(VkDevice device, Vk
       }
     }
     if (forgotten) vk::RebuildBloomLocked(state);
+    bool left = false;
+    for (auto it = state.tenures.begin(); it != state.tenures.end();) {
+      if (it->second.layout == pipelineLayout) {
+        it = state.tenures.erase(it);
+        left = true;
+      } else {
+        ++it;
+      }
+    }
+    if (left) vk::RebuildTenuresLocked(state);
   }
   ELIXIR_VK_HOST(vkDestroyPipelineLayout)(device, pipelineLayout, nullptr);
 }
@@ -774,6 +1255,8 @@ ELIXIR_SYSV VkResult elixir_vk_intercept_vkCreateGraphicsPipelines(VkDevice devi
     if (replacements[i] == nullptr || !replacements[i]->sky || pPipelines[i] == VK_NULL_HANDLE) continue;
     vk::SkyPipeline pipeline;
     pipeline.layout = pCreateInfos[i].layout;
+    pipeline.pictures = replacements[i]->pictures;
+    pipeline.picture_stages = replacements[i]->picture_stages;
     pipeline.label = replacements[i]->label;
     vk::SayOnceLocked(state, "sky: " + state.sky + " replaces " + pipeline.label);
     state.sky_pipelines[vk::Key(pPipelines[i])] = std::move(pipeline);
@@ -795,19 +1278,29 @@ ELIXIR_SYSV void elixir_vk_intercept_vkDestroyPipeline(VkDevice device, VkPipeli
 ELIXIR_SYSV void elixir_vk_intercept_vkCmdBindPipeline(VkCommandBuffer commandBuffer,
                                                        VkPipelineBindPoint pipelineBindPoint, VkPipeline pipeline) {
   ELIXIR_VK_HOST(vkCmdBindPipeline)(commandBuffer, pipelineBindPoint, pipeline);
+  if (pipelineBindPoint != VK_PIPELINE_BIND_POINT_GRAPHICS) return;
   const std::uint64_t bloom = vk::g_bloom.load(std::memory_order_relaxed);
-  if (bloom == 0 || (bloom & vk::BloomBit(vk::Key(pipeline))) == 0 ||
-      pipelineBindPoint != VK_PIPELINE_BIND_POINT_GRAPHICS) {
-    return;
-  }
+  const bool sky = (bloom & vk::BloomBit(vk::Key(pipeline))) != 0;
+  const bool held = (vk::g_tenures.load(std::memory_order_relaxed) & vk::BloomBit(vk::Key(commandBuffer))) != 0;
+  if (!sky && !held) return;
   VkPipelineLayout layout = VK_NULL_HANDLE;
+  VkDescriptorSet pictures = VK_NULL_HANDLE;
   double seconds = 0.0;
   {
     vk::Shaders& state = vk::State();
     std::lock_guard<std::mutex> lock(state.mutex);
     const auto found = state.sky_pipelines.find(vk::Key(pipeline));
+    const bool with_pictures = found != state.sky_pipelines.end() && found->second.pictures != VK_NULL_HANDLE;
+    if (with_pictures) {
+      state.tenures[vk::Key(commandBuffer)] =
+          vk::Tenure{found->second.layout, found->second.pictures, found->second.picture_stages};
+      vk::RebuildTenuresLocked(state);
+    } else if (held && state.tenures.erase(vk::Key(commandBuffer)) != 0) {
+      vk::RebuildTenuresLocked(state);
+    }
     if (found == state.sky_pipelines.end()) return;
     layout = found->second.layout;
+    pictures = found->second.pictures;
     seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - state.start).count();
     if (!found->second.drawn) {
       found->second.drawn = true;
@@ -817,6 +1310,63 @@ ELIXIR_SYSV void elixir_vk_intercept_vkCmdBindPipeline(VkCommandBuffer commandBu
   const vk::SkyClock clock = vk::SkyClockAt(seconds);
   const float values[4] = {clock.turn, clock.pace, clock.seconds, 0.0f};
   ELIXIR_VK_HOST(vkCmdPushConstants)(commandBuffer, layout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, vk::kClockBytes, values);
+  if (pictures != VK_NULL_HANDLE) {
+    ELIXIR_VK_HOST(vkCmdBindDescriptorSets)(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 1, 1, &pictures, 0,
+                                            nullptr);
+  }
+}
+
+ELIXIR_SYSV void elixir_vk_intercept_vkCmdBindDescriptorSets(VkCommandBuffer commandBuffer,
+                                                             VkPipelineBindPoint pipelineBindPoint,
+                                                             VkPipelineLayout layout, uint32_t firstSet,
+                                                             uint32_t descriptorSetCount,
+                                                             const VkDescriptorSet* pDescriptorSets,
+                                                             uint32_t dynamicOffsetCount,
+                                                             const uint32_t* pDynamicOffsets) {
+  const auto host = ELIXIR_VK_HOST(vkCmdBindDescriptorSets);
+  if ((vk::g_tenures.load(std::memory_order_relaxed) & vk::BloomBit(vk::Key(commandBuffer))) != 0 &&
+      pipelineBindPoint == VK_PIPELINE_BIND_POINT_GRAPHICS && firstSet <= 1 && descriptorSetCount > 1 - firstSet &&
+      pDescriptorSets != nullptr) {
+    const VkDescriptorSet pictures = vk::PicturesFor(commandBuffer, layout);
+    if (pictures != VK_NULL_HANDLE) {
+      VkDescriptorSet few[8];
+      std::vector<VkDescriptorSet> many;
+      VkDescriptorSet* sets = few;
+      if (descriptorSetCount > std::size(few)) {
+        many.assign(pDescriptorSets, pDescriptorSets + descriptorSetCount);
+        sets = many.data();
+      } else {
+        std::copy(pDescriptorSets, pDescriptorSets + descriptorSetCount, few);
+      }
+      sets[1 - firstSet] = pictures;
+      host(commandBuffer, pipelineBindPoint, layout, firstSet, descriptorSetCount, sets, dynamicOffsetCount,
+           pDynamicOffsets);
+      return;
+    }
+  }
+  host(commandBuffer, pipelineBindPoint, layout, firstSet, descriptorSetCount, pDescriptorSets, dynamicOffsetCount,
+       pDynamicOffsets);
+}
+
+ELIXIR_SYSV void elixir_vk_intercept_vkGetDeviceQueue(VkDevice device, uint32_t queueFamilyIndex, uint32_t queueIndex,
+                                                      VkQueue* pQueue) {
+  ELIXIR_VK_HOST(vkGetDeviceQueue)(device, queueFamilyIndex, queueIndex, pQueue);
+  if (pQueue == nullptr || *pQueue == VK_NULL_HANDLE || !vk::g_active.load(std::memory_order_acquire)) return;
+  vk::Shaders& state = vk::State();
+  std::lock_guard<std::mutex> lock(state.mutex);
+  state.queues[vk::Key(*pQueue)] = vk::QueueInfo{device, queueFamilyIndex};
+}
+
+ELIXIR_SYSV void elixir_vk_intercept_vkGetDeviceQueue2(VkDevice device, const VkDeviceQueueInfo2* pQueueInfo,
+                                                       VkQueue* pQueue) {
+  ELIXIR_VK_HOST(vkGetDeviceQueue2)(device, pQueueInfo, pQueue);
+  if (pQueueInfo == nullptr || pQueue == nullptr || *pQueue == VK_NULL_HANDLE ||
+      !vk::g_active.load(std::memory_order_acquire)) {
+    return;
+  }
+  vk::Shaders& state = vk::State();
+  std::lock_guard<std::mutex> lock(state.mutex);
+  state.queues[vk::Key(*pQueue)] = vk::QueueInfo{device, pQueueInfo->queueFamilyIndex};
 }
 
 }

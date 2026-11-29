@@ -1220,6 +1220,7 @@ ELIXIR_SYSV VkResult elixir_vk_intercept_vkCreateDevice(VkPhysicalDevice physica
     device_proc_addr = reinterpret_cast<PFN_vkGetDeviceProcAddr>(state.trampolines[gen::kCmd_vkGetDeviceProcAddr]);
   }
   vk::Etc2Emulation().RegisterDevice(*pDevice, physicalDevice, etc2_emulated, memory_properties, device_proc_addr);
+  vk::RememberSkyDevice(*pDevice, physicalDevice, memory_properties);
 
   State& state = GetState();
   std::lock_guard<std::mutex> lock(state.mutex);
@@ -1865,6 +1866,9 @@ ELIXIR_SYSV void elixir_vk_intercept_vkFreeCommandBuffers(VkDevice device, VkCom
                                                           const VkCommandBuffer* pCommandBuffers) {
   vk::VulkanEtc2Emulation* etc2 = vk::ActiveEtc2();
   if (etc2 != nullptr) etc2->FreeCommandBuffers(commandBufferCount, pCommandBuffers);
+  for (uint32_t i = 0; pCommandBuffers != nullptr && i < commandBufferCount; ++i) {
+    vk::ForgetSkyCommands(pCommandBuffers[i]);
+  }
   ELIXIR_VK_HOST(vkFreeCommandBuffers)(device, commandPool, commandBufferCount, pCommandBuffers);
 }
 
@@ -1886,6 +1890,7 @@ ELIXIR_SYSV VkResult elixir_vk_intercept_vkBeginCommandBuffer(VkCommandBuffer co
                                                               const VkCommandBufferBeginInfo* pBeginInfo) {
   vk::VulkanEtc2Emulation* etc2 = vk::ActiveEtc2();
   if (etc2 != nullptr) etc2->ReleaseCommandBuffer(commandBuffer);
+  vk::ForgetSkyCommands(commandBuffer);
   return ELIXIR_VK_HOST(vkBeginCommandBuffer)(commandBuffer, pBeginInfo);
 }
 
@@ -1893,6 +1898,7 @@ ELIXIR_SYSV VkResult elixir_vk_intercept_vkResetCommandBuffer(VkCommandBuffer co
                                                               VkCommandBufferResetFlags flags) {
   vk::VulkanEtc2Emulation* etc2 = vk::ActiveEtc2();
   if (etc2 != nullptr) etc2->ReleaseCommandBuffer(commandBuffer);
+  vk::ForgetSkyCommands(commandBuffer);
   return ELIXIR_VK_HOST(vkResetCommandBuffer)(commandBuffer, flags);
 }
 
@@ -1900,6 +1906,7 @@ ELIXIR_SYSV VkResult elixir_vk_intercept_vkQueueSubmit(VkQueue queue, uint32_t s
                                                        const VkSubmitInfo* pSubmits, VkFence fence) {
   vk::PrepareEtc2Submit(submitCount, pSubmits);
   const elixir::platform::GuestThreadResume resume;
+  vk::SendSkyMaps(queue);
   const vk::CallTimer timer(vk::kTimedSubmit);
   return ELIXIR_VK_HOST(vkQueueSubmit)(queue, submitCount, pSubmits, fence);
 }
@@ -1927,6 +1934,7 @@ ELIXIR_SYSV VkResult elixir_vk_intercept_vkQueueSubmit2(VkQueue queue, uint32_t 
                                                         const VkSubmitInfo2* pSubmits, VkFence fence) {
   vk::PrepareEtc2Submit2(submitCount, pSubmits);
   const elixir::platform::GuestThreadResume resume;
+  vk::SendSkyMaps(queue);
   const vk::CallTimer timer(vk::kTimedSubmit);
   return ELIXIR_VK_HOST(vkQueueSubmit2)(queue, submitCount, pSubmits, fence);
 }
@@ -1935,6 +1943,7 @@ ELIXIR_SYSV VkResult elixir_vk_intercept_vkQueueSubmit2KHR(VkQueue queue, uint32
                                                            const VkSubmitInfo2* pSubmits, VkFence fence) {
   vk::PrepareEtc2Submit2(submitCount, pSubmits);
   const elixir::platform::GuestThreadResume resume;
+  vk::SendSkyMaps(queue);
   const vk::CallTimer timer(vk::kTimedSubmit);
   return ELIXIR_VK_HOST(vkQueueSubmit2KHR)(queue, submitCount, pSubmits, fence);
 }

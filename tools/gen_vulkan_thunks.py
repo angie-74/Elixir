@@ -117,6 +117,9 @@ INTERCEPTED = [
     'vkCreateGraphicsPipelines',
     'vkDestroyPipeline',
     'vkCmdBindPipeline',
+    'vkCmdBindDescriptorSets',
+    'vkGetDeviceQueue',
+    'vkGetDeviceQueue2',
 ]
 
 SAFE_SCALARS = {

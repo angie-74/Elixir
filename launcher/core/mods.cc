@@ -201,16 +201,18 @@ bool RemoveCustomFont(const std::wstring& mods_directory, std::wstring* error) {
   return ok;
 }
 
-const std::array<SkyChoice, 10>& SkyChoices() {
-  static constexpr std::array<SkyChoice, 10> kChoices = {{
+const std::array<SkyChoice, 12>& SkyChoices() {
+  static constexpr std::array<SkyChoice, 12> kChoices = {{
+      {"clear", ELIXIR_TR(L"Clear sky")},
+      {"clouds", ELIXIR_TR(L"Clouds")},
+      {"sunset", ELIXIR_TR(L"Sunset")},
       {"rain", ELIXIR_TR(L"Rain")},
       {"storm", ELIXIR_TR(L"Storm")},
       {"snow", ELIXIR_TR(L"Snow")},
       {"aurora", ELIXIR_TR(L"Aurora")},
-      {"sakura", ELIXIR_TR(L"Cherry blossom")},
       {"stars", ELIXIR_TR(L"Shooting stars")},
+      {"sakura", ELIXIR_TR(L"Cherry blossom")},
       {"lanterns", ELIXIR_TR(L"Lanterns")},
-      {"sunset", ELIXIR_TR(L"Sunset")},
       {"synthwave", ELIXIR_TR(L"Synthwave")},
       {"bloodmoon", ELIXIR_TR(L"Blood moon")},
   }};
