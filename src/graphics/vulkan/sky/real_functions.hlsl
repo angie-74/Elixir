@@ -21,6 +21,13 @@ float4 MapAt(float2 uv, float layer, float level)
     return SkyMapTexture.SampleLevel(SkyMapSampler, float3(uv, layer), level);
 }
 
+float MapLevel(float2 gx, float2 gy, float2 scale, float least)
+{
+    float2 a = gx * scale;
+    float2 b = gy * scale;
+    return max(least, 9.5 + (0.5 * log2(max(max(dot(a, a), dot(b, b)), 0.000000000001))));
+}
+
 float Remap(float value, float low, float high)
 {
     return saturate((value - low) / (high - low));
@@ -71,7 +78,15 @@ float3 Air(float3 n, float3 sun)
     float3 rayleigh = kRayleighDepth * lerp(kBlue, kPale, low) * (0.0597 * (1.0 + (cosine * cosine)));
     float mie = kMieDepth * HAZE * ((0.75 * Forward(cosine, 0.78)) + (0.25 * Forward(cosine, 0.30)));
     float3 amount = 1.0 - exp(-depth * mass);
-    return reach * ((rayleigh + mie) / depth) * amount * SUN_POWER;
+    float3 air = reach * ((rayleigh + mie) / depth) * amount * SUN_POWER;
+    float2 across = normalize(n.xz + float2(0.00001, 0.0));
+    float2 sunward = normalize(sun.xz + float2(0.00001, 0.0));
+    float away = smoothstep(-0.2, 0.9, -dot(across, sunward)) * (1.0 - smoothstep(0.05, 0.30, sun.y));
+    float grey = dot(air, float3(0.40, 0.45, 0.15));
+    air = lerp(air, grey * float3(0.66, 0.78, 1.12), away * smoothstep(0.02, 0.20, height) * exp(-height * 3.5) * 0.65);
+    air = lerp(air, grey * float3(1.12, 0.74, 0.88), away * exp(-height * 7.0) * 0.75);
+    float green = max(air.g - max(air.r, air.b), 0.0);
+    return air + (float3(0.25, -0.70, 0.40) * green);
 }
 
 float3 SunDisc(float3 n, float3 sun)
@@ -111,49 +126,65 @@ float2 Deck(float3 n, float lift)
     return n.xz / (max(n.y, 0.0) + lift);
 }
 
-float CloudShape(float2 p, float amount)
+float CloudBroad(float2 p)
 {
     float2 drift = kWind * SECONDS * DRIFT;
-    float broad = Map((Turn(p, float2(0.8, 0.6)) * 0.019) - (drift * 0.0011), 0.0).r;
-    float shape = Map((p * 0.061) + (drift * 0.0034), 0.0).r;
-    float mixed = (shape * 0.66) + (broad * 0.54) - 0.10;
-    return Remap(mixed, 1.0 - amount, 1.0 - amount + 0.36);
+    return Map(Turn(p + (drift * 0.036), float2(0.8, 0.6)) * 0.024, 0.0).r;
 }
 
-float CloudDetail(float2 p, float shape)
+float CloudColumn(float2 p, float broad, float carve)
 {
     float2 drift = kWind * SECONDS * DRIFT;
-    float4 fine = Map((p * 0.27) + (drift * 0.0090), 0.0);
-    float4 finer = Map((Turn(p, float2(0.6, 0.8)) * 0.89) + (drift * 0.021), 0.0);
-    float carve = ((1.0 - fine.g) * 0.50) + ((1.0 - finer.b) * 0.20);
-    return Remap(shape, carve, 1.0);
+    float4 shape = Map((p * 0.078) + (drift * 0.0034), 0.0);
+    float mixed = (shape.r * 0.78) + (broad * 0.38) - 0.08;
+    return Remap(Remap(mixed, 1.0 - COVER, 1.34 - COVER), ((1.0 - shape.g) * 0.42) + carve, 1.0);
 }
 
-float3 Clouds(float3 sky, float3 n, float3 sun, float3 horizon, float3 dome)
+float3 CloudsLit(float3 sky, float3 n, float3 sun, float3 horizon, float3 sunlight, float3 ambient, int steps)
 {
     float height = max(n.y, 0.0);
     float2 p = Deck(n, 0.055);
-    float shape = CloudShape(p, COVER);
-    float density = CloudDetail(p, shape);
-    float2 toward = normalize(sun.xz + float2(0.0001, 0.0)) * (0.50 * (1.0 - (0.55 * sun.y)));
-    float behind = CloudShape(p + toward, COVER);
-    float further = CloudShape(p + (toward * 2.5), COVER);
-    float cover = smoothstep(0.03, 0.30, density);
-    float side = 1.0 - (0.7 * sun.y);
-    float depth = (density * 1.25) + (shape * 0.55) + (behind * 1.15 * side) + (further * 0.75 * side);
-    float lit = exp(-depth * SHADE);
-    float cosine = dot(n, sun);
-    float3 sunlight = SunLight(sun, 1.0) * CLOUD_LIGHT;
-    float lining = Forward(cosine, 0.70) * (1.0 - density) * 0.55;
-    float3 ambient = (horizon * 0.11) + (dome * 0.62) + (kBlue * 0.020);
-    float under = smoothstep(0.30, 0.95, (density * 0.6) + (shape * 0.4));
-    float3 body = (sunlight * (0.10 + (0.90 * lit) + lining) * lerp(1.0, 0.50, under)) + (ambient * (0.75 + (0.25 * (1.0 - density))) * GLOOM);
+    float2 drift = kWind * SECONDS * DRIFT;
+    float thick = min(THICK, 1.2 * (height + 0.055));
+    float low = CloudBroad(p);
+    float high = CloudBroad(p * (1.0 + thick));
+    float4 fine = Map((p * 0.27) + (drift * 0.0090), 0.0);
+    float4 finer = Map((Turn(p, float2(0.6, 0.8)) * 0.89) + (drift * 0.021), 0.0);
+    float carve = ((1.0 - fine.g) * 0.27) + ((1.0 - finer.b) * 0.16);
+    float shade = SHADE * 4.4;
+    float2 toward = normalize(sun.xz + float2(0.0001, 0.0));
+    float climb = sun.y / (max(length(sun.xz), 0.05) * THICK);
+    float2 middle = p * (1.0 + (0.5 * thick));
+    float between = (low + high) * 0.5;
+    float first = CloudColumn(middle + (toward * 0.30), between, carve);
+    float second = CloudColumn(middle + (toward * 0.90), between, carve);
+    float lining = Forward(dot(n, sun), 0.70) * 0.55;
+    float lowness = 1.0 - smoothstep(0.05, 0.30, sun.y);
+    float bulk = lerp(0.80, 0.92, lowness);
+    float path = (7.2 / float(steps)) * min(1.0 / (height + 0.15), 4.0);
+    float through = 1.0;
+    float3 light = float3(0.0, 0.0, 0.0);
+    for (int k = 0; k < steps; k++)
+    {
+        float h = (float(k) + 0.5) / float(steps);
+        float top = CloudColumn(p * (1.0 + (thick * h)), lerp(low, high, h), carve);
+        float inside = saturate((top - h) * 5.0);
+        float a = 1.0 - exp(-inside * path);
+        float grazing = (max(first - top, 0.0) * 1.1) + (max(second - top, 0.0) * 0.7) + (h * 0.5);
+        float falling = (max(top - h, 0.0) * (0.06 + (1.05 * sun.y))) + (max(first - h - (0.30 * climb), 0.0) * 0.85) +
+                        (max(second - h - (0.90 * climb), 0.0) * 0.65);
+        float depth = lerp(falling, grazing, lowness);
+        float lit = (bulk * exp(-depth * shade)) + ((1.0 - bulk) * exp(-depth * shade * 0.12));
+        float3 colour = (sunlight * (lit + (lining * (1.0 - inside)))) + (ambient * lerp(0.60, 1.0, h));
+        light += colour * (a * through);
+        through *= 1.0 - a;
+    }
     float far = exp(-0.105 / (height + 0.012));
-    float alpha = cover * far;
-    float3 result = lerp(sky, lerp(horizon, body, far), cover * smoothstep(0.0, 0.035, height));
+    float alpha = (1.0 - through) * far;
+    float3 body = light / max(1.0 - through, 0.0001);
+    float3 result = lerp(sky, lerp(horizon, body, far), (1.0 - through) * smoothstep(0.0, 0.035, height));
 #if WISPS_ON
     float2 q = Deck(n, 0.18);
-    float2 drift = kWind * SECONDS * DRIFT;
     float streak = Map((Turn(q, float2(0.94, 0.34)) * 0.058) + (drift * 0.0007), 0.0).a;
     float patch = Map((q * 0.013) - (drift * 0.0004), 0.0).r;
     float wisp = Remap(streak, 0.50, 0.98) * Remap(patch, 0.42, 0.78) * WISPS * exp(-0.09 / (height + 0.012));
@@ -162,33 +193,63 @@ float3 Clouds(float3 sky, float3 n, float3 sun, float3 horizon, float3 dome)
     return result;
 }
 
+float3 CloudsIn(float3 sky, float3 n, float3 sun, float3 horizon, float3 dome, int steps)
+{
+    float3 sunlight = SunLight(sun, 1.0) * CLOUD_LIGHT;
+    float3 ambient = ((horizon * 0.11) + (dome * 0.62) + (kBlue * 0.020)) * GLOOM;
+    return CloudsLit(sky, n, sun, horizon, sunlight, ambient, steps);
+}
+
+float3 Clouds(float3 sky, float3 n, float3 sun, float3 horizon, float3 dome)
+{
+    return CloudsIn(sky, n, sun, horizon, dome, 8);
+}
+
+float3 OvercastTone(float dark)
+{
+    return lerp(float3(0.93, 0.96, 1.00), float3(0.72, 0.82, 0.98), dark);
+}
+
+float3 OvercastHaze(float dark)
+{
+    return OvercastTone(dark) * lerp(0.80, 0.30, dark);
+}
+
 float3 Overcast(float3 n, float3 sun, float dark)
 {
     float height = max(n.y, 0.0);
     float2 p = Deck(n, 0.07);
     float2 drift = kWind * SECONDS * DRIFT;
-    float broad = Map((Turn(p, float2(0.8, 0.6)) * 0.013) - (drift * 0.0012), 0.0).r;
-    float shape = Map((p * 0.041) + (drift * 0.0038), 0.0).r;
+    float thick = min(0.50, 1.2 * (height + 0.055));
+    float broad = Map(Turn(p + (drift * 0.070), float2(0.8, 0.6)) * 0.013, 0.0).r;
     float4 fine = Map((p * 0.17) + (drift * 0.0100), 0.0);
-    float scud = Map((Turn(p, float2(0.6, 0.8)) * 0.10) + (drift * 0.0190), 0.0).r;
-    float thick = saturate((shape * 0.52) + (broad * 0.52) + ((fine.g - 0.5) * 0.26) - 0.02);
-    float low = Remap(scud * (0.55 + (0.6 * fine.b)), 0.48, 0.92);
     float bright = lerp(0.90, 0.40, dark);
-    float deep = lerp(0.60, 0.055, dark);
-    float grey = lerp(bright, deep, smoothstep(0.20, 0.82, thick));
-    grey = lerp(grey, grey * lerp(0.86, 0.50, dark), low * 0.8);
+    float deep = lerp(0.50, 0.050, dark);
+    float base = (broad * 0.44) + ((fine.g - 0.5) * 0.12) + ((fine.b - 0.5) * 0.06);
+    float through = 1.0;
+    float grey = 0.0;
+    for (int k = 0; k < 6; k++)
+    {
+        float h = (float(k) + 0.5) / 6.0;
+        float4 shape = Map((p * (1.0 + (thick * h)) * 0.045) + (drift * 0.0040), 0.0);
+        float hang = (shape.r * 0.60) + ((shape.g - 0.5) * 0.24) + base;
+        float a = saturate((hang - (0.94 - (0.72 * h))) * 6.0);
+        grey += lerp(deep, bright, h * h * (3.0 - (2.0 * h))) * (a * through);
+        through *= 1.0 - a;
+    }
+    grey += bright * through;
+    float thin = saturate((grey - deep) / (bright - deep));
     float glow = exp(-(1.0 - dot(n, sun)) * 2.4) * 0.16 * (1.0 - dark);
-    float3 tone = lerp(float3(0.93, 0.96, 1.00), float3(0.72, 0.82, 0.98), dark);
-    float3 cloud = (tone * grey) + (float3(1.0, 0.96, 0.88) * glow * (1.0 - thick));
+    float3 tone = OvercastTone(dark);
+    float3 cloud = (tone * grey) + (float3(1.0, 0.96, 0.88) * glow * thin);
     float far = exp(-0.085 / (height + 0.012));
-    float3 haze = tone * lerp(0.80, 0.30, dark);
-    return lerp(haze, cloud, far);
+    return lerp(OvercastHaze(dark), cloud, far);
 }
 
 float3 Ground(float3 n, float3 horizon)
 {
-    float below = saturate(-n.y * 3.5);
-    return lerp(horizon, horizon * float3(0.34, 0.37, 0.43), below);
+    float below = smoothstep(0.0, 0.85, -n.y);
+    return lerp(horizon, horizon * float3(0.50, 0.53, 0.60), below);
 }
 
 float3 Sea(float3 n, float3 sun, float3 horizon, float3 dome)
@@ -198,7 +259,7 @@ float3 Sea(float3 n, float3 sun, float3 horizon, float3 dome)
     float2 slide = kWind * SECONDS * 0.035;
     float2 wave = (Map((p * 0.013) + slide, 0.0).gb - 0.5) + ((Map((Turn(p, float2(0.6, 0.8)) * 0.037) - (slide * 1.6), 0.0).gb - 0.5) * 0.6);
     float3 up = normalize(float3(n.x + (wave.x * 0.14), depth + 0.012 + (abs(wave.y) * 0.11), n.z + (wave.x * 0.08)));
-    float3 sky = Clouds(Air(up, sun), up, sun, horizon, dome);
+    float3 sky = CloudsIn(Air(up, sun), up, sun, horizon, dome, 4);
     float mirror = 0.20 + (0.80 * pow(1.0 - depth, 4.0));
     float3 water = lerp(dome * float3(0.10, 0.16, 0.22), sky, mirror);
     float3 tilted = normalize(float3(n.x + (wave.x * 0.05), depth + (wave.y * 0.16) + 0.02, n.z + (wave.x * 0.03)));
@@ -210,7 +271,7 @@ float3 Sea(float3 n, float3 sun, float3 horizon, float3 dome)
 float RainSheet(float2 screen, float aspect, float across, float fall, float lean, float shift)
 {
     float2 uv = float2((screen.x * aspect * across) + (screen.y * lean * across) + shift,
-                       (screen.y * across * 0.62) - (SECONDS * fall));
+                       (screen.y * across * 1.05) - (SECONDS * fall));
     return Map(uv, 1.0).r;
 }
 
@@ -324,7 +385,7 @@ float3 MilkyWay(float3 n, out float band)
 float3 Moon(float3 n, float3 at, out float disc)
 {
     float angle = acos(clamp(dot(n, at), -1.0, 1.0));
-    float radius = 0.021;
+    float radius = 0.021 * MOON_SIZE;
     disc = 1.0 - smoothstep(radius * 0.94, radius, angle);
     float3 surface = float3(0.0, 0.0, 0.0);
     if (angle < radius)
@@ -335,10 +396,125 @@ float3 Moon(float3 n, float3 at, out float disc)
         float rough = MapAt((d * 0.31) + 0.57, 0.0, 0.0).g;
         float shade = (0.62 + (0.38 * smoothstep(0.30, 0.70, maria))) * (0.88 + (0.12 * rough));
         float limb = pow(saturate(1.0 - dot(d, d)), 0.22);
+#if MOON == 2
+        float edge = saturate((dot(d, float2(-0.62, -0.78)) * 0.5) + 0.5);
+        float3 copper = lerp(float3(0.40, 0.040, 0.016), float3(1.00, 0.44, 0.15), pow(edge, 2.4));
+        surface = copper * (shade * shade) * (0.50 + (0.50 * limb)) * disc * 0.46;
+#else
         surface = float3(0.96, 0.94, 0.88) * (shade * shade) * (0.55 + (0.45 * limb)) * disc * 0.62;
+#endif
     }
+#if MOON == 2
+    float glow = (exp(-angle * 20.0) * 0.060) + (exp(-angle * 5.0) * 0.014);
+    return surface + (float3(0.85, 0.22, 0.09) * glow);
+#else
     float glow = (exp(-angle * 30.0) * 0.16) + (exp(-angle * 6.0) * 0.030);
     return surface + (float3(0.62, 0.72, 0.95) * glow);
+#endif
+}
+
+float3 NightVeil(float3 sky, float3 n, float3 at, float3 tint)
+{
+    float height = max(n.y, 0.0);
+    float2 q = Deck(n, 0.20);
+    float2 drift = kWind * SECONDS * 0.9;
+    float streak = Map((Turn(q, float2(0.94, 0.34)) * 0.050) + (drift * 0.0009), 0.0).a;
+    float patch = Map((q * 0.011) - (drift * 0.0005), 0.0).r;
+    float cloud = Remap(streak, 0.42, 0.95) * Remap(patch, 0.38, 0.78) * exp(-0.09 / (height + 0.012));
+    float near = exp(-(1.0 - dot(n, at)) * 9.0);
+    float3 lit = (tint * (0.018 + (0.24 * near))) + float3(0.010, 0.012, 0.020);
+    return lerp(sky, lit, saturate(cloud * VEIL));
+}
+
+float3 LanternLayer(float turn, float rise, float columns, float climb, float size, float seed)
+{
+    float2 grid = float2(frac(turn + 1.0) * columns, ((rise * columns) / kTau) - (SECONDS * climb));
+    float2 cell = floor(grid);
+    float2 inside = grid - cell;
+    float pick = Hash2(cell + seed);
+    float3 light = float3(0.0, 0.0, 0.0);
+    if (pick > 0.50)
+    {
+        float phase = Hash2(cell + seed + 17.0) * kTau;
+        float2 at = float2(0.30 + (0.40 * Hash2(cell + seed + 5.0)), 0.30 + (0.40 * Hash2(cell + seed + 9.0)));
+        at.x += 0.07 * sin((SECONDS * 0.55) + phase);
+        float w = size * (0.60 + (0.40 * Hash2(cell + seed + 23.0)));
+        float tall = w * 1.35;
+        float2 d = (inside - at) * (kTau / columns);
+        d.x *= cos(rise);
+        float taper = 0.86 + (0.28 * saturate((d.y / (tall * 2.0)) + 0.5));
+        float round = w * 0.34;
+        float2 q = abs(float2(d.x / taper, d.y)) - float2(w, tall) + round;
+        float away = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - round;
+        float body = 1.0 - smoothstep(-w * 0.10, w * 0.06, away);
+        float low = saturate(0.5 - (d.y / (tall * 2.0)));
+        float core = saturate(1.0 - (abs(d.x) / w));
+        float flicker = 0.86 + (0.14 * sin((SECONDS * (5.0 + (3.0 * pick))) + (phase * 7.0)));
+        float3 paper = lerp(float3(0.95, 0.28, 0.05), float3(1.00, 0.78, 0.34), (low * 0.72) + (core * 0.28));
+        light = paper * (body * (0.40 + (0.80 * low)) * flicker);
+        light += float3(1.00, 0.48, 0.15) * (exp(-max(away, 0.0) / (w * 1.5)) * 0.28 * flicker);
+    }
+    return light;
+}
+
+float3 Lanterns(float3 n)
+{
+    float turn = atan2(n.z, n.x) / kTau;
+    float rise = asin(saturate(n.y));
+    float3 sum = LanternLayer(turn, rise, 13.0, 0.050, 0.0230, 1.0);
+    sum += LanternLayer(turn, rise, 29.0, 0.085, 0.0105, 7.0) * 0.85;
+    sum += LanternLayer(turn, rise, 61.0, 0.130, 0.0050, 13.0) * 0.75;
+    float thin = smoothstep(0.02, 0.10, rise) * (1.0 - smoothstep(1.05, 1.35, rise));
+    return sum * (thin * LANTERN_GLOW);
+}
+
+float3 Dusk(float3 n, float3 sun, out float toward)
+{
+    float h = saturate(n.y);
+    float2 flat = normalize(n.xz + float2(0.00001, 0.0));
+    float2 sunward = normalize(sun.xz + float2(0.00001, 0.0));
+    toward = pow(saturate((dot(flat, sunward) * 0.5) + 0.5), 1.6);
+    float3 warm = lerp(float3(1.30, 0.50, 0.16), float3(0.92, 0.26, 0.42), smoothstep(0.0, 0.16, h));
+    warm = lerp(warm, float3(0.36, 0.17, 0.52), smoothstep(0.10, 0.42, h));
+    float3 cool = lerp(float3(0.17, 0.20, 0.36), float3(0.62, 0.36, 0.50), smoothstep(0.03, 0.13, h));
+    cool = lerp(cool, float3(0.20, 0.17, 0.42), smoothstep(0.13, 0.42, h));
+    float3 sky = lerp(cool, warm, toward);
+    return lerp(sky, float3(0.040, 0.040, 0.130), smoothstep(0.30, 0.95, h));
+}
+
+float3 DuskSun(float3 n, float3 sun, float turn, float rise, float2 gx, float2 gy)
+{
+    float angle = acos(clamp(dot(n, sun), -1.0, 1.0));
+    float radius = 0.036;
+    float disc = 1.0 - smoothstep(radius * 0.96, radius, angle);
+    float limb = sqrt(saturate(1.0 - ((angle * angle) / (radius * radius))));
+    float bands = MapAt(float2(turn * 3.0, (rise * 9.0) + (SECONDS * 0.0015)), 0.0, MapLevel(gx, gy, float2(3.0, 9.0), 1.0)).a;
+    float cut = smoothstep(0.50, 0.72, bands);
+    float lift = saturate(((rise - asin(sun.y)) / radius) * 0.5 + 0.5);
+    float3 colour = lerp(float3(1.00, 0.16, 0.040), float3(1.00, 0.52, 0.15), lift);
+    float3 light = colour * (disc * (0.75 + (0.25 * limb)) * 0.95 * (1.0 - (0.84 * cut)));
+    light += float3(1.00, 0.36, 0.17) * ((exp(-angle * 9.0) * 0.34 * (1.0 - (0.45 * cut))) + (exp(-angle * 2.6) * 0.16));
+    return light * smoothstep(-0.010, 0.004, n.y);
+}
+
+float3 DuskClouds(float3 sky, float3 n, float3 sun, float3 horizon, float turn, float rise, float toward, float2 gx,
+                  float2 gy)
+{
+    float h = saturate(n.y);
+    float3 sunlight = lerp(float3(0.42, 0.20, 0.30), float3(1.45, 0.44, 0.18), toward);
+    sky = CloudsLit(sky, n, sun, horizon, sunlight, float3(0.085, 0.080, 0.170), 8);
+    float low = MapAt(float2((turn * 4.0) + (SECONDS * 0.0006), rise * 7.0), 0.0, MapLevel(gx, gy, float2(4.0, 7.0), 1.0)).a;
+    float bank = smoothstep(0.50, 0.78, low) * smoothstep(0.004, 0.020, h) * (1.0 - smoothstep(0.030, 0.085, h));
+    return lerp(sky, lerp(float3(0.09, 0.06, 0.14), float3(0.55, 0.16, 0.10), toward), bank * 0.80);
+}
+
+float3 EveningStar(float3 n, float3 sun)
+{
+    float2 sunward = normalize(sun.xz + float2(0.00001, 0.0));
+    float2 aside = Turn(sunward, float2(0.89, 0.45));
+    float3 at = normalize(float3(aside.x * 0.94, 0.34, aside.y * 0.94));
+    float away = 1.0 - dot(n, at);
+    return float3(1.00, 0.97, 0.90) * ((exp(-away * 260000.0) * 2.4) + (exp(-away * 9000.0) * 0.10));
 }
 
 float3 Meteor(float3 n)
@@ -383,6 +559,10 @@ float3 Galaxy(float3 m, out float band)
     float lat = asin(clamp(dot(m, pole), -1.0, 1.0));
     float lon = atan2(dot(m, side), dot(m, centre));
     float2 uv = float2(lon / kTau, lat / kPi);
+    float2 gx = ddx(uv);
+    float2 gy = ddy(uv);
+    gx.x -= round(gx.x);
+    gy.x -= round(gy.x);
     float warp = MapAt(float2(uv.x * 2.0, (uv.y * 3.0) + 0.37), 0.0, 3.0).r - 0.5;
     float bent = lat + (warp * 0.11);
     float core = exp(-lon * lon * 1.9);
@@ -391,12 +571,12 @@ float3 Galaxy(float3 m, out float band)
     float disc = exp(-(bent * bent) / (width * width)) * (0.66 + (0.68 * swell.r));
     float bulge = exp(-(lon * lon * 4.6) - (lat * lat * 19.0));
     float toward = 0.42 + (0.58 * (0.5 + (0.5 * cos(lon))));
-    float4 big = MapAt(float2(uv.x * 4.0, (uv.y * 2.6) + 0.5), 0.0, 1.0);
-    float4 small = MapAt(float2(uv.x * 12.0, (uv.y * 7.0) + 0.21), 0.0, 1.0);
-    float4 tiny = MapAt(float2(uv.x * 31.0, (uv.y * 17.0) + 0.63), 0.0, 0.5);
+    float4 big = MapAt(float2(uv.x * 4.0, (uv.y * 2.6) + 0.5), 0.0, MapLevel(gx, gy, float2(4.0, 2.6), 1.0));
+    float4 small = MapAt(float2(uv.x * 12.0, (uv.y * 7.0) + 0.21), 0.0, MapLevel(gx, gy, float2(12.0, 7.0), 1.0));
+    float4 tiny = MapAt(float2(uv.x * 31.0, (uv.y * 17.0) + 0.63), 0.0, MapLevel(gx, gy, float2(31.0, 17.0), 0.5));
     float clumps = saturate((big.r * 0.80) + (small.r * 0.52) + (tiny.r * 0.30) - 0.44);
-    float lane = MapAt(float2(uv.x * 3.0, (bent * 2.1) + 0.5), 0.0, 1.0).a;
-    float rift = MapAt(float2((uv.x * 7.0) + 0.3, (bent * 4.6) + 0.5), 0.0, 1.0).b;
+    float lane = MapAt(float2(uv.x * 3.0, (bent * 2.1) + 0.5), 0.0, MapLevel(gx, gy, float2(3.0, 6.6), 1.0)).a;
+    float rift = MapAt(float2((uv.x * 7.0) + 0.3, (bent * 4.6) + 0.5), 0.0, MapLevel(gx, gy, float2(7.0, 14.5), 1.0)).b;
     float torn = (small.g * 0.60) + (tiny.g * 0.40);
     float middle = exp(-(bent * bent) / (0.0046 + (0.0070 * core)));
     float dust = saturate(smoothstep(0.50, 0.90, (lane * 0.60) + (rift * 0.32) + (torn * 0.34)) * middle * 1.25);
@@ -491,7 +671,9 @@ float3 Aurora(float3 n)
             float high = smoothstep(0.12, 1.0, above / (reach * 2.2));
             float3 colour = lerp(float3(0.030, 1.00, 0.22), float3(0.30, 0.040, 0.56) * 2.4, high);
             colour = lerp(colour, float3(0.90, 0.16, 0.36), (1.0 - smoothstep(0.0, 0.022, above)) * 0.40 * rays);
-            sum += colour * (body * (0.15 + (1.00 * rays)) * lit * surge * (1.0 - (0.25 * fk)));
+            float edge = exp(-max(above, 0.0) / (reach * 0.16)) * smoothstep(-0.006, 0.010, above);
+            float halo = exp(-abs(above) / (reach * 0.55)) * 0.07;
+            sum += colour * (((body + (edge * 0.55)) * (0.30 + (0.85 * rays))) + halo) * (lit * surge * (1.0 - (0.25 * fk)));
         }
         float veil = exp(-abs(rise - 0.30) * 5.0) * (0.5 + (0.5 * MapAt(float2(turn + (SECONDS * 0.003), 0.83), 0.0, 4.0).r));
         sum += float3(0.010, 0.30, 0.10) * veil * 0.035;

@@ -201,21 +201,20 @@ bool RemoveCustomFont(const std::wstring& mods_directory, std::wstring* error) {
   return ok;
 }
 
-const std::array<SkyChoice, 13>& SkyChoices() {
-  static constexpr std::array<SkyChoice, 13> kChoices = {{
+const std::array<SkyChoice, 12>& SkyChoices() {
+  static constexpr std::array<SkyChoice, 12> kChoices = {{
       {"clear", ELIXIR_TR(L"Clear sky")},
       {"clouds", ELIXIR_TR(L"Clouds")},
       {"sunset", ELIXIR_TR(L"Sunset")},
+      {"dusk", ELIXIR_TR(L"Dusk")},
       {"rain", ELIXIR_TR(L"Rain")},
       {"storm", ELIXIR_TR(L"Storm")},
       {"snow", ELIXIR_TR(L"Snow")},
       {"aurora", ELIXIR_TR(L"Aurora")},
       {"stars", ELIXIR_TR(L"Shooting stars")},
       {"galaxy", ELIXIR_TR(L"Galaxy")},
-      {"sakura", ELIXIR_TR(L"Cherry blossom")},
-      {"lanterns", ELIXIR_TR(L"Lanterns")},
-      {"synthwave", ELIXIR_TR(L"Synthwave")},
       {"bloodmoon", ELIXIR_TR(L"Blood moon")},
+      {"lanterns", ELIXIR_TR(L"Lanterns")},
   }};
   static_assert(kChoices.size() == kSkyNames.size());
   return kChoices;

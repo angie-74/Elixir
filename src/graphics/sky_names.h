@@ -8,9 +8,9 @@
 
 namespace elixir {
 
-inline constexpr std::array<std::string_view, 13> kSkyNames = {"clear",  "clouds",   "sunset",    "rain", "storm",
-                                                              "snow",   "aurora",   "stars",     "galaxy",
-                                                              "sakura", "lanterns", "synthwave", "bloodmoon"};
+inline constexpr std::array<std::string_view, 12> kSkyNames = {"clear", "clouds", "sunset", "dusk",
+                                                              "rain",  "storm",  "snow",   "aurora",
+                                                              "stars", "galaxy", "bloodmoon", "lanterns"};
 
 constexpr bool IsKnownSkyName(std::string_view name) {
   for (const std::string_view known : kSkyNames) {

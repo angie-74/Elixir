@@ -1,7 +1,7 @@
 // Copyright 2026 Elixir Project Authors
 // Licensed under the Apache License, Version 2.0
 //
-// Four of the sky effects follow rbxcache (MIT), Copyright (c) 2026 pirxcy.
+// The frames of the sky shaders follow rbxcache (MIT), Copyright (c) 2026 pirxcy.
 #include "graphics/vulkan/sky_shaders.h"
 
 #include <zlib.h>
@@ -972,9 +972,10 @@ bool SkyFogColour(std::string_view sky, float shown[3]) {
     float shown[3];
   };
   static constexpr Fog kFog[] = {
-      {"clear", {0.81f, 0.88f, 0.91f}},  {"clouds", {0.84f, 0.88f, 0.89f}}, {"sunset", {0.75f, 0.61f, 0.32f}},
-      {"rain", {0.49f, 0.52f, 0.58f}},   {"storm", {0.26f, 0.29f, 0.34f}},  {"snow", {0.72f, 0.75f, 0.78f}},
-      {"aurora", {0.14f, 0.18f, 0.25f}}, {"stars", {0.15f, 0.18f, 0.25f}},  {"galaxy", {0.16f, 0.21f, 0.23f}},
+      {"clear", {0.81f, 0.88f, 0.91f}},  {"clouds", {0.84f, 0.88f, 0.89f}}, {"sunset", {0.75f, 0.60f, 0.37f}},
+      {"rain", {0.45f, 0.49f, 0.55f}},   {"storm", {0.24f, 0.28f, 0.33f}},  {"snow", {0.79f, 0.81f, 0.84f}},
+      {"aurora", {0.15f, 0.20f, 0.25f}}, {"stars", {0.15f, 0.18f, 0.25f}},  {"galaxy", {0.16f, 0.21f, 0.23f}},
+      {"dusk", {0.64f, 0.48f, 0.47f}},   {"bloodmoon", {0.15f, 0.18f, 0.25f}}, {"lanterns", {0.20f, 0.20f, 0.25f}},
   };
   for (const Fog& fog : kFog) {
     if (fog.sky != sky) continue;

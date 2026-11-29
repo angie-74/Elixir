@@ -212,8 +212,8 @@ Fishstrap and Bloxstrap (design reference)
 Bloxstrap: the same MIT terms, Copyright (c) 2022 pizzaboxer
 (references/fishstrap/LICENSE.Bloxstrap).
 
-rbxcache (design, file layouts and sky effects)
------------------------------------------------
+rbxcache (design, file layouts and sky shader frames)
+-----------------------------------------------------
 
 - Source: https://github.com/PirxcyFinal/rbxcache (studied at version 1.2.0)
 - License: MIT (notice below)
@@ -231,16 +231,14 @@ rbxcache (design, file layouts and sky effects)
   https://raw.githubusercontent.com/PirxcyFinal/rbxcache/main/packs.json;
   the packs are their authors' work and are fetched when the user turns
   one on, not shipped with Elixir.
-- Four of the moving skies of the Mods page (Cherry blossom, Lanterns,
-  Synthwave, Blood moon) are rbxcache's sky effects. The files
-  src/graphics/vulkan/sky/sakura_*.hlsl, lanterns_*.hlsl, synthwave_*.hlsl
-  and bloodmoon_*.hlsl are its HLSL sources (src/skies/hlsl) with the
-  comments removed, the values they read from Roblox's Direct3D shaders
-  replaced by Elixir's own clock and screen helpers, and their hash
-  functions left out; classic_pixel.hlsl, adv_pixel.hlsl,
-  classic_vertex.hlsl and adv_vertex.hlsl follow its frames. The other
-  eight skies (real_functions.hlsl, real_effect.hlsl, sky_maps.cc) are
-  Elixir's own code. They are compiled into
+- The moving skies of the Mods page are Elixir's own code
+  (src/graphics/vulkan/sky/real_functions.hlsl, real_effect.hlsl and
+  src/graphics/vulkan/sky_maps.cc). The frames they are compiled into
+  (classic_pixel.hlsl, adv_pixel.hlsl, classic_vertex.hlsl and
+  adv_vertex.hlsl in the same folder) follow rbxcache's frames. Elixir
+  0.1.17 to 0.1.20 also carried four of rbxcache's sky effects (Cherry
+  blossom, Lanterns, Synthwave, Blood moon); none of that code is part of
+  Elixir since 0.1.21. The compiled skies are in
   src/graphics/vulkan/generated/sky_shaders_data.inc, which is part of
   Elixir.exe. The layout of Roblox's shader pack
   (src/graphics/vulkan/shader_pack.cc) is the one rbxcache describes, and
