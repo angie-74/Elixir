@@ -201,7 +201,7 @@ const std::vector<OptionSpec>& Options() {
        }},
       {"--shaders", true,
        [](LaunchOptions* o, const std::string& v) -> std::string {
-         if (v.size() > 96 || !ParseShaderSpec(v, nullptr)) {
+         if (v.size() > 128 || !ParseShaderSpec(v, nullptr)) {
            return "expected shaders as name=1..100 with commas between, got " + Quoted(v);
          }
          o->shaders = v;

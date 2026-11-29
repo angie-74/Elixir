@@ -11,9 +11,9 @@
 
 namespace elixir {
 
-inline constexpr std::size_t kShaderCount = 5;
-inline constexpr std::array<std::string_view, kShaderCount> kShaderNames = {"sharpen", "vibrance", "contrast", "warmth",
-                                                                            "vignette"};
+inline constexpr std::size_t kShaderCount = 7;
+inline constexpr std::array<std::string_view, kShaderCount> kShaderNames = {
+    "sharpen", "vibrance", "contrast", "warmth", "vignette", "bloom", "motionblur"};
 inline constexpr int kShaderStrengthMax = 100;
 inline constexpr int kShaderStrengthDefault = 50;
 

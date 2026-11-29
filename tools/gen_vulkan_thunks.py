@@ -127,6 +127,20 @@ INTERCEPTED = [
     'vkUpdateDescriptorSetWithTemplateKHR',
     'vkGetDeviceQueue',
     'vkGetDeviceQueue2',
+    'vkDestroyImageView',
+    'vkCreateFramebuffer',
+    'vkDestroyFramebuffer',
+    'vkCmdBeginRenderPass',
+    'vkCmdBeginRenderPass2',
+    'vkCmdBeginRenderPass2KHR',
+    'vkCmdBeginRendering',
+    'vkCmdBeginRenderingKHR',
+    'vkCmdPipelineBarrier',
+    'vkCmdPipelineBarrier2',
+    'vkCmdPipelineBarrier2KHR',
+    'vkCmdDraw',
+    'vkCmdDrawIndexed',
+    'vkEndCommandBuffer',
 ]
 
 SAFE_SCALARS = {

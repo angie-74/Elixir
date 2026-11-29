@@ -19,9 +19,13 @@ struct ShaderLook {
   float contrast = 0.0f;
   float warmth = 0.0f;
   float vignette = 0.0f;
+  float bloom = 0.0f;
+  float motion_blur = 0.0f;
 
   bool Colour() const { return vibrance > 0.0f || contrast > 0.0f || warmth > 0.0f; }
-  bool Any() const { return sharpen > 0.0f || vignette > 0.0f || Colour(); }
+  bool Plain() const { return sharpen > 0.0f || vignette > 0.0f || Colour(); }
+  bool Joined() const { return bloom > 0.0f || motion_blur > 0.0f; }
+  bool Any() const { return Plain() || Joined(); }
 };
 
 struct LastPassShape {
@@ -29,12 +33,25 @@ struct LastPassShape {
   bool whole_view = false;
 };
 
+struct LastPassJoin {
+  std::uint32_t set = 0;
+  bool history = false;
+  bool bloom = false;
+
+  bool Any() const { return history || bloom; }
+};
+
+inline constexpr std::uint32_t kJoinHistoryBinding = 0;
+inline constexpr std::uint32_t kJoinBloomBinding = 1;
+
 struct LastPassDone {
   bool sharpen = false;
   bool colour = false;
   bool vignette = false;
+  bool bloom = false;
+  bool motion_blur = false;
 
-  bool Any() const { return sharpen || colour || vignette; }
+  bool Any() const { return sharpen || colour || vignette || bloom || motion_blur; }
 };
 
 ShaderLook ShaderLookFrom(const ShaderStrengths& strengths);
@@ -44,11 +61,23 @@ bool IsLastPassShader(std::string_view fragment_name);
 LastPassShape LastPassShapeFor(std::string_view vertex_name, std::string_view fragment_name);
 
 bool EditLastPass(const std::uint32_t* words, std::size_t count, const ShaderLook& look, const LastPassShape& shape,
-                  std::vector<std::uint32_t>* edited, LastPassDone* done, std::string* why);
+                  const LastPassJoin& join, std::vector<std::uint32_t>* edited, LastPassDone* done, std::string* why);
 
 float ShaderSharpenStep(const ShaderLook& look, const float centre[3], const float around[4][3]);
 void ShaderColour(const ShaderLook& look, float rgb[3]);
 float ShaderVignette(const ShaderLook& look, float x, float y);
+
+float ShaderMotionShown(const ShaderLook& look);
+float ShaderMotionKept(const ShaderLook& look, double seconds);
+float ShaderMotionStart(const ShaderLook& look);
+float ShaderMotionRise(const ShaderLook& look);
+float ShaderMotionMoved(const ShaderLook& look, const float now[3], const float then[3]);
+float ShaderBloomThreshold(const ShaderLook& look);
+float ShaderBloomKnee(const ShaderLook& look);
+float ShaderBloomColour(const ShaderLook& look);
+float ShaderBloomGain(const ShaderLook& look);
+void ShaderJoin(const ShaderLook& look, const LastPassJoin& join, const float history[3], float moved,
+                const float bloom[3], float stored[3]);
 
 }
 

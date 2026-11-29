@@ -227,7 +227,10 @@ const std::array<ShaderChoice, kShaderCount>& ShaderChoices() {
       {"contrast", ELIXIR_TR(L"Contrast"), ELIXIR_TR(L"Makes darks darker and lights lighter.")},
       {"warmth", ELIXIR_TR(L"Warmth"), ELIXIR_TR(L"Gives the picture a warmer tone.")},
       {"vignette", ELIXIR_TR(L"Vignette"), ELIXIR_TR(L"Darkens the corners of the picture.")},
+      {"bloom", ELIXIR_TR(L"Bloom"), ELIXIR_TR(L"Makes bright things glow.")},
+      {"motionblur", ELIXIR_TR(L"Motion blur"), ELIXIR_TR(L"Blurs things that move.")},
   }};
+  static_assert(kChoices.size() == kShaderNames.size());
   return kChoices;
 }
 

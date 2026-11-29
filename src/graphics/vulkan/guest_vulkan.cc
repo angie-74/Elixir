@@ -1654,11 +1654,14 @@ ELIXIR_SYSV VkResult elixir_vk_intercept_vkCreateImage(VkDevice device, const Vk
     vk::PrepareEmulatedImageInfo(*pCreateInfo, &info);
     return etc2->CreateImage(device, &info.create_info, nullptr, pImage);
   }
-  return ELIXIR_VK_HOST(vkCreateImage)(device, pCreateInfo, nullptr, pImage);
+  const VkResult result = ELIXIR_VK_HOST(vkCreateImage)(device, pCreateInfo, nullptr, pImage);
+  if (result == VK_SUCCESS && pCreateInfo != nullptr && pImage != nullptr) vk::RememberSkyTarget(*pImage, *pCreateInfo);
+  return result;
 }
 
 ELIXIR_SYSV void elixir_vk_intercept_vkDestroyImage(VkDevice device, VkImage image,
                                                     const VkAllocationCallbacks* ) {
+  vk::ForgetSkyTarget(image);
   vk::VulkanEtc2Emulation* etc2 = vk::ActiveEtc2();
   if (etc2 != nullptr && etc2->Emulates(device)) {
     etc2->DestroyImage(device, image, nullptr);
@@ -1675,7 +1678,9 @@ ELIXIR_SYSV VkResult elixir_vk_intercept_vkCreateImageView(VkDevice device, cons
       etc2->Emulates(device)) {
     return etc2->CreateImageView(device, pCreateInfo, nullptr, pView);
   }
-  return ELIXIR_VK_HOST(vkCreateImageView)(device, pCreateInfo, nullptr, pView);
+  const VkResult result = ELIXIR_VK_HOST(vkCreateImageView)(device, pCreateInfo, nullptr, pView);
+  if (result == VK_SUCCESS && pCreateInfo != nullptr && pView != nullptr) vk::RememberSkyView(*pView, *pCreateInfo);
+  return result;
 }
 
 ELIXIR_SYSV VkResult elixir_vk_intercept_vkBindBufferMemory(VkDevice device, VkBuffer buffer, VkDeviceMemory memory,
@@ -1889,6 +1894,9 @@ ELIXIR_SYSV VkResult elixir_vk_intercept_vkAllocateCommandBuffers(VkDevice devic
     etc2->AllocateCommandBuffers(device, pAllocateInfo->commandPool, pAllocateInfo->commandBufferCount,
                                 pCommandBuffers);
   }
+  if (result == VK_SUCCESS && pAllocateInfo != nullptr) {
+    vk::RememberSkyCommandLevel(pAllocateInfo->level, pAllocateInfo->commandBufferCount, pCommandBuffers);
+  }
   return result;
 }
 
@@ -1939,7 +1947,15 @@ ELIXIR_SYSV VkResult elixir_vk_intercept_vkQueueSubmit(VkQueue queue, uint32_t s
   const elixir::platform::GuestThreadResume resume;
   vk::SendSkyMaps(queue);
   const vk::CallTimer timer(vk::kTimedSubmit);
-  return ELIXIR_VK_HOST(vkQueueSubmit)(queue, submitCount, pSubmits, fence);
+  const VkResult result = ELIXIR_VK_HOST(vkQueueSubmit)(queue, submitCount, pSubmits, fence);
+  if (result == VK_SUCCESS && vk::SkySubmitsWatched()) {
+    for (uint32_t i = 0; pSubmits != nullptr && i < submitCount; ++i) {
+      for (uint32_t c = 0; pSubmits[i].pCommandBuffers != nullptr && c < pSubmits[i].commandBufferCount; ++c) {
+        vk::NoteSkySubmitted(pSubmits[i].pCommandBuffers[c]);
+      }
+    }
+  }
+  return result;
 }
 
 ELIXIR_SYSV VkResult elixir_vk_intercept_vkWaitForFences(VkDevice device, uint32_t fenceCount, const VkFence* pFences,
@@ -1967,7 +1983,15 @@ ELIXIR_SYSV VkResult elixir_vk_intercept_vkQueueSubmit2(VkQueue queue, uint32_t 
   const elixir::platform::GuestThreadResume resume;
   vk::SendSkyMaps(queue);
   const vk::CallTimer timer(vk::kTimedSubmit);
-  return ELIXIR_VK_HOST(vkQueueSubmit2)(queue, submitCount, pSubmits, fence);
+  const VkResult result = ELIXIR_VK_HOST(vkQueueSubmit2)(queue, submitCount, pSubmits, fence);
+  if (result == VK_SUCCESS && vk::SkySubmitsWatched()) {
+    for (uint32_t i = 0; pSubmits != nullptr && i < submitCount; ++i) {
+      for (uint32_t c = 0; pSubmits[i].pCommandBufferInfos != nullptr && c < pSubmits[i].commandBufferInfoCount; ++c) {
+        vk::NoteSkySubmitted(pSubmits[i].pCommandBufferInfos[c].commandBuffer);
+      }
+    }
+  }
+  return result;
 }
 
 ELIXIR_SYSV VkResult elixir_vk_intercept_vkQueueSubmit2KHR(VkQueue queue, uint32_t submitCount,
@@ -1976,7 +2000,15 @@ ELIXIR_SYSV VkResult elixir_vk_intercept_vkQueueSubmit2KHR(VkQueue queue, uint32
   const elixir::platform::GuestThreadResume resume;
   vk::SendSkyMaps(queue);
   const vk::CallTimer timer(vk::kTimedSubmit);
-  return ELIXIR_VK_HOST(vkQueueSubmit2KHR)(queue, submitCount, pSubmits, fence);
+  const VkResult result = ELIXIR_VK_HOST(vkQueueSubmit2KHR)(queue, submitCount, pSubmits, fence);
+  if (result == VK_SUCCESS && vk::SkySubmitsWatched()) {
+    for (uint32_t i = 0; pSubmits != nullptr && i < submitCount; ++i) {
+      for (uint32_t c = 0; pSubmits[i].pCommandBufferInfos != nullptr && c < pSubmits[i].commandBufferInfoCount; ++c) {
+        vk::NoteSkySubmitted(pSubmits[i].pCommandBufferInfos[c].commandBuffer);
+      }
+    }
+  }
+  return result;
 }
 
 ELIXIR_SYSV void elixir_vk_intercept_vkGetDeviceImageMemoryRequirements(

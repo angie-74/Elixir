@@ -23,6 +23,7 @@ struct SkyOptions {
   bool keep_interface_boxes = false;
   std::uint32_t map_size = 0;
   ShaderLook look;
+  double clock_rate = 1.0;
 };
 
 std::vector<std::string> SkyNames();
@@ -39,6 +40,12 @@ void RememberSkyBuffer(VkBuffer buffer, VkDeviceMemory memory, VkDeviceSize offs
 void ForgetSkyBuffer(VkBuffer buffer);
 void RememberSkyMemory(VkDeviceMemory memory, VkDeviceSize offset, VkDeviceSize size, void* data);
 void ForgetSkyMemory(VkDeviceMemory memory);
+void RememberSkyTarget(VkImage image, const VkImageCreateInfo& info);
+void ForgetSkyTarget(VkImage image);
+void RememberSkyView(VkImageView view, const VkImageViewCreateInfo& info);
+void RememberSkyCommandLevel(VkCommandBufferLevel level, std::uint32_t count, const VkCommandBuffer* commands);
+bool SkySubmitsWatched();
+void NoteSkySubmitted(VkCommandBuffer commands);
 
 bool SkyFogColour(std::string_view sky, float shown[3]);
 float SkyFogValue(float shown, float exposure);

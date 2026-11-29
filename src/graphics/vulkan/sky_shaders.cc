@@ -14,6 +14,7 @@
 #include <cstdio>
 #include <cstring>
 #include <future>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -22,6 +23,7 @@
 #include <utility>
 
 #include "graphics/vulkan/generated/vk_sysv_thunks.h"
+#include "graphics/vulkan/post_chain.h"
 #include "graphics/vulkan/shader_pack.h"
 #include "graphics/vulkan/sky_maps.h"
 
@@ -144,9 +146,105 @@ struct SetShape {
 
 struct LayoutInfo {
   std::vector<std::uint64_t> sets;
+  std::vector<VkDescriptorSetLayout> set_handles;
+  std::vector<VkPushConstantRange> pushes;
   std::vector<SetShape> shapes;
   bool clock = false;
   int trace_id = 0;
+};
+
+struct TargetImage {
+  VkFormat format = VK_FORMAT_UNDEFINED;
+  VkExtent2D extent{};
+  bool plain = false;
+};
+
+struct TargetView {
+  std::uint64_t image = 0;
+  VkFormat format = VK_FORMAT_UNDEFINED;
+  VkExtent2D extent{};
+  bool plain = false;
+};
+
+struct SetPicture {
+  VkImageView view = VK_NULL_HANDLE;
+  VkImageLayout layout = VK_IMAGE_LAYOUT_UNDEFINED;
+};
+
+struct Twin {
+  VkDevice device = VK_NULL_HANDLE;
+  VkPipeline pipeline = VK_NULL_HANDLE;
+  VkPipelineLayout layout = VK_NULL_HANDLE;
+  std::uint32_t set = 0;
+  std::string label;
+  bool drawn = false;
+};
+
+struct JoinedPictures {
+  VkDevice device = VK_NULL_HANDLE;
+  std::uint64_t image = 0;
+  VkImageLayout layout = VK_IMAGE_LAYOUT_UNDEFINED;
+  PostPictures pictures;
+  std::string refused;
+  bool filled[2] = {false, false};
+  bool glowing = false;
+  int newest = 0;
+  bool timed = false;
+  std::chrono::steady_clock::time_point last;
+  int waited = 0;
+};
+
+struct PendingPicture {
+  std::uint64_t view = 0;
+  std::uint64_t image = 0;
+  bool dropped = false;
+};
+
+struct AwaitedPicture {
+  std::uint64_t view = 0;
+  int history = -1;
+  bool bloom = false;
+};
+
+struct PostDevice {
+  bool tried = false;
+  std::string refused;
+  PostShared shared;
+  std::vector<VkPipelineLayout> layouts;
+};
+
+struct JoinedDraw {
+  VkPipeline twin = VK_NULL_HANDLE;
+  VkPipeline plain = VK_NULL_HANDLE;
+  VkPipelineLayout layout = VK_NULL_HANDLE;
+  VkDescriptorSet pictures = VK_NULL_HANDLE;
+  std::uint32_t set = 0;
+};
+
+struct Recording {
+  VkCommandBuffer commands = VK_NULL_HANDLE;
+  std::uint64_t textures = 0;
+  VkPipeline armed = VK_NULL_HANDLE;
+};
+
+struct TwinPlan {
+  std::uint32_t index = 0;
+  std::vector<VkPipelineShaderStageCreateInfo> stages;
+  VkPipelineLayout layout = VK_NULL_HANDLE;
+  std::uint32_t set = 0;
+  std::string label;
+  std::string shaders;
+};
+
+constexpr std::size_t kMostJoinedPictures = 6;
+constexpr std::size_t kMostSetPictures = 1u << 16;
+constexpr std::size_t kTemplateSlots = 256;
+constexpr std::uint64_t kNoOffset = ~0ull;
+constexpr int kWaitsBeforeSaying = 240;
+
+struct TemplateSlot {
+  std::atomic<std::uint64_t> key{0};
+  std::atomic<std::uint64_t> offset{kNoOffset};
 };
 
 struct SkyPipeline {
@@ -255,6 +353,18 @@ struct Shaders {
   std::map<std::string, int> layout_shapes;
   std::set<std::string> pipeline_shapes;
   int traced_updates = 0;
+  double clock_rate = 1.0;
+  std::unordered_map<std::uint64_t, TargetImage> target_images;
+  std::unordered_map<std::uint64_t, TargetView> target_views;
+  std::unordered_map<std::uint64_t, SetPicture> set_pictures;
+  std::unordered_map<std::uint64_t, std::vector<std::uint64_t>> frames;
+  std::unordered_map<std::uint64_t, Twin> twins;
+  std::unordered_map<std::uint64_t, VkPipelineLayout> join_layouts;
+  std::unordered_map<std::uint64_t, PostDevice> post;
+  std::unordered_map<std::uint64_t, JoinedPictures> joined;
+  std::unordered_map<std::uint64_t, std::vector<PendingPicture>> pending;
+  std::unordered_map<std::uint64_t, std::vector<AwaitedPicture>> awaiting;
+  std::set<std::uint64_t> secondary;
 };
 
 std::atomic<bool> g_active{false};
@@ -267,6 +377,15 @@ std::atomic<std::uint64_t> g_template_updates{0};
 std::atomic<std::uint64_t> g_template_names{0};
 std::atomic<std::uint64_t> g_bloom{0};
 std::atomic<std::uint64_t> g_tenures{0};
+std::atomic<bool> g_join{false};
+std::atomic<std::uint64_t> g_twins{0};
+std::atomic<std::uint64_t> g_pending{0};
+std::atomic<std::uint64_t> g_awaiting{0};
+std::atomic<std::uint64_t> g_secondary{0};
+std::atomic<std::uint64_t> g_view_bits[16];
+TemplateSlot g_picture_templates[kTemplateSlots];
+thread_local Recording t_recordings[4];
+thread_local unsigned t_recording_turn = 0;
 
 Shaders& State() {
   static Shaders* state = new Shaders();
@@ -342,9 +461,10 @@ VkShaderModule OwnModuleLocked(Shaders& state, VkDevice device, const std::strin
 }
 
 VkShaderModule EditedModuleLocked(Shaders& state, VkDevice device, VkShaderModule plain, const LastPassShape& shape,
-                                  const std::string& label, LastPassDone* done) {
-  const std::string name = Format("last pass %llx %d%d", static_cast<unsigned long long>(Key(plain)),
-                                  shape.linear ? 1 : 0, shape.whole_view ? 1 : 0);
+                                  const LastPassJoin& join, const std::string& label, LastPassDone* done) {
+  const std::string name = Format("last pass %llx %d%d %u%d%d", static_cast<unsigned long long>(Key(plain)),
+                                  shape.linear ? 1 : 0, shape.whole_view ? 1 : 0, join.set, join.history ? 1 : 0,
+                                  join.bloom ? 1 : 0);
   const auto key = std::make_pair(Key(device), name);
   const auto known = state.own_modules.find(key);
   if (known != state.own_modules.end()) {
@@ -358,7 +478,7 @@ VkShaderModule EditedModuleLocked(Shaders& state, VkDevice device, VkShaderModul
   const auto code = state.last_pass_code.find(Key(plain));
   if (code == state.last_pass_code.end()) {
     why = "its code was not seen when Roblox made it";
-  } else if (EditLastPass(code->second.data(), code->second.size(), state.look, shape, &words, &made, &why)) {
+  } else if (EditLastPass(code->second.data(), code->second.size(), state.look, shape, join, &words, &made, &why)) {
     VkShaderModuleCreateInfo info{};
     info.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
     info.codeSize = words.size() * sizeof(std::uint32_t);
@@ -370,7 +490,8 @@ VkShaderModule EditedModuleLocked(Shaders& state, VkDevice device, VkShaderModul
   }
   if (module == VK_NULL_HANDLE) {
     made = LastPassDone();
-    SayOnceLocked(state, "shaders: " + label + " keeps Roblox's own code: " + why);
+    SayOnceLocked(state, join.Any() ? "shaders: bloom and motion blur stay out of " + label + ": " + why
+                                    : "shaders: " + label + " keeps Roblox's own code: " + why);
   }
   state.own_modules[key] = module;
   state.edited[name] = made;
@@ -664,6 +785,422 @@ std::string UploadMapsLocked(VkDevice device, VkQueue queue, std::uint32_t famil
   return {};
 }
 
+template <typename Map>
+std::uint64_t BloomOfKeys(const Map& map) {
+  std::uint64_t bits = 0;
+  for (const auto& item : map) bits |= BloomBit(item.first);
+  return bits;
+}
+
+std::size_t ViewSlot(std::uint64_t key) { return static_cast<std::size_t>((key * 0x9E3779B97F4A7C15ull) >> 54); }
+
+bool ViewMayBeTarget(std::uint64_t key) {
+  const std::size_t slot = ViewSlot(key);
+  return (g_view_bits[slot >> 6].load(std::memory_order_relaxed) & (1ull << (slot & 63))) != 0;
+}
+
+void RebuildViewBitsLocked(Shaders& state) {
+  std::uint64_t bits[std::size(g_view_bits)] = {};
+  for (const auto& view : state.target_views) {
+    const std::size_t slot = ViewSlot(view.first);
+    bits[slot >> 6] |= 1ull << (slot & 63);
+  }
+  for (std::size_t i = 0; i < std::size(g_view_bits); ++i) g_view_bits[i].store(bits[i], std::memory_order_release);
+}
+
+std::size_t TemplateSlotOf(std::uint64_t key) { return static_cast<std::size_t>((key * 0x9E3779B97F4A7C15ull) >> 56); }
+
+void NamePictureTemplateLocked(std::uint64_t key, std::uint64_t offset) {
+  std::size_t at = TemplateSlotOf(key);
+  for (std::size_t probe = 0; probe < kTemplateSlots; ++probe, at = (at + 1) % kTemplateSlots) {
+    const std::uint64_t held = g_picture_templates[at].key.load(std::memory_order_relaxed);
+    if (held != 0 && held != key) continue;
+    if (held == 0 && offset == kNoOffset) return;
+    g_picture_templates[at].offset.store(offset, std::memory_order_release);
+    g_picture_templates[at].key.store(key, std::memory_order_release);
+    return;
+  }
+}
+
+std::uint64_t PictureTemplateOffset(std::uint64_t key) {
+  std::size_t at = TemplateSlotOf(key);
+  for (std::size_t probe = 0; probe < kTemplateSlots; ++probe, at = (at + 1) % kTemplateSlots) {
+    const std::uint64_t held = g_picture_templates[at].key.load(std::memory_order_acquire);
+    if (held == 0) return kNoOffset;
+    if (held == key) return g_picture_templates[at].offset.load(std::memory_order_acquire);
+  }
+  return kNoOffset;
+}
+
+Recording* FindRecording(VkCommandBuffer commands) {
+  for (Recording& recording : t_recordings) {
+    if (recording.commands == commands) return &recording;
+  }
+  return nullptr;
+}
+
+Recording& RecordingFor(VkCommandBuffer commands) {
+  if (Recording* known = FindRecording(commands)) return *known;
+  Recording& fresh = t_recordings[t_recording_turn++ % std::size(t_recordings)];
+  fresh = Recording{commands, 0, VK_NULL_HANDLE};
+  return fresh;
+}
+
+PostVk HostPost() {
+  PostVk host;
+#define X(name) host.name = ELIXIR_VK_HOST(vk##name);
+  ELIXIR_POST_FUNCTIONS(X)
+#undef X
+  return host;
+}
+
+void NameSetPictureLocked(Shaders& state, VkDescriptorSet set, const VkDescriptorImageInfo& info) {
+  if (state.target_views.count(Key(info.imageView)) == 0) return;
+  const std::uint64_t key = Key(set);
+  if (state.set_pictures.size() >= kMostSetPictures && state.set_pictures.count(key) == 0) return;
+  state.set_pictures[key] = SetPicture{info.imageView, info.imageLayout};
+}
+
+void DropPicturesLocked(Shaders& state, std::uint64_t view) {
+  const auto joined = state.joined.find(view);
+  if (joined == state.joined.end()) return;
+  if (state.trace) Log("trace: bloom and motion blur let go of the pictures they kept for one of the game's");
+  FreePostPictures(HostPost(), joined->second.device, &joined->second.pictures);
+  state.joined.erase(joined);
+}
+
+void DropViewLocked(Shaders& state, std::uint64_t view) {
+  if (state.target_views.erase(view) == 0) return;
+  RebuildViewBitsLocked(state);
+  DropPicturesLocked(state, view);
+  for (auto it = state.set_pictures.begin(); it != state.set_pictures.end();) {
+    it = Key(it->second.view) == view ? state.set_pictures.erase(it) : std::next(it);
+  }
+}
+
+PostDevice* PostDeviceLocked(Shaders& state, VkDevice device) {
+  PostDevice& post = state.post[Key(device)];
+  if (!post.tried) {
+    post.tried = true;
+    const auto known = state.devices.find(Key(device));
+    if (known == state.devices.end()) {
+      post.refused = "its graphics device is not one Elixir has seen";
+    } else {
+      VkFormatProperties properties{};
+      ELIXIR_VK_HOST(vkGetPhysicalDeviceFormatProperties)(known->second.physical, kPostFormat, &properties);
+      if (!PostFormatFits(properties)) {
+        post.refused = "the graphics card cannot draw into the kind of picture they need";
+      } else {
+        MakePostShared(HostPost(), device, state.look, &post.shared, &post.refused);
+      }
+    }
+    if (!post.refused.empty()) SayOnceLocked(state, "shaders: bloom and motion blur stay off: " + post.refused);
+  }
+  return post.refused.empty() ? &post : nullptr;
+}
+
+VkPipelineLayout JoinLayoutLocked(Shaders& state, VkDevice device, PostDevice* post, VkPipelineLayout plain,
+                                  std::uint32_t* set) {
+  const auto layout = state.layouts.find(Key(plain));
+  if (layout == state.layouts.end() || layout->second.set_handles.size() < 2 || layout->second.set_handles.size() > 3) {
+    return VK_NULL_HANDLE;
+  }
+  *set = static_cast<std::uint32_t>(layout->second.set_handles.size());
+  const auto known = state.join_layouts.find(Key(plain));
+  if (known != state.join_layouts.end()) return known->second;
+  std::vector<VkDescriptorSetLayout> sets = layout->second.set_handles;
+  sets.push_back(post->shared.join_layout);
+  VkPipelineLayoutCreateInfo info{};
+  info.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
+  info.setLayoutCount = static_cast<std::uint32_t>(sets.size());
+  info.pSetLayouts = sets.data();
+  info.pushConstantRangeCount = static_cast<std::uint32_t>(layout->second.pushes.size());
+  info.pPushConstantRanges = layout->second.pushes.empty() ? nullptr : layout->second.pushes.data();
+  VkPipelineLayout made = VK_NULL_HANDLE;
+  if (ELIXIR_VK_HOST(vkCreatePipelineLayout)(device, &info, nullptr, &made) != VK_SUCCESS) return VK_NULL_HANDLE;
+  state.join_layouts[Key(plain)] = made;
+  post->layouts.push_back(made);
+  return made;
+}
+
+JoinedPictures* PicturesLocked(Shaders& state, VkDevice device, PostDevice* post, const SetPicture& picture) {
+  const std::uint64_t key = Key(picture.view);
+  const auto known = state.joined.find(key);
+  if (known != state.joined.end()) return known->second.refused.empty() ? &known->second : nullptr;
+  if (state.joined.size() >= kMostJoinedPictures) {
+    SayOnceLocked(state, "shaders: bloom and motion blur stay off for a picture: too many are finished this way at once");
+    return nullptr;
+  }
+  JoinedPictures made;
+  made.device = device;
+  made.layout = picture.layout;
+  const auto view = state.target_views.find(key);
+  const auto card = state.devices.find(Key(device));
+  const bool readable = picture.layout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL ||
+                        picture.layout == VK_IMAGE_LAYOUT_GENERAL || picture.layout == VK_IMAGE_LAYOUT_READ_ONLY_OPTIMAL;
+  if (view == state.target_views.end() || card == state.devices.end()) {
+    made.refused = "it is not one Elixir has seen being made";
+  } else if (!view->second.plain) {
+    made.refused = "it is not a plain picture";
+  } else if (!readable) {
+    made.refused = Format("it is read in a way Elixir does not know (layout %d)", static_cast<int>(picture.layout));
+  } else {
+    made.image = view->second.image;
+    if (MakePostPictures(HostPost(), post->shared, card->second.memory, picture.view, picture.layout,
+                         view->second.extent, &made.pictures, &made.refused)) {
+      Log("shaders: bloom and motion blur keep pictures of their own beside the game's (%u x %u, format %d, %zu bloom "
+          "steps)",
+          view->second.extent.width, view->second.extent.height, static_cast<int>(view->second.format),
+          made.pictures.levels.empty() ? std::size_t{0} : made.pictures.levels.size() - 1);
+    }
+  }
+  if (!made.refused.empty()) {
+    SayOnceLocked(state, "shaders: bloom and motion blur stay off for a picture: " + made.refused);
+  }
+  const auto placed = state.joined.emplace(key, std::move(made)).first;
+  return placed->second.refused.empty() ? &placed->second : nullptr;
+}
+
+bool BeginJoinedDraw(VkCommandBuffer commands, JoinedDraw* draw) {
+  Recording* recording = FindRecording(commands);
+  if (recording == nullptr || recording->armed == VK_NULL_HANDLE) return false;
+  Shaders& state = State();
+  std::lock_guard<std::mutex> lock(state.mutex);
+  const auto twin = state.twins.find(Key(recording->armed));
+  if (twin == state.twins.end()) {
+    recording->armed = VK_NULL_HANDLE;
+    return false;
+  }
+  if ((g_secondary.load(std::memory_order_relaxed) & BloomBit(Key(commands))) != 0 &&
+      state.secondary.count(Key(commands)) != 0) {
+    SayOnceLocked(state, "shaders: bloom and motion blur stay off: Roblox draws its last step from a secondary "
+                         "command buffer");
+    return false;
+  }
+  const auto picture = state.set_pictures.find(recording->textures);
+  if (picture == state.set_pictures.end() || state.target_views.count(Key(picture->second.view)) == 0) {
+    SayOnceLocked(state, "shaders: bloom and motion blur wait: the set that names the game's picture was not seen "
+                         "being filled");
+    return false;
+  }
+  PostDevice* post = PostDeviceLocked(state, twin->second.device);
+  if (post == nullptr) return false;
+  JoinedPictures* pictures = PicturesLocked(state, twin->second.device, post, picture->second);
+  if (pictures == nullptr) return false;
+  if (pictures->layout != picture->second.layout) {
+    SayOnceLocked(state, "shaders: bloom and motion blur skip a draw: the game's picture is read in another way than "
+                         "before");
+    return false;
+  }
+  const std::uint64_t view = Key(picture->second.view);
+  std::vector<PendingPicture>& pending = state.pending[Key(commands)];
+  bool listed = false;
+  for (const PendingPicture& item : pending) listed = listed || item.view == view;
+  if (!listed && pending.size() < kMostJoinedPictures) pending.push_back(PendingPicture{view, pictures->image, false});
+  g_pending.fetch_or(BloomBit(Key(commands)), std::memory_order_release);
+  const bool usable = (!post->shared.history || pictures->filled[pictures->newest]) &&
+                      (!post->shared.bloom || pictures->glowing);
+  if (!usable) {
+    if (pictures->timed && ++pictures->waited == kWaitsBeforeSaying) {
+      SayOnceLocked(state, "shaders: bloom and motion blur are still waiting: no frame that fills their pictures has "
+                           "reached the graphics card");
+    }
+    return false;
+  }
+  if (!twin->second.drawn) {
+    twin->second.drawn = true;
+    LastPassDone done;
+    done.bloom = post->shared.bloom;
+    done.motion_blur = post->shared.history;
+    SayOnceLocked(state, "shaders: a first frame is drawn with " + ShaderLookText(state.look, done) + " in " +
+                             twin->second.label);
+  }
+  draw->twin = twin->second.pipeline;
+  draw->plain = recording->armed;
+  draw->layout = twin->second.layout;
+  draw->pictures = pictures->pictures.joins[post->shared.history ? pictures->newest : 0];
+  draw->set = twin->second.set;
+  return true;
+}
+
+void AppendPost(VkCommandBuffer commands) {
+  Shaders& state = State();
+  std::lock_guard<std::mutex> lock(state.mutex);
+  const auto found = state.pending.find(Key(commands));
+  if (found == state.pending.end()) return;
+  const std::vector<PendingPicture> list = std::move(found->second);
+  state.pending.erase(found);
+  g_pending.store(BloomOfKeys(state.pending), std::memory_order_release);
+  const auto now = std::chrono::steady_clock::now();
+  const PostVk host = HostPost();
+  for (const PendingPicture& item : list) {
+    if (item.dropped) continue;
+    const auto joined = state.joined.find(item.view);
+    if (joined == state.joined.end() || !joined->second.refused.empty()) continue;
+    const auto post = state.post.find(Key(joined->second.device));
+    if (post == state.post.end() || !post->second.refused.empty()) continue;
+    JoinedPictures& pictures = joined->second;
+    const PostShared& shared = post->second.shared;
+    const int target = 1 - pictures.newest;
+    const bool kept = shared.history && pictures.filled[pictures.newest] && pictures.timed;
+    const double seconds = kept ? std::chrono::duration<double>(now - pictures.last).count() : 0.0;
+    RecordPost(host, shared, pictures.pictures, state.look, commands, target, kept,
+               kept ? ShaderMotionKept(state.look, seconds) : 0.0f);
+    pictures.last = now;
+    pictures.timed = true;
+    if (shared.history) pictures.newest = target;
+    state.awaiting[Key(commands)].push_back(AwaitedPicture{item.view, shared.history ? target : -1, shared.bloom});
+    g_awaiting.fetch_or(BloomBit(Key(commands)), std::memory_order_release);
+  }
+}
+
+void DropPendingLocked(Shaders& state, VkCommandBuffer commands, std::uint64_t image) {
+  const auto found = state.pending.find(Key(commands));
+  if (found == state.pending.end()) return;
+  for (PendingPicture& item : found->second) {
+    if (item.image != image || item.dropped) continue;
+    item.dropped = true;
+    SayOnceLocked(state, "shaders: bloom and motion blur skip a frame's picture: Roblox uses it again after its last "
+                         "step");
+  }
+}
+
+void NoteViewsUsed(VkCommandBuffer commands, const VkImageView* views, std::uint32_t count) {
+  if (views == nullptr || count == 0) return;
+  Shaders& state = State();
+  std::lock_guard<std::mutex> lock(state.mutex);
+  for (std::uint32_t i = 0; i < count; ++i) {
+    const auto view = state.target_views.find(Key(views[i]));
+    if (view != state.target_views.end()) DropPendingLocked(state, commands, view->second.image);
+  }
+}
+
+void NotePassBegun(VkCommandBuffer commands, const VkRenderPassBeginInfo* begin) {
+  if (begin == nullptr || (g_pending.load(std::memory_order_relaxed) & BloomBit(Key(commands))) == 0) return;
+  for (const VkBaseInStructure* next = static_cast<const VkBaseInStructure*>(begin->pNext); next != nullptr;
+       next = next->pNext) {
+    if (next->sType != VK_STRUCTURE_TYPE_RENDER_PASS_ATTACHMENT_BEGIN_INFO) continue;
+    const auto* given = reinterpret_cast<const VkRenderPassAttachmentBeginInfo*>(next);
+    NoteViewsUsed(commands, given->pAttachments, given->attachmentCount);
+  }
+  Shaders& state = State();
+  std::lock_guard<std::mutex> lock(state.mutex);
+  const auto frame = state.frames.find(Key(begin->framebuffer));
+  if (frame == state.frames.end()) return;
+  for (const std::uint64_t view : frame->second) {
+    const auto target = state.target_views.find(view);
+    if (target != state.target_views.end()) DropPendingLocked(state, commands, target->second.image);
+  }
+}
+
+void NoteRenderingBegun(VkCommandBuffer commands, const VkRenderingInfo* info) {
+  if (info == nullptr || (g_pending.load(std::memory_order_relaxed) & BloomBit(Key(commands))) == 0) return;
+  std::vector<VkImageView> views;
+  for (std::uint32_t i = 0; info->pColorAttachments != nullptr && i < info->colorAttachmentCount; ++i) {
+    views.push_back(info->pColorAttachments[i].imageView);
+    views.push_back(info->pColorAttachments[i].resolveImageView);
+  }
+  NoteViewsUsed(commands, views.data(), static_cast<std::uint32_t>(views.size()));
+}
+
+void NoteImageChanged(VkCommandBuffer commands, VkImage image) {
+  Shaders& state = State();
+  std::lock_guard<std::mutex> lock(state.mutex);
+  DropPendingLocked(state, commands, Key(image));
+}
+
+void NoteBoundPipeline(VkCommandBuffer commands, VkPipeline pipeline) {
+  if ((g_twins.load(std::memory_order_relaxed) & BloomBit(Key(pipeline))) != 0) {
+    RecordingFor(commands).armed = pipeline;
+  } else if (Recording* known = FindRecording(commands)) {
+    known->armed = VK_NULL_HANDLE;
+  }
+}
+
+bool PlanTwinLocked(Shaders& state, VkDevice device, const VkGraphicsPipelineCreateInfo& info,
+                    const VkPipelineShaderStageCreateInfo* stages, TwinPlan* plan) {
+  if (!state.look.Joined() || info.pStages == nullptr || stages == nullptr) return false;
+  int vertex = -1;
+  int fragment = -1;
+  for (std::uint32_t s = 0; s < info.stageCount; ++s) {
+    if (info.pStages[s].stage == VK_SHADER_STAGE_VERTEX_BIT) vertex = static_cast<int>(s);
+    if (info.pStages[s].stage == VK_SHADER_STAGE_FRAGMENT_BIT) fragment = static_cast<int>(s);
+  }
+  if (vertex < 0 || fragment < 0) return false;
+  const auto vertex_module = state.modules.find(Key(info.pStages[vertex].module));
+  const auto fragment_module = state.modules.find(Key(info.pStages[fragment].module));
+  if (vertex_module == state.modules.end() || fragment_module == state.modules.end() ||
+      !IsLastPassShader(fragment_module->second)) {
+    return false;
+  }
+  const std::string label = vertex_module->second + " + " + fragment_module->second;
+  PostDevice* post = PostDeviceLocked(state, device);
+  if (post == nullptr) return false;
+  std::uint32_t set = 0;
+  const VkPipelineLayout layout = JoinLayoutLocked(state, device, post, info.layout, &set);
+  if (layout == VK_NULL_HANDLE) {
+    SayOnceLocked(state, "shaders: bloom and motion blur stay out of " + label +
+                             ": its pipeline layout has no room for their pictures");
+    return false;
+  }
+  LastPassJoin join;
+  join.set = set;
+  join.history = post->shared.history;
+  join.bloom = post->shared.bloom;
+  LastPassDone done;
+  const VkShaderModule edited =
+      EditedModuleLocked(state, device, info.pStages[fragment].module,
+                         LastPassShapeFor(vertex_module->second, fragment_module->second), join, label, &done);
+  if (edited == VK_NULL_HANDLE) return false;
+  plan->stages.assign(stages, stages + info.stageCount);
+  plan->stages[fragment].module = edited;
+  plan->layout = layout;
+  plan->set = set;
+  plan->label = label;
+  plan->shaders = ShaderLookText(state.look, done);
+  return true;
+}
+
+void MakeTwins(VkDevice device, VkPipelineCache cache, std::uint32_t count, const VkGraphicsPipelineCreateInfo* plain,
+               const VkGraphicsPipelineCreateInfo* used, const VkPipeline* pipelines) {
+  if (!g_join.load(std::memory_order_relaxed)) return;
+  Shaders& state = State();
+  std::vector<TwinPlan> plans;
+  {
+    std::lock_guard<std::mutex> lock(state.mutex);
+    for (std::uint32_t i = 0; i < count; ++i) {
+      if (pipelines[i] == VK_NULL_HANDLE) continue;
+      TwinPlan plan;
+      plan.index = i;
+      if (PlanTwinLocked(state, device, plain[i], used[i].pStages, &plan)) plans.push_back(std::move(plan));
+    }
+  }
+  for (const TwinPlan& plan : plans) {
+    VkGraphicsPipelineCreateInfo info = used[plan.index];
+    info.pStages = plan.stages.data();
+    info.layout = plan.layout;
+    info.flags &= ~static_cast<VkPipelineCreateFlags>(VK_PIPELINE_CREATE_DERIVATIVE_BIT);
+    info.basePipelineHandle = VK_NULL_HANDLE;
+    info.basePipelineIndex = -1;
+    VkPipeline twin = VK_NULL_HANDLE;
+    const VkResult result = ELIXIR_VK_HOST(vkCreateGraphicsPipelines)(device, cache, 1, &info, nullptr, &twin);
+    std::lock_guard<std::mutex> lock(state.mutex);
+    if (result != VK_SUCCESS || twin == VK_NULL_HANDLE) {
+      if (twin != VK_NULL_HANDLE) ELIXIR_VK_HOST(vkDestroyPipeline)(device, twin, nullptr);
+      SayOnceLocked(state, "shaders: bloom and motion blur stay out of " + plan.label +
+                               Format(": the graphics driver refused the pipeline (result %d)",
+                                      static_cast<int>(result)));
+      continue;
+    }
+    const std::uint64_t key = Key(pipelines[plan.index]);
+    const auto old = state.twins.find(key);
+    if (old != state.twins.end()) ELIXIR_VK_HOST(vkDestroyPipeline)(old->second.device, old->second.pipeline, nullptr);
+    state.twins[key] = Twin{device, twin, plan.layout, plan.set, plan.label, false};
+    g_twins.store(BloomOfKeys(state.twins), std::memory_order_release);
+    SayOnceLocked(state, "shaders: " + plan.shaders + " in " + plan.label + ", from the second frame on");
+  }
+}
+
 struct Replacement {
   std::vector<VkPipelineShaderStageCreateInfo> stages;
   VkSpecializationInfo specialization{};
@@ -733,11 +1270,12 @@ std::unique_ptr<Replacement> PlanReplacementLocked(Shaders& state, VkDevice devi
   const std::string& vertex_name = vertex_module->second;
   const std::string& fragment_name = fragment_module->second;
 
-  if (state.look.Any() && IsLastPassShader(fragment_name)) {
+  if (state.look.Plain() && IsLastPassShader(fragment_name)) {
     const std::string label = vertex_name + " + " + fragment_name;
     LastPassDone done;
-    const VkShaderModule edited = EditedModuleLocked(state, device, info.pStages[fragment].module,
-                                                     LastPassShapeFor(vertex_name, fragment_name), label, &done);
+    const VkShaderModule edited =
+        EditedModuleLocked(state, device, info.pStages[fragment].module, LastPassShapeFor(vertex_name, fragment_name),
+                           LastPassJoin(), label, &done);
     if (edited == VK_NULL_HANDLE) return nullptr;
     auto replacement = std::make_unique<Replacement>();
     replacement->label = label;
@@ -910,25 +1448,33 @@ void NameSetBufferLocked(Shaders& state, VkDescriptorSet set, const VkDescriptor
 }
 
 void RememberTemplate(VkDescriptorUpdateTemplate made, const VkDescriptorUpdateTemplateCreateInfo* info) {
-  if (!g_fog_wanted.load(std::memory_order_relaxed) || info == nullptr || made == VK_NULL_HANDLE ||
+  const bool fog = g_fog_wanted.load(std::memory_order_relaxed);
+  const bool join = g_join.load(std::memory_order_relaxed);
+  if ((!fog && !join) || info == nullptr || made == VK_NULL_HANDLE ||
       info->templateType != VK_DESCRIPTOR_UPDATE_TEMPLATE_TYPE_DESCRIPTOR_SET || info->pDescriptorUpdateEntries == nullptr) {
     return;
   }
   for (std::uint32_t i = 0; i < info->descriptorUpdateEntryCount; ++i) {
     const VkDescriptorUpdateTemplateEntry& entry = info->pDescriptorUpdateEntries[i];
-    if (entry.dstBinding != 0 || entry.dstArrayElement != 0 || entry.descriptorCount == 0 ||
-        !IsUniformBuffer(entry.descriptorType)) {
-      continue;
-    }
+    if (entry.dstBinding != 0 || entry.dstArrayElement != 0 || entry.descriptorCount == 0) continue;
     Shaders& state = State();
     std::lock_guard<std::mutex> lock(state.mutex);
-    state.templates[Key(made)] = TemplateFirst{entry.offset};
-    RebuildTemplatesLocked(state);
+    if (fog && IsUniformBuffer(entry.descriptorType)) {
+      state.templates[Key(made)] = TemplateFirst{entry.offset};
+      RebuildTemplatesLocked(state);
+    } else if (join && entry.descriptorType == VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER) {
+      NamePictureTemplateLocked(Key(made), entry.offset);
+    }
     return;
   }
 }
 
 void ForgetTemplate(VkDescriptorUpdateTemplate gone) {
+  if (g_join.load(std::memory_order_relaxed) && PictureTemplateOffset(Key(gone)) != kNoOffset) {
+    Shaders& state = State();
+    std::lock_guard<std::mutex> lock(state.mutex);
+    NamePictureTemplateLocked(Key(gone), kNoOffset);
+  }
   if ((g_templates.load(std::memory_order_relaxed) & BloomBit(Key(gone))) == 0) return;
   Shaders& state = State();
   std::lock_guard<std::mutex> lock(state.mutex);
@@ -936,6 +1482,18 @@ void ForgetTemplate(VkDescriptorUpdateTemplate gone) {
 }
 
 void RememberTemplateUpdate(VkDescriptorSet set, VkDescriptorUpdateTemplate with, const void* data) {
+  if (data != nullptr && g_join.load(std::memory_order_relaxed)) {
+    const std::uint64_t offset = PictureTemplateOffset(Key(with));
+    if (offset != kNoOffset) {
+      VkDescriptorImageInfo info{};
+      std::memcpy(&info, static_cast<const unsigned char*>(data) + offset, sizeof(info));
+      if (ViewMayBeTarget(Key(info.imageView))) {
+        Shaders& state = State();
+        std::lock_guard<std::mutex> lock(state.mutex);
+        NameSetPictureLocked(state, set, info);
+      }
+    }
+  }
   if (!g_fog_wanted.load(std::memory_order_relaxed)) return;
   const bool trace = g_trace.load(std::memory_order_relaxed);
   if (trace) g_template_updates.fetch_add(1, std::memory_order_relaxed);
@@ -1196,6 +1754,7 @@ void ConfigureSkyShaders(const SkyOptions& options) {
   state.hide_interface = options.hide_interface;
   state.keep_interface_boxes = options.keep_interface_boxes;
   state.look = options.look;
+  state.clock_rate = options.clock_rate > 0.0 ? options.clock_rate : 1.0;
   state.last_pass_code.clear();
   state.edited.clear();
   state.pipeline_labels.clear();
@@ -1264,7 +1823,7 @@ void ConfigureSkyShaders(const SkyOptions& options) {
     }
     if (state.look.Any()) {
       LastPassDone all;
-      all.sharpen = all.colour = all.vignette = true;
+      all.sharpen = all.colour = all.vignette = all.bloom = all.motion_blur = true;
       Log("shaders: %s; they go into the step Roblox finishes the game's picture with, before its interface is drawn",
           ShaderLookText(state.look, all).c_str());
     }
@@ -1283,6 +1842,7 @@ void ConfigureSkyShaders(const SkyOptions& options) {
                  }).share();
   }
   g_trace.store(state.trace, std::memory_order_release);
+  g_join.store(state.look.Joined(), std::memory_order_release);
   g_clock_wanted.store(!state.sky.empty(), std::memory_order_release);
   g_active.store(state.trace || state.hide_interface || !state.sky.empty() || state.look.Any(),
                  std::memory_order_release);
@@ -1317,6 +1877,38 @@ void ForgetSkyDevice(VkDevice device) {
     RebuildBloomLocked(state);
     state.pipeline_labels.clear();
     state.bound.clear();
+    const PostVk host = HostPost();
+    for (auto& twin : state.twins) {
+      if (twin.second.device == device) ELIXIR_VK_HOST(vkDestroyPipeline)(device, twin.second.pipeline, nullptr);
+    }
+    state.twins.clear();
+    g_twins.store(0, std::memory_order_release);
+    for (auto& joined : state.joined) FreePostPictures(host, joined.second.device, &joined.second.pictures);
+    state.joined.clear();
+    const auto post = state.post.find(Key(device));
+    if (post != state.post.end()) {
+      for (const VkPipelineLayout layout : post->second.layouts) {
+        ELIXIR_VK_HOST(vkDestroyPipelineLayout)(device, layout, nullptr);
+      }
+      FreePostShared(host, &post->second.shared);
+      state.post.erase(post);
+    }
+    state.join_layouts.clear();
+    state.target_images.clear();
+    state.target_views.clear();
+    RebuildViewBitsLocked(state);
+    state.set_pictures.clear();
+    state.frames.clear();
+    state.pending.clear();
+    state.awaiting.clear();
+    state.secondary.clear();
+    g_pending.store(0, std::memory_order_release);
+    g_awaiting.store(0, std::memory_order_release);
+    g_secondary.store(0, std::memory_order_release);
+    for (TemplateSlot& slot : g_picture_templates) {
+      slot.key.store(0, std::memory_order_release);
+      slot.offset.store(kNoOffset, std::memory_order_release);
+    }
     if (state.trace) {
       Log("trace: %llu sets filled from templates, %llu of them named a buffer first (%zu sets, %zu templates kept)",
           static_cast<unsigned long long>(g_template_updates.exchange(0)),
@@ -1389,6 +1981,18 @@ void TraceBindOrder(VkCommandBuffer commands) {
 
 void ForgetSkyCommands(VkCommandBuffer commands) {
   if (g_trace.load(std::memory_order_relaxed)) TraceBindOrder(commands);
+  if (g_join.load(std::memory_order_relaxed)) {
+    if (Recording* known = FindRecording(commands)) *known = Recording{commands, 0, VK_NULL_HANDLE};
+    const std::uint64_t bit = BloomBit(Key(commands));
+    if (((g_pending.load(std::memory_order_relaxed) | g_awaiting.load(std::memory_order_relaxed)) & bit) != 0) {
+      Shaders& state = State();
+      std::lock_guard<std::mutex> lock(state.mutex);
+      if (state.pending.erase(Key(commands)) != 0) g_pending.store(BloomOfKeys(state.pending), std::memory_order_release);
+      if (state.awaiting.erase(Key(commands)) != 0) {
+        g_awaiting.store(BloomOfKeys(state.awaiting), std::memory_order_release);
+      }
+    }
+  }
   if ((g_tenures.load(std::memory_order_relaxed) & BloomBit(Key(commands))) == 0) return;
   Shaders& state = State();
   std::lock_guard<std::mutex> lock(state.mutex);
@@ -1421,6 +2025,86 @@ void ForgetSkyMemory(VkDeviceMemory memory) {
   Shaders& state = State();
   std::lock_guard<std::mutex> lock(state.mutex);
   state.memory_maps.erase(Key(memory));
+}
+
+void RememberSkyTarget(VkImage image, const VkImageCreateInfo& info) {
+  const VkImageUsageFlags wanted = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+  if (!g_join.load(std::memory_order_relaxed) || image == VK_NULL_HANDLE || (info.usage & wanted) != wanted) return;
+  TargetImage target;
+  target.format = info.format;
+  target.extent = VkExtent2D{info.extent.width, info.extent.height};
+  target.plain = info.imageType == VK_IMAGE_TYPE_2D && info.samples == VK_SAMPLE_COUNT_1_BIT;
+  Shaders& state = State();
+  std::lock_guard<std::mutex> lock(state.mutex);
+  state.target_images[Key(image)] = target;
+}
+
+void ForgetSkyTarget(VkImage image) {
+  if (!g_join.load(std::memory_order_relaxed)) return;
+  Shaders& state = State();
+  std::lock_guard<std::mutex> lock(state.mutex);
+  if (state.target_images.erase(Key(image)) == 0) return;
+  std::vector<std::uint64_t> views;
+  for (const auto& view : state.target_views) {
+    if (view.second.image == Key(image)) views.push_back(view.first);
+  }
+  for (const std::uint64_t view : views) DropViewLocked(state, view);
+}
+
+void RememberSkyView(VkImageView view, const VkImageViewCreateInfo& info) {
+  if (!g_join.load(std::memory_order_relaxed) || view == VK_NULL_HANDLE) return;
+  Shaders& state = State();
+  std::lock_guard<std::mutex> lock(state.mutex);
+  const auto image = state.target_images.find(Key(info.image));
+  if (image == state.target_images.end()) return;
+  const std::uint32_t level = std::min<std::uint32_t>(info.subresourceRange.baseMipLevel, 30);
+  TargetView made;
+  made.image = Key(info.image);
+  made.format = info.format;
+  made.extent = VkExtent2D{std::max<std::uint32_t>(1, image->second.extent.width >> level),
+                           std::max<std::uint32_t>(1, image->second.extent.height >> level)};
+  made.plain = image->second.plain && info.viewType == VK_IMAGE_VIEW_TYPE_2D &&
+               (info.subresourceRange.aspectMask & VK_IMAGE_ASPECT_COLOR_BIT) != 0;
+  DropPicturesLocked(state, Key(view));
+  state.target_views[Key(view)] = made;
+  const std::size_t slot = ViewSlot(Key(view));
+  g_view_bits[slot >> 6].fetch_or(1ull << (slot & 63), std::memory_order_release);
+}
+
+void RememberSkyCommandLevel(VkCommandBufferLevel level, std::uint32_t count, const VkCommandBuffer* commands) {
+  if (!g_join.load(std::memory_order_relaxed) || commands == nullptr) return;
+  const bool secondary = level == VK_COMMAND_BUFFER_LEVEL_SECONDARY;
+  if (!secondary && g_secondary.load(std::memory_order_relaxed) == 0) return;
+  Shaders& state = State();
+  std::lock_guard<std::mutex> lock(state.mutex);
+  for (std::uint32_t i = 0; i < count; ++i) {
+    if (secondary) {
+      state.secondary.insert(Key(commands[i]));
+    } else {
+      state.secondary.erase(Key(commands[i]));
+    }
+  }
+  std::uint64_t bits = 0;
+  for (const std::uint64_t key : state.secondary) bits |= BloomBit(key);
+  g_secondary.store(bits, std::memory_order_release);
+}
+
+bool SkySubmitsWatched() { return g_awaiting.load(std::memory_order_relaxed) != 0; }
+
+void NoteSkySubmitted(VkCommandBuffer commands) {
+  if ((g_awaiting.load(std::memory_order_relaxed) & BloomBit(Key(commands))) == 0) return;
+  Shaders& state = State();
+  std::lock_guard<std::mutex> lock(state.mutex);
+  const auto found = state.awaiting.find(Key(commands));
+  if (found == state.awaiting.end()) return;
+  for (const AwaitedPicture& awaited : found->second) {
+    const auto joined = state.joined.find(awaited.view);
+    if (joined == state.joined.end()) continue;
+    if (awaited.history == 0 || awaited.history == 1) joined->second.filled[awaited.history] = true;
+    if (awaited.bloom) joined->second.glowing = true;
+  }
+  state.awaiting.erase(found);
+  g_awaiting.store(BloomOfKeys(state.awaiting), std::memory_order_release);
 }
 
 void SendSkyMaps(VkQueue queue) {
@@ -1565,7 +2249,16 @@ ELIXIR_SYSV VkResult elixir_vk_intercept_vkCreatePipelineLayout(VkDevice device,
   if (result != VK_SUCCESS) return result;
   vk::LayoutInfo layout;
   layout.clock = clock;
-  for (std::uint32_t i = 0; i < pCreateInfo->setLayoutCount; ++i) layout.sets.push_back(vk::Key(pCreateInfo->pSetLayouts[i]));
+  for (std::uint32_t i = 0; i < pCreateInfo->setLayoutCount; ++i) {
+    layout.sets.push_back(vk::Key(pCreateInfo->pSetLayouts[i]));
+    layout.set_handles.push_back(pCreateInfo->pSetLayouts[i]);
+  }
+  if (clock) {
+    layout.pushes.push_back(range);
+  } else if (pCreateInfo->pPushConstantRanges != nullptr) {
+    layout.pushes.assign(pCreateInfo->pPushConstantRanges,
+                         pCreateInfo->pPushConstantRanges + pCreateInfo->pushConstantRangeCount);
+  }
   vk::Shaders& state = vk::State();
   std::lock_guard<std::mutex> lock(state.mutex);
   for (const std::uint64_t set : layout.sets) {
@@ -1596,6 +2289,7 @@ ELIXIR_SYSV void elixir_vk_intercept_vkDestroyPipelineLayout(VkDevice device, Vk
     vk::Shaders& state = vk::State();
     std::lock_guard<std::mutex> lock(state.mutex);
     state.layouts.erase(vk::Key(pipelineLayout));
+    state.join_layouts.erase(vk::Key(pipelineLayout));
     bool forgotten = false;
     for (auto it = state.sky_pipelines.begin(); it != state.sky_pipelines.end();) {
       if (it->second.layout == pipelineLayout) {
@@ -1657,6 +2351,7 @@ ELIXIR_SYSV VkResult elixir_vk_intercept_vkCreateGraphicsPipelines(VkDevice devi
         state.pipeline_labels[vk::Key(pPipelines[i])] = vk::PipelineNames(state, pCreateInfos[i]);
       }
     }
+    if (plain == VK_SUCCESS) vk::MakeTwins(device, pipelineCache, createInfoCount, pCreateInfos, pCreateInfos, pPipelines);
     return plain;
   }
   const VkResult result =
@@ -1675,7 +2370,7 @@ ELIXIR_SYSV VkResult elixir_vk_intercept_vkCreateGraphicsPipelines(VkDevice devi
     return ELIXIR_VK_HOST(vkCreateGraphicsPipelines)(device, pipelineCache, createInfoCount, pCreateInfos, nullptr,
                                                      pPipelines);
   }
-  std::lock_guard<std::mutex> lock(state.mutex);
+  std::unique_lock<std::mutex> lock(state.mutex);
   for (std::uint32_t i = 0; i < createInfoCount; ++i) {
     if (replacements[i] != nullptr && !replacements[i]->shaders.empty() && pPipelines[i] != VK_NULL_HANDLE) {
       vk::SayOnceLocked(state, "shaders: " + replacements[i]->shaders + " in " + replacements[i]->label);
@@ -1698,6 +2393,8 @@ ELIXIR_SYSV VkResult elixir_vk_intercept_vkCreateGraphicsPipelines(VkDevice devi
     state.sky_pipelines[vk::Key(pPipelines[i])] = std::move(pipeline);
   }
   vk::RebuildBloomLocked(state);
+  lock.unlock();
+  vk::MakeTwins(device, pipelineCache, createInfoCount, pCreateInfos, infos.data(), pPipelines);
   return result;
 }
 
@@ -1708,6 +2405,16 @@ ELIXIR_SYSV void elixir_vk_intercept_vkDestroyPipeline(VkDevice device, VkPipeli
     std::lock_guard<std::mutex> lock(state.mutex);
     if (state.sky_pipelines.erase(vk::Key(pipeline)) != 0) vk::RebuildBloomLocked(state);
   }
+  if ((vk::g_twins.load(std::memory_order_acquire) & vk::BloomBit(vk::Key(pipeline))) != 0) {
+    vk::Shaders& state = vk::State();
+    std::lock_guard<std::mutex> lock(state.mutex);
+    const auto twin = state.twins.find(vk::Key(pipeline));
+    if (twin != state.twins.end()) {
+      ELIXIR_VK_HOST(vkDestroyPipeline)(twin->second.device, twin->second.pipeline, nullptr);
+      state.twins.erase(twin);
+      vk::g_twins.store(vk::BloomOfKeys(state.twins), std::memory_order_release);
+    }
+  }
   ELIXIR_VK_HOST(vkDestroyPipeline)(device, pipeline, nullptr);
 }
 
@@ -1715,6 +2422,7 @@ ELIXIR_SYSV void elixir_vk_intercept_vkCmdBindPipeline(VkCommandBuffer commandBu
                                                        VkPipelineBindPoint pipelineBindPoint, VkPipeline pipeline) {
   ELIXIR_VK_HOST(vkCmdBindPipeline)(commandBuffer, pipelineBindPoint, pipeline);
   if (pipelineBindPoint != VK_PIPELINE_BIND_POINT_GRAPHICS) return;
+  if (vk::g_join.load(std::memory_order_relaxed)) vk::NoteBoundPipeline(commandBuffer, pipeline);
   if (vk::g_trace.load(std::memory_order_relaxed)) vk::TraceBoundPipeline(commandBuffer, pipeline);
   const std::uint64_t bloom = vk::g_bloom.load(std::memory_order_relaxed);
   const bool sky = (bloom & vk::BloomBit(vk::Key(pipeline))) != 0;
@@ -1738,7 +2446,7 @@ ELIXIR_SYSV void elixir_vk_intercept_vkCmdBindPipeline(VkCommandBuffer commandBu
     if (found == state.sky_pipelines.end()) return;
     layout = found->second.layout;
     pictures = found->second.pictures;
-    seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - state.start).count();
+    seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - state.start).count() * state.clock_rate;
     if (!found->second.drawn) {
       found->second.drawn = true;
       vk::SayOnceLocked(state, "sky: first draw through " + found->second.label);
@@ -1761,6 +2469,10 @@ ELIXIR_SYSV void elixir_vk_intercept_vkCmdBindDescriptorSets(VkCommandBuffer com
                                                              uint32_t dynamicOffsetCount,
                                                              const uint32_t* pDynamicOffsets) {
   const auto host = ELIXIR_VK_HOST(vkCmdBindDescriptorSets);
+  if (vk::g_join.load(std::memory_order_relaxed) && pipelineBindPoint == VK_PIPELINE_BIND_POINT_GRAPHICS &&
+      pDescriptorSets != nullptr && firstSet <= 1 && descriptorSetCount > 1 - firstSet) {
+    vk::RecordingFor(commandBuffer).textures = vk::Key(pDescriptorSets[1 - firstSet]);
+  }
   const bool held = (vk::g_tenures.load(std::memory_order_relaxed) & vk::BloomBit(vk::Key(commandBuffer))) != 0 &&
                     pipelineBindPoint == VK_PIPELINE_BIND_POINT_GRAPHICS && pDescriptorSets != nullptr &&
                     descriptorSetCount != 0;
@@ -1805,6 +2517,19 @@ ELIXIR_SYSV void elixir_vk_intercept_vkUpdateDescriptorSets(VkDevice device, uin
       vk::Log("trace: set written: binding %u, type %d, %u descriptors, element %u", pDescriptorWrites[i].dstBinding,
               static_cast<int>(pDescriptorWrites[i].descriptorType), pDescriptorWrites[i].descriptorCount,
               pDescriptorWrites[i].dstArrayElement);
+    }
+  }
+  if (vk::g_join.load(std::memory_order_relaxed)) {
+    for (uint32_t i = 0; pDescriptorWrites != nullptr && i < descriptorWriteCount; ++i) {
+      const VkWriteDescriptorSet& write = pDescriptorWrites[i];
+      if (write.dstBinding != 0 || write.dstArrayElement != 0 || write.descriptorCount == 0 ||
+          write.descriptorType != VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER || write.pImageInfo == nullptr ||
+          !vk::ViewMayBeTarget(vk::Key(write.pImageInfo[0].imageView))) {
+        continue;
+      }
+      vk::Shaders& state = vk::State();
+      std::lock_guard<std::mutex> lock(state.mutex);
+      vk::NameSetPictureLocked(state, write.dstSet, write.pImageInfo[0]);
     }
   }
   if (!vk::g_fog_wanted.load(std::memory_order_relaxed)) return;
@@ -1901,6 +2626,167 @@ ELIXIR_SYSV void elixir_vk_intercept_vkGetDeviceQueue2(VkDevice device, const Vk
   vk::Shaders& state = vk::State();
   std::lock_guard<std::mutex> lock(state.mutex);
   state.queues[vk::Key(*pQueue)] = vk::QueueInfo{device, pQueueInfo->queueFamilyIndex};
+}
+
+ELIXIR_SYSV void elixir_vk_intercept_vkDestroyImageView(VkDevice device, VkImageView imageView,
+                                                        const VkAllocationCallbacks*) {
+  if (vk::g_join.load(std::memory_order_relaxed) && vk::ViewMayBeTarget(vk::Key(imageView))) {
+    vk::Shaders& state = vk::State();
+    std::lock_guard<std::mutex> lock(state.mutex);
+    vk::DropViewLocked(state, vk::Key(imageView));
+  }
+  ELIXIR_VK_HOST(vkDestroyImageView)(device, imageView, nullptr);
+}
+
+ELIXIR_SYSV VkResult elixir_vk_intercept_vkCreateFramebuffer(VkDevice device, const VkFramebufferCreateInfo* pCreateInfo,
+                                                             const VkAllocationCallbacks*,
+                                                             VkFramebuffer* pFramebuffer) {
+  const VkResult result = ELIXIR_VK_HOST(vkCreateFramebuffer)(device, pCreateInfo, nullptr, pFramebuffer);
+  if (result != VK_SUCCESS || !vk::g_join.load(std::memory_order_relaxed) || pCreateInfo == nullptr ||
+      pFramebuffer == nullptr || pCreateInfo->pAttachments == nullptr ||
+      (pCreateInfo->flags & VK_FRAMEBUFFER_CREATE_IMAGELESS_BIT) != 0) {
+    return result;
+  }
+  std::vector<std::uint64_t> views;
+  for (uint32_t i = 0; i < pCreateInfo->attachmentCount; ++i) {
+    if (vk::ViewMayBeTarget(vk::Key(pCreateInfo->pAttachments[i]))) views.push_back(vk::Key(pCreateInfo->pAttachments[i]));
+  }
+  vk::Shaders& state = vk::State();
+  std::lock_guard<std::mutex> lock(state.mutex);
+  if (views.empty()) {
+    state.frames.erase(vk::Key(*pFramebuffer));
+  } else {
+    state.frames[vk::Key(*pFramebuffer)] = std::move(views);
+  }
+  return result;
+}
+
+ELIXIR_SYSV void elixir_vk_intercept_vkDestroyFramebuffer(VkDevice device, VkFramebuffer framebuffer,
+                                                          const VkAllocationCallbacks*) {
+  if (vk::g_join.load(std::memory_order_relaxed)) {
+    vk::Shaders& state = vk::State();
+    std::lock_guard<std::mutex> lock(state.mutex);
+    state.frames.erase(vk::Key(framebuffer));
+  }
+  ELIXIR_VK_HOST(vkDestroyFramebuffer)(device, framebuffer, nullptr);
+}
+
+ELIXIR_SYSV void elixir_vk_intercept_vkCmdBeginRenderPass(VkCommandBuffer commandBuffer,
+                                                          const VkRenderPassBeginInfo* pRenderPassBegin,
+                                                          VkSubpassContents contents) {
+  if (vk::g_pending.load(std::memory_order_relaxed) != 0) vk::NotePassBegun(commandBuffer, pRenderPassBegin);
+  ELIXIR_VK_HOST(vkCmdBeginRenderPass)(commandBuffer, pRenderPassBegin, contents);
+}
+
+ELIXIR_SYSV void elixir_vk_intercept_vkCmdBeginRenderPass2(VkCommandBuffer commandBuffer,
+                                                           const VkRenderPassBeginInfo* pRenderPassBegin,
+                                                           const VkSubpassBeginInfo* pSubpassBeginInfo) {
+  if (vk::g_pending.load(std::memory_order_relaxed) != 0) vk::NotePassBegun(commandBuffer, pRenderPassBegin);
+  ELIXIR_VK_HOST(vkCmdBeginRenderPass2)(commandBuffer, pRenderPassBegin, pSubpassBeginInfo);
+}
+
+ELIXIR_SYSV void elixir_vk_intercept_vkCmdBeginRenderPass2KHR(VkCommandBuffer commandBuffer,
+                                                              const VkRenderPassBeginInfo* pRenderPassBegin,
+                                                              const VkSubpassBeginInfo* pSubpassBeginInfo) {
+  if (vk::g_pending.load(std::memory_order_relaxed) != 0) vk::NotePassBegun(commandBuffer, pRenderPassBegin);
+  ELIXIR_VK_HOST(vkCmdBeginRenderPass2KHR)(commandBuffer, pRenderPassBegin, pSubpassBeginInfo);
+}
+
+ELIXIR_SYSV void elixir_vk_intercept_vkCmdBeginRendering(VkCommandBuffer commandBuffer,
+                                                         const VkRenderingInfo* pRenderingInfo) {
+  if (vk::g_pending.load(std::memory_order_relaxed) != 0) vk::NoteRenderingBegun(commandBuffer, pRenderingInfo);
+  ELIXIR_VK_HOST(vkCmdBeginRendering)(commandBuffer, pRenderingInfo);
+}
+
+ELIXIR_SYSV void elixir_vk_intercept_vkCmdBeginRenderingKHR(VkCommandBuffer commandBuffer,
+                                                            const VkRenderingInfo* pRenderingInfo) {
+  if (vk::g_pending.load(std::memory_order_relaxed) != 0) vk::NoteRenderingBegun(commandBuffer, pRenderingInfo);
+  ELIXIR_VK_HOST(vkCmdBeginRenderingKHR)(commandBuffer, pRenderingInfo);
+}
+
+ELIXIR_SYSV void elixir_vk_intercept_vkCmdPipelineBarrier(VkCommandBuffer commandBuffer,
+                                                          VkPipelineStageFlags srcStageMask,
+                                                          VkPipelineStageFlags dstStageMask,
+                                                          VkDependencyFlags dependencyFlags,
+                                                          uint32_t memoryBarrierCount,
+                                                          const VkMemoryBarrier* pMemoryBarriers,
+                                                          uint32_t bufferMemoryBarrierCount,
+                                                          const VkBufferMemoryBarrier* pBufferMemoryBarriers,
+                                                          uint32_t imageMemoryBarrierCount,
+                                                          const VkImageMemoryBarrier* pImageMemoryBarriers) {
+  if ((vk::g_pending.load(std::memory_order_relaxed) & vk::BloomBit(vk::Key(commandBuffer))) != 0) {
+    for (uint32_t i = 0; pImageMemoryBarriers != nullptr && i < imageMemoryBarrierCount; ++i) {
+      vk::NoteImageChanged(commandBuffer, pImageMemoryBarriers[i].image);
+    }
+  }
+  ELIXIR_VK_HOST(vkCmdPipelineBarrier)(commandBuffer, srcStageMask, dstStageMask, dependencyFlags, memoryBarrierCount,
+                                       pMemoryBarriers, bufferMemoryBarrierCount, pBufferMemoryBarriers,
+                                       imageMemoryBarrierCount, pImageMemoryBarriers);
+}
+
+ELIXIR_SYSV void elixir_vk_intercept_vkCmdPipelineBarrier2(VkCommandBuffer commandBuffer,
+                                                           const VkDependencyInfo* pDependencyInfo) {
+  if (pDependencyInfo != nullptr &&
+      (vk::g_pending.load(std::memory_order_relaxed) & vk::BloomBit(vk::Key(commandBuffer))) != 0) {
+    for (uint32_t i = 0; pDependencyInfo->pImageMemoryBarriers != nullptr && i < pDependencyInfo->imageMemoryBarrierCount;
+         ++i) {
+      vk::NoteImageChanged(commandBuffer, pDependencyInfo->pImageMemoryBarriers[i].image);
+    }
+  }
+  ELIXIR_VK_HOST(vkCmdPipelineBarrier2)(commandBuffer, pDependencyInfo);
+}
+
+ELIXIR_SYSV void elixir_vk_intercept_vkCmdPipelineBarrier2KHR(VkCommandBuffer commandBuffer,
+                                                              const VkDependencyInfo* pDependencyInfo) {
+  if (pDependencyInfo != nullptr &&
+      (vk::g_pending.load(std::memory_order_relaxed) & vk::BloomBit(vk::Key(commandBuffer))) != 0) {
+    for (uint32_t i = 0; pDependencyInfo->pImageMemoryBarriers != nullptr && i < pDependencyInfo->imageMemoryBarrierCount;
+         ++i) {
+      vk::NoteImageChanged(commandBuffer, pDependencyInfo->pImageMemoryBarriers[i].image);
+    }
+  }
+  ELIXIR_VK_HOST(vkCmdPipelineBarrier2KHR)(commandBuffer, pDependencyInfo);
+}
+
+ELIXIR_SYSV void elixir_vk_intercept_vkCmdDraw(VkCommandBuffer commandBuffer, uint32_t vertexCount,
+                                               uint32_t instanceCount, uint32_t firstVertex, uint32_t firstInstance) {
+  if (vk::g_join.load(std::memory_order_relaxed)) {
+    vk::JoinedDraw joined;
+    if (vk::BeginJoinedDraw(commandBuffer, &joined)) {
+      ELIXIR_VK_HOST(vkCmdBindPipeline)(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, joined.twin);
+      ELIXIR_VK_HOST(vkCmdBindDescriptorSets)(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, joined.layout,
+                                              joined.set, 1, &joined.pictures, 0, nullptr);
+      ELIXIR_VK_HOST(vkCmdDraw)(commandBuffer, vertexCount, instanceCount, firstVertex, firstInstance);
+      ELIXIR_VK_HOST(vkCmdBindPipeline)(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, joined.plain);
+      return;
+    }
+  }
+  ELIXIR_VK_HOST(vkCmdDraw)(commandBuffer, vertexCount, instanceCount, firstVertex, firstInstance);
+}
+
+ELIXIR_SYSV void elixir_vk_intercept_vkCmdDrawIndexed(VkCommandBuffer commandBuffer, uint32_t indexCount,
+                                                      uint32_t instanceCount, uint32_t firstIndex,
+                                                      int32_t vertexOffset, uint32_t firstInstance) {
+  if (vk::g_join.load(std::memory_order_relaxed)) {
+    vk::JoinedDraw joined;
+    if (vk::BeginJoinedDraw(commandBuffer, &joined)) {
+      ELIXIR_VK_HOST(vkCmdBindPipeline)(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, joined.twin);
+      ELIXIR_VK_HOST(vkCmdBindDescriptorSets)(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, joined.layout,
+                                              joined.set, 1, &joined.pictures, 0, nullptr);
+      ELIXIR_VK_HOST(vkCmdDrawIndexed)(commandBuffer, indexCount, instanceCount, firstIndex, vertexOffset,
+                                       firstInstance);
+      ELIXIR_VK_HOST(vkCmdBindPipeline)(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, joined.plain);
+      return;
+    }
+  }
+  ELIXIR_VK_HOST(vkCmdDrawIndexed)(commandBuffer, indexCount, instanceCount, firstIndex, vertexOffset, firstInstance);
+}
+
+ELIXIR_SYSV VkResult elixir_vk_intercept_vkEndCommandBuffer(VkCommandBuffer commandBuffer) {
+  if ((vk::g_pending.load(std::memory_order_relaxed) & vk::BloomBit(vk::Key(commandBuffer))) != 0) {
+    vk::AppendPost(commandBuffer);
+  }
+  return ELIXIR_VK_HOST(vkEndCommandBuffer)(commandBuffer);
 }
 
 }

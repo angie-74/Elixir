@@ -40,6 +40,7 @@ enum : std::uint32_t {
   kVectorShuffle = 79,
   kCompositeConstruct = 80,
   kCompositeExtract = 81,
+  kCopyObject = 83,
   kImageSampleImplicitLod = 87,
   kFAdd = 129,
   kFSub = 131,
@@ -53,11 +54,14 @@ enum : std::uint32_t {
   kReturn = 253,
 };
 
-enum : std::uint32_t { kSqrt = 31, kFMax = 40, kFMin = 37, kFClamp = 43, kFMix = 46, kSmoothStep = 49, kLength = 66 };
-enum : std::uint32_t { kStorageInput = 1, kStorageUniform = 2, kStorageOutput = 3 };
+enum : std::uint32_t { kFAbs = 4, kSqrt = 31, kFMax = 40, kFMin = 37, kFClamp = 43, kFMix = 46, kSmoothStep = 49, kLength = 66 };
+enum : std::uint32_t { kStoragePictures = 0, kStorageInput = 1, kStorageUniform = 2, kStorageOutput = 3 };
 enum : std::uint32_t { kDecorationBuiltIn = 11, kDecorationLocation = 30, kDecorationBinding = 33, kDecorationSet = 34 };
 
 constexpr std::uint32_t kModelFragment = 4;
+constexpr std::uint32_t kFirstTypeOp = 19;
+constexpr std::uint32_t kLastTypeOp = 39;
+constexpr std::uint32_t kListsEveryGlobal = 0x00010400u;
 constexpr float kLuma[3] = {0.2126f, 0.7152f, 0.0722f};
 constexpr float kVignetteStart = 0.50f;
 constexpr float kVignetteEnd = 1.45f;
@@ -67,6 +71,7 @@ float SharpenLimit(const ShaderLook& look) { return 0.012f + 0.016f * look.sharp
 float ContrastMix(const ShaderLook& look) { return 0.75f * look.contrast; }
 float VibranceBoost(const ShaderLook& look) { return 0.9f * look.vibrance; }
 float VignetteDepth(const ShaderLook& look) { return 0.55f * look.vignette; }
+double MotionSeconds(const ShaderLook& look) { return 0.012 + 0.036 * look.motion_blur; }
 
 void WarmthGains(const ShaderLook& look, float gains[3]) {
   const float raw[3] = {1.0f + 0.10f * look.warmth, 1.0f + 0.01f * look.warmth, 1.0f - 0.13f * look.warmth};
@@ -99,7 +104,11 @@ struct Vector {
 };
 
 struct Parsed {
+  std::uint32_t version = 0;
   std::uint32_t bound = 0;
+  std::size_t first_type = 0;
+  std::uint32_t picture_pointer = 0;
+  std::uint32_t picture_type = 0;
   std::size_t first_function = 0;
   std::size_t entry_at = 0;
   std::uint32_t entry_function = 0;
@@ -127,6 +136,7 @@ bool Fail(std::string* why, const char* reason) {
 bool Read(const std::uint32_t* words, std::size_t count, Parsed* out, std::string* why) {
   if (words == nullptr || count < 6 || words[0] != kMagic) return Fail(why, "it is not SPIR-V");
   Parsed parsed;
+  parsed.version = words[1];
   parsed.bound = words[3];
   if (parsed.bound == 0 || parsed.bound > kLargestBound) return Fail(why, "its id bound is out of range");
   std::unordered_map<std::uint32_t, Decor> decor;
@@ -145,6 +155,7 @@ bool Read(const std::uint32_t* words, std::size_t count, Parsed* out, std::strin
     if (length == 0 || length > count - at) return Fail(why, "an instruction runs past its end");
     const std::uint32_t* a = words + at + 1;
     const std::uint32_t n = length - 1;
+    if (parsed.first_type == 0 && op >= kFirstTypeOp && op <= kLastTypeOp) parsed.first_type = at;
     if (op == kFunction && !resolved) {
       resolved = true;
       parsed.first_function = at;
@@ -257,7 +268,14 @@ bool Read(const std::uint32_t* words, std::size_t count, Parsed* out, std::strin
         const auto loaded = loads.find(a[2]);
         if (loaded == loads.end()) break;
         const Decor where = decor[loaded->second];
-        if (where.set == 1 && where.binding == 0) parsed.sample_at = at;
+        if (where.set != 1 || where.binding != 0) break;
+        parsed.sample_at = at;
+        const auto variable = variables.find(loaded->second);
+        if (variable == variables.end()) break;
+        const auto pointer = pointers.find(variable->second.pointer);
+        if (pointer == pointers.end()) break;
+        parsed.picture_pointer = variable->second.pointer;
+        parsed.picture_type = pointer->second.pointee;
         break;
       }
       default:
@@ -336,6 +354,12 @@ class Globals {
     return writer_.Value(kConstantComposite, type, parts);
   }
 
+  std::uint32_t Picture(std::uint32_t pointer) {
+    const std::uint32_t id = (*next_)++;
+    writer_.Put(kVariable, {pointer, id, kStoragePictures});
+    return id;
+  }
+
   const std::vector<std::uint32_t>& words() const { return words_; }
 
  private:
@@ -345,6 +369,35 @@ class Globals {
   std::uint32_t float_type_;
   std::unordered_map<std::uint32_t, std::uint32_t> floats_;
 };
+
+std::uint32_t SharpenStep(Writer& body, Globals& globals, const Parsed& parsed, const ShaderLook& look,
+                          std::uint32_t image, std::uint32_t original, std::uint32_t vec3, std::uint32_t luma) {
+  const std::uint32_t float_type = parsed.float_type;
+  const std::uint32_t vec2 = parsed.vec[2];
+  const std::uint32_t vec4 = parsed.vec[4];
+  const std::uint32_t at = parsed.coordinate_load;
+  const std::uint32_t zero = globals.Float(0.0f);
+  const std::uint32_t quarter = globals.Float(0.25f);
+  const std::uint32_t amount = globals.Float(SharpenAmount(look));
+  const std::uint32_t low = globals.Float(-SharpenLimit(look));
+  const std::uint32_t high = globals.Float(SharpenLimit(look));
+  const std::uint32_t dx = body.Value(kDPdx, vec2, {at});
+  const std::uint32_t dy = body.Value(kDPdy, vec2, {at});
+  const std::uint32_t right = body.Value(kImageSampleImplicitLod, vec4, {image, body.Value(kFAdd, vec2, {at, dx})});
+  const std::uint32_t left = body.Value(kImageSampleImplicitLod, vec4, {image, body.Value(kFSub, vec2, {at, dx})});
+  const std::uint32_t down = body.Value(kImageSampleImplicitLod, vec4, {image, body.Value(kFAdd, vec2, {at, dy})});
+  const std::uint32_t up = body.Value(kImageSampleImplicitLod, vec4, {image, body.Value(kFSub, vec2, {at, dy})});
+  const std::uint32_t across = body.Value(kFAdd, vec4, {right, left});
+  const std::uint32_t along = body.Value(kFAdd, vec4, {down, up});
+  const std::uint32_t sum = body.Value(kFAdd, vec4, {across, along});
+  const std::uint32_t mean = body.Value(kVectorTimesScalar, vec4, {sum, quarter});
+  const std::uint32_t apart = body.Value(kFSub, vec4, {original, mean});
+  const std::uint32_t apart3 = body.Value(kVectorShuffle, vec3, {apart, apart, 0, 1, 2});
+  const std::uint32_t edge = body.Value(kDot, float_type, {apart3, luma});
+  const std::uint32_t scaled = body.Value(kFMul, float_type, {edge, amount});
+  const std::uint32_t held = body.Ext(float_type, parsed.ext, kFClamp, {scaled, low, high});
+  return body.Value(kCompositeConstruct, vec4, {held, held, held, zero});
+}
 
 }
 
@@ -358,6 +411,8 @@ ShaderLook ShaderLookFrom(const ShaderStrengths& strengths) {
   look.contrast = part(2);
   look.warmth = part(3);
   look.vignette = part(4);
+  look.bloom = part(5);
+  look.motion_blur = part(6);
   return look;
 }
 
@@ -375,6 +430,8 @@ std::string ShaderLookText(const ShaderLook& look, const LastPassDone& done) {
   add("contrast", look.contrast, done.colour);
   add("warmth", look.warmth, done.colour);
   add("vignette", look.vignette, done.vignette);
+  add("bloom", look.bloom, done.bloom);
+  add("motion blur", look.motion_blur, done.motion_blur);
   return text;
 }
 
@@ -390,18 +447,27 @@ LastPassShape LastPassShapeFor(std::string_view vertex_name, std::string_view fr
 }
 
 bool EditLastPass(const std::uint32_t* words, std::size_t count, const ShaderLook& look, const LastPassShape& shape,
-                  std::vector<std::uint32_t>* edited, LastPassDone* done, std::string* why) {
+                  const LastPassJoin& join, std::vector<std::uint32_t>* edited, LastPassDone* done, std::string* why) {
   if (edited == nullptr) return Fail(why, "there is nowhere to put the result");
-  if (!look.Any()) return Fail(why, "no shader is switched on");
+  const bool wants_history = join.history && look.motion_blur > 0.0f;
+  const bool wants_bloom = join.bloom && look.bloom > 0.0f;
+  if (!look.Plain() && !wants_history && !wants_bloom) return Fail(why, "no shader is switched on");
   Parsed parsed;
   if (!Read(words, count, &parsed, why)) return false;
 
+  const bool reads_once = parsed.sample_at != 0 && parsed.coordinate_loads == 1 && parsed.ext != 0;
+  const bool joins = reads_once && parsed.first_type != 0 && parsed.first_type < parsed.first_function &&
+                     parsed.picture_pointer != 0 && parsed.picture_type != 0 && parsed.version < kListsEveryGlobal;
   LastPassDone made;
-  made.sharpen = look.sharpen > 0.0f && parsed.sample_at != 0 && parsed.coordinate_loads == 1 && parsed.ext != 0 &&
-                 parsed.vec[2] != 0;
+  made.sharpen = look.sharpen > 0.0f && reads_once && parsed.vec[2] != 0;
   made.colour = look.Colour() && parsed.colour != 0 && parsed.ext != 0;
   made.vignette = look.vignette > 0.0f && shape.whole_view && parsed.colour != 0 && parsed.ext != 0 &&
                   parsed.coordinate != 0 && parsed.block != 0 && parsed.vec[2] != 0;
+  made.motion_blur = wants_history && joins;
+  made.bloom = wants_bloom && joins;
+  if ((wants_history || wants_bloom) && !made.motion_blur && !made.bloom) {
+    return Fail(why, "it does not read its picture the way Elixir knows");
+  }
   if (!made.Any()) return Fail(why, "it does not read or write its picture the way Elixir knows");
 
   std::uint32_t next = parsed.bound;
@@ -414,35 +480,55 @@ bool EditLastPass(const std::uint32_t* words, std::size_t count, const ShaderLoo
   const std::uint32_t one = globals.Float(1.0f);
   const std::uint32_t luma = globals.Vec(vec3, {kLuma[0], kLuma[1], kLuma[2]});
 
+  std::vector<std::uint32_t> decorations;
+  const auto picture = [&globals, &decorations, &parsed, &join](std::uint32_t binding) {
+    const std::uint32_t id = globals.Picture(parsed.picture_pointer);
+    const std::uint32_t placed[2][4] = {{(4u << 16) | kDecorate, id, kDecorationSet, join.set},
+                                        {(4u << 16) | kDecorate, id, kDecorationBinding, binding}};
+    for (const auto& line : placed) decorations.insert(decorations.end(), std::begin(line), std::end(line));
+    return id;
+  };
+  const std::uint32_t history_picture = made.motion_blur ? picture(kJoinHistoryBinding) : 0;
+  const std::uint32_t bloom_picture = made.bloom ? picture(kJoinBloomBinding) : 0;
+
   std::vector<std::uint32_t> inside;
   std::uint32_t original = 0;
-  if (made.sharpen) {
+  if (made.sharpen || made.motion_blur || made.bloom) {
     Writer body(&inside, &next);
-    const std::uint32_t image = words[parsed.sample_at + 3];
     const std::uint32_t at = parsed.coordinate_load;
     const std::uint32_t result = words[parsed.sample_at + 2];
-    const std::uint32_t quarter = globals.Float(0.25f);
-    const std::uint32_t amount = globals.Float(SharpenAmount(look));
-    const std::uint32_t low = globals.Float(-SharpenLimit(look));
-    const std::uint32_t high = globals.Float(SharpenLimit(look));
     original = next++;
-    const std::uint32_t dx = body.Value(kDPdx, vec2, {at});
-    const std::uint32_t dy = body.Value(kDPdy, vec2, {at});
-    const std::uint32_t right = body.Value(kImageSampleImplicitLod, vec4, {image, body.Value(kFAdd, vec2, {at, dx})});
-    const std::uint32_t left = body.Value(kImageSampleImplicitLod, vec4, {image, body.Value(kFSub, vec2, {at, dx})});
-    const std::uint32_t down = body.Value(kImageSampleImplicitLod, vec4, {image, body.Value(kFAdd, vec2, {at, dy})});
-    const std::uint32_t up = body.Value(kImageSampleImplicitLod, vec4, {image, body.Value(kFSub, vec2, {at, dy})});
-    const std::uint32_t across = body.Value(kFAdd, vec4, {right, left});
-    const std::uint32_t along = body.Value(kFAdd, vec4, {down, up});
-    const std::uint32_t sum = body.Value(kFAdd, vec4, {across, along});
-    const std::uint32_t mean = body.Value(kVectorTimesScalar, vec4, {sum, quarter});
-    const std::uint32_t apart = body.Value(kFSub, vec4, {original, mean});
-    const std::uint32_t apart3 = body.Value(kVectorShuffle, vec3, {apart, apart, 0, 1, 2});
-    const std::uint32_t edge = body.Value(kDot, float_type, {apart3, luma});
-    const std::uint32_t scaled = body.Value(kFMul, float_type, {edge, amount});
-    const std::uint32_t held = body.Ext(float_type, parsed.ext, kFClamp, {scaled, low, high});
-    const std::uint32_t added = body.Value(kCompositeConstruct, vec4, {held, held, held, zero});
-    body.Put(kFAdd, {vec4, result, original, added});
+    std::uint32_t current = original;
+    const std::uint32_t edges =
+        made.sharpen ? SharpenStep(body, globals, parsed, look, words[parsed.sample_at + 3], original, vec3, luma) : 0;
+    if (made.motion_blur) {
+      const std::uint32_t shown = globals.Float(ShaderMotionShown(look));
+      const std::uint32_t loaded = body.Value(kLoad, parsed.picture_type, {history_picture});
+      const std::uint32_t before = body.Value(kImageSampleImplicitLod, vec4, {loaded, at});
+      const std::uint32_t moved = body.Value(kCompositeExtract, float_type, {before, 3});
+      const std::uint32_t share = body.Value(kFMul, float_type, {moved, shown});
+      const std::uint32_t weights = body.Value(kCompositeConstruct, vec4, {share, share, share, zero});
+      current = body.Ext(vec4, parsed.ext, kFMix, {current, before, weights});
+    }
+    if (made.sharpen) current = body.Value(kFAdd, vec4, {current, edges});
+    if (made.bloom) {
+      const std::uint32_t gain = globals.Float(0.25f * ShaderBloomGain(look));
+      const std::uint32_t loaded = body.Value(kLoad, parsed.picture_type, {bloom_picture});
+      const std::uint32_t glow = body.Value(kImageSampleImplicitLod, vec4, {loaded, at});
+      const std::uint32_t glow3 = body.Value(kVectorShuffle, vec3, {glow, glow, 0, 1, 2});
+      const std::uint32_t rgb = body.Value(kVectorShuffle, vec3, {current, current, 0, 1, 2});
+      const std::uint32_t squared = body.Value(kFMul, vec3, {rgb, rgb});
+      const std::uint32_t added = body.Value(kVectorTimesScalar, vec3, {glow3, gain});
+      const std::uint32_t root = body.Ext(vec3, parsed.ext, kSqrt, {body.Value(kFAdd, vec3, {squared, added})});
+      const std::uint32_t more = body.Value(kFSub, vec3, {root, body.Ext(vec3, parsed.ext, kFAbs, {rgb})});
+      const std::uint32_t lit = body.Value(kFAdd, vec3, {rgb, more});
+      const std::uint32_t r = body.Value(kCompositeExtract, float_type, {lit, 0});
+      const std::uint32_t g = body.Value(kCompositeExtract, float_type, {lit, 1});
+      const std::uint32_t b = body.Value(kCompositeExtract, float_type, {lit, 2});
+      const std::uint32_t a = body.Value(kCompositeExtract, float_type, {current, 3});
+      current = body.Value(kCompositeConstruct, vec4, {r, g, b, a});
+    }
+    body.Put(kCopyObject, {vec4, result, current});
   }
 
   std::vector<std::uint32_t> wrapper;
@@ -528,14 +614,20 @@ bool EditLastPass(const std::uint32_t* words, std::size_t count, const ShaderLoo
   }
 
   std::vector<std::uint32_t> out;
-  out.reserve(count + globals.words().size() + inside.size() + wrapper.size());
-  out.insert(out.end(), words, words + parsed.first_function);
+  out.reserve(count + decorations.size() + globals.words().size() + inside.size() + wrapper.size());
+  if (decorations.empty()) {
+    out.insert(out.end(), words, words + parsed.first_function);
+  } else {
+    out.insert(out.end(), words, words + parsed.first_type);
+    out.insert(out.end(), decorations.begin(), decorations.end());
+    out.insert(out.end(), words + parsed.first_type, words + parsed.first_function);
+  }
   if (entry != 0) {
     out[parsed.entry_at + 2] = entry;
     for (const std::size_t mode : parsed.modes) out[mode + 1] = entry;
   }
   out.insert(out.end(), globals.words().begin(), globals.words().end());
-  if (made.sharpen) {
+  if (original != 0) {
     const std::size_t after = parsed.sample_at + 5;
     const std::size_t copied = out.size() + (parsed.sample_at - parsed.first_function);
     out.insert(out.end(), words + parsed.first_function, words + after);
@@ -591,6 +683,45 @@ float ShaderVignette(const ShaderLook& look, float x, float y) {
   const float reach = std::sqrt(dx * dx + dy * dy);
   const float t = Clamp((reach - kVignetteStart) / (kVignetteEnd - kVignetteStart), 0.0f, 1.0f);
   return 1.0f - (t * t * (3.0f - 2.0f * t)) * VignetteDepth(look);
+}
+
+float ShaderMotionShown(const ShaderLook& look) { return 0.15f + 0.50f * look.motion_blur; }
+
+float ShaderMotionKept(const ShaderLook& look, double seconds) {
+  const double passed = std::min(0.25, std::max(0.0005, seconds));
+  return static_cast<float>(std::exp(-passed / MotionSeconds(look)));
+}
+
+float ShaderMotionStart(const ShaderLook&) { return 0.006f; }
+
+float ShaderMotionRise(const ShaderLook&) { return 48.0f; }
+
+float ShaderMotionMoved(const ShaderLook& look, const float now[3], const float then[3]) {
+  const float apart = std::max(std::fabs(now[0] - then[0]),
+                               std::max(std::fabs(now[1] - then[1]), std::fabs(now[2] - then[2])));
+  return Clamp((apart - ShaderMotionStart(look)) * ShaderMotionRise(look), 0.0f, 1.0f);
+}
+
+float ShaderBloomThreshold(const ShaderLook&) { return 1.00f; }
+
+float ShaderBloomKnee(const ShaderLook&) { return 0.50f; }
+
+float ShaderBloomColour(const ShaderLook&) { return 0.70f; }
+
+float ShaderBloomGain(const ShaderLook& look) { return 0.30f + 2.70f * look.bloom; }
+
+void ShaderJoin(const ShaderLook& look, const LastPassJoin& join, const float history[3], float moved,
+                const float bloom[3], float stored[3]) {
+  if (join.history && look.motion_blur > 0.0f) {
+    const float shown = ShaderMotionShown(look) * moved;
+    for (int c = 0; c < 3; ++c) stored[c] = stored[c] * (1.0f - shown) + history[c] * shown;
+  }
+  if (join.bloom && look.bloom > 0.0f) {
+    const float gain = 0.25f * ShaderBloomGain(look);
+    for (int c = 0; c < 3; ++c) {
+      stored[c] += std::sqrt(stored[c] * stored[c] + bloom[c] * gain) - std::fabs(stored[c]);
+    }
+  }
 }
 
 }

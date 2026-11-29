@@ -807,6 +807,11 @@ int RunElixirRuntime(const std::vector<std::string>& arguments) {
     }
     const char* trace_pipelines = std::getenv("ELIXIR_VK_TRACE_PIPELINES");
     sky.trace_pipelines = trace_pipelines != nullptr && trace_pipelines[0] == '1';
+    const char* clock_rate = std::getenv("ELIXIR_SKY_TEST_CLOCK");
+    if (clock_rate != nullptr) {
+      const double rate = std::atof(clock_rate);
+      if (rate > 0.0 && rate <= 1000.0) sky.clock_rate = rate;
+    }
     vulkan::ConfigureSkyShaders(sky);
   }
 #endif
