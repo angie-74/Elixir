@@ -39,6 +39,11 @@ constexpr double kTurnSeconds = 3.6;
 constexpr double kPacePerSecond = 1.15;
 constexpr double kTau = 6.283185307179586;
 constexpr std::uint32_t kMostOwnSets = 8;
+constexpr std::size_t kFogParamsEnd = 300;
+constexpr std::size_t kFogColour = 304;
+constexpr std::size_t kExposure = 324;
+constexpr VkDeviceSize kSceneBytes = 328;
+constexpr std::size_t kMostSetBuffers = 1u << 18;
 constexpr std::uint64_t kUploadWaitNanoseconds = 5'000'000'000ull;
 
 constexpr std::uint32_t kGlobalsOffsets[] = {0, 128, 144, 160, 176, 208, 224, 240, 256, 272, 288, 304, 320};
@@ -149,7 +154,29 @@ struct SkyPipeline {
   VkDescriptorSet pictures = VK_NULL_HANDLE;
   VkShaderStageFlags picture_stages = 0;
   std::string label;
+  bool scene_values = false;
   bool drawn = false;
+};
+
+struct SetBuffer {
+  VkBuffer buffer = VK_NULL_HANDLE;
+  VkDeviceSize offset = 0;
+  VkDeviceSize range = 0;
+};
+
+struct BufferPlace {
+  VkDeviceMemory memory = VK_NULL_HANDLE;
+  VkDeviceSize offset = 0;
+};
+
+struct MemoryMap {
+  unsigned char* data = nullptr;
+  VkDeviceSize offset = 0;
+  VkDeviceSize size = 0;
+};
+
+struct TemplateFirst {
+  std::size_t offset = 0;
 };
 
 struct OwnSet {
@@ -188,6 +215,7 @@ struct Tenure {
   VkPipelineLayout layout = VK_NULL_HANDLE;
   VkDescriptorSet pictures = VK_NULL_HANDLE;
   VkShaderStageFlags picture_stages = 0;
+  bool scene_values = false;
 };
 
 struct Shaders {
@@ -208,17 +236,28 @@ struct Shaders {
   std::unordered_map<std::uint64_t, DeviceInfo> devices;
   std::unordered_map<std::uint64_t, QueueInfo> queues;
   std::unordered_map<std::uint64_t, Tenure> tenures;
+  std::unordered_map<std::uint64_t, SetBuffer> set_buffers;
+  std::unordered_map<std::uint64_t, BufferPlace> buffer_places;
+  std::unordered_map<std::uint64_t, MemoryMap> memory_maps;
+  std::unordered_map<std::uint64_t, TemplateFirst> templates;
+  float fog[3] = {0.0f, 0.0f, 0.0f};
   std::map<std::pair<std::uint64_t, std::string>, VkShaderModule> own_modules;
   std::set<std::string> said;
   std::unordered_map<std::uint64_t, int> set_ids;
   std::map<std::string, int> set_shapes;
   std::map<std::string, int> layout_shapes;
   std::set<std::string> pipeline_shapes;
+  int traced_updates = 0;
 };
 
 std::atomic<bool> g_active{false};
 std::atomic<bool> g_clock_wanted{false};
 std::atomic<bool> g_upload_pending{false};
+std::atomic<bool> g_fog_wanted{false};
+std::atomic<std::uint64_t> g_templates{0};
+std::atomic<bool> g_trace{false};
+std::atomic<std::uint64_t> g_template_updates{0};
+std::atomic<std::uint64_t> g_template_names{0};
 std::atomic<std::uint64_t> g_bloom{0};
 std::atomic<std::uint64_t> g_tenures{0};
 
@@ -244,6 +283,12 @@ void RebuildTenuresLocked(Shaders& state) {
   std::uint64_t bloom = 0;
   for (const auto& tenure : state.tenures) bloom |= BloomBit(tenure.first);
   g_tenures.store(bloom, std::memory_order_release);
+}
+
+void RebuildTemplatesLocked(Shaders& state) {
+  std::uint64_t bloom = 0;
+  for (const auto& item : state.templates) bloom |= BloomBit(item.first);
+  g_templates.store(bloom, std::memory_order_release);
 }
 
 void SayOnceLocked(Shaders& state, const std::string& line) {
@@ -585,6 +630,7 @@ struct Replacement {
   VkShaderStageFlags picture_stages = 0;
   bool sky = false;
   bool undrawn = false;
+  bool scene_values = false;
 };
 
 std::string PipelineShape(const Shaders& state, const VkGraphicsPipelineCreateInfo& info) {
@@ -748,6 +794,7 @@ std::unique_ptr<Replacement> PlanReplacementLocked(Shaders& state, VkDevice devi
   replacement->label = pair + " as " + plan.fragment;
   replacement->pictures = pictures;
   replacement->picture_stages = picture_stages;
+  replacement->scene_values = plan.globals;
   replacement->stages.assign(info.pStages, info.pStages + info.stageCount);
   replacement->values[0] = plan.rgbe ? 1 : 0;
   replacement->values[1] = plan.family == SkyFamily::kClassic ? (plan.vertex_colour ? 1 : 0) : (plan.linear ? 1 : 0);
@@ -786,6 +833,104 @@ VkDescriptorSet PicturesFor(VkCommandBuffer commands, VkPipelineLayout layout) {
   return tenure->second.pictures;
 }
 
+void NameSetBufferLocked(Shaders& state, VkDescriptorSet set, const VkDescriptorBufferInfo& info) {
+  const std::uint64_t key = Key(set);
+  if (state.set_buffers.size() >= kMostSetBuffers && state.set_buffers.count(key) == 0) return;
+  state.set_buffers[key] = SetBuffer{info.buffer, info.offset, info.range};
+}
+
+void RememberTemplate(VkDescriptorUpdateTemplate made, const VkDescriptorUpdateTemplateCreateInfo* info) {
+  if (!g_fog_wanted.load(std::memory_order_relaxed) || info == nullptr || made == VK_NULL_HANDLE ||
+      info->templateType != VK_DESCRIPTOR_UPDATE_TEMPLATE_TYPE_DESCRIPTOR_SET || info->pDescriptorUpdateEntries == nullptr) {
+    return;
+  }
+  for (std::uint32_t i = 0; i < info->descriptorUpdateEntryCount; ++i) {
+    const VkDescriptorUpdateTemplateEntry& entry = info->pDescriptorUpdateEntries[i];
+    if (entry.dstBinding != 0 || entry.dstArrayElement != 0 || entry.descriptorCount == 0 ||
+        !IsUniformBuffer(entry.descriptorType)) {
+      continue;
+    }
+    Shaders& state = State();
+    std::lock_guard<std::mutex> lock(state.mutex);
+    state.templates[Key(made)] = TemplateFirst{entry.offset};
+    RebuildTemplatesLocked(state);
+    return;
+  }
+}
+
+void ForgetTemplate(VkDescriptorUpdateTemplate gone) {
+  if ((g_templates.load(std::memory_order_relaxed) & BloomBit(Key(gone))) == 0) return;
+  Shaders& state = State();
+  std::lock_guard<std::mutex> lock(state.mutex);
+  if (state.templates.erase(Key(gone)) != 0) RebuildTemplatesLocked(state);
+}
+
+void RememberTemplateUpdate(VkDescriptorSet set, VkDescriptorUpdateTemplate with, const void* data) {
+  if (!g_fog_wanted.load(std::memory_order_relaxed)) return;
+  const bool trace = g_trace.load(std::memory_order_relaxed);
+  if (trace) g_template_updates.fetch_add(1, std::memory_order_relaxed);
+  if (data == nullptr || (g_templates.load(std::memory_order_relaxed) & BloomBit(Key(with))) == 0) return;
+  Shaders& state = State();
+  std::lock_guard<std::mutex> lock(state.mutex);
+  const auto known = state.templates.find(Key(with));
+  if (known == state.templates.end()) return;
+  if (trace) g_template_names.fetch_add(1, std::memory_order_relaxed);
+  VkDescriptorBufferInfo info{};
+  std::memcpy(&info, static_cast<const unsigned char*>(data) + known->second.offset, sizeof(info));
+  NameSetBufferLocked(state, set, info);
+}
+
+void MatchFog(VkCommandBuffer commands, VkPipelineLayout layout, VkDescriptorSet set, std::uint32_t dynamic_offset) {
+  Shaders& state = State();
+  std::lock_guard<std::mutex> lock(state.mutex);
+  const auto tenure = state.tenures.find(Key(commands));
+  if (tenure == state.tenures.end() || !tenure->second.scene_values || layout != tenure->second.layout) return;
+  const auto named = state.set_buffers.find(Key(set));
+  if (named == state.set_buffers.end()) {
+    SayOnceLocked(state, "sky: plain fog keeps the game's colour: the set that names the scene's values was not seen");
+    return;
+  }
+  const auto placed = state.buffer_places.find(Key(named->second.buffer));
+  if (placed == state.buffer_places.end()) {
+    SayOnceLocked(state, "sky: plain fog keeps the game's colour: the buffer of the scene's values was not seen");
+    return;
+  }
+  const auto mapped = state.memory_maps.find(Key(placed->second.memory));
+  if (mapped == state.memory_maps.end() || mapped->second.data == nullptr) {
+    SayOnceLocked(state, "sky: plain fog keeps the game's colour: the scene's values are not kept in mapped memory");
+    return;
+  }
+  const VkDeviceSize in_buffer = named->second.offset + dynamic_offset;
+  const VkDeviceSize in_memory = placed->second.offset + in_buffer;
+  const bool range_fits = named->second.range == VK_WHOLE_SIZE || named->second.range >= kSceneBytes;
+  const bool map_fits = in_memory >= mapped->second.offset &&
+                        (mapped->second.size == VK_WHOLE_SIZE ||
+                         in_memory - mapped->second.offset + kSceneBytes <= mapped->second.size);
+  if (!range_fits || !map_fits) {
+    SayOnceLocked(state, "sky: plain fog keeps the game's colour: the scene's values lie outside what is mapped");
+    return;
+  }
+  unsigned char* block = mapped->second.data + (in_memory - mapped->second.offset);
+  float plain = 0.0f;
+  float exposure = 0.0f;
+  float own[3] = {0.0f, 0.0f, 0.0f};
+  std::memcpy(&plain, block + kFogParamsEnd, sizeof(plain));
+  std::memcpy(&exposure, block + kExposure, sizeof(exposure));
+  std::memcpy(own, block + kFogColour, sizeof(own));
+  if (!(plain != 0.0f)) {
+    SayOnceLocked(state, "sky: this game's haze takes its colour from the sky's own picture");
+    return;
+  }
+  if (!std::isfinite(exposure) || exposure < 0.001f || exposure > 1000.0f) return;
+  float wanted[3];
+  for (int i = 0; i < 3; ++i) wanted[i] = SkyFogValue(state.fog[i], exposure);
+  if (std::memcmp(own, wanted, sizeof(wanted)) == 0) return;
+  std::memcpy(block + kFogColour, wanted, sizeof(wanted));
+  SayOnceLocked(state, Format("sky: plain fog takes the sky's colour; how far it lets one see is the game's (its own "
+                              "colour was %.3f %.3f %.3f, exposure %.2f)",
+                              own[0], own[1], own[2], exposure));
+}
+
 }
 
 std::vector<std::string> SkyShaderNames() {
@@ -820,6 +965,33 @@ bool IsSkyName(std::string_view name) {
 }
 
 bool SkyUsesMaps(std::string_view name) { return FindSkyShader(std::string(name) + ".classic_globals").maps; }
+
+bool SkyFogColour(std::string_view sky, float shown[3]) {
+  struct Fog {
+    std::string_view sky;
+    float shown[3];
+  };
+  static constexpr Fog kFog[] = {
+      {"clear", {0.81f, 0.88f, 0.91f}},  {"clouds", {0.84f, 0.88f, 0.89f}}, {"sunset", {0.75f, 0.61f, 0.32f}},
+      {"rain", {0.49f, 0.52f, 0.58f}},   {"storm", {0.26f, 0.29f, 0.34f}},  {"snow", {0.72f, 0.75f, 0.78f}},
+      {"aurora", {0.14f, 0.18f, 0.25f}}, {"stars", {0.15f, 0.18f, 0.25f}},  {"galaxy", {0.16f, 0.21f, 0.23f}},
+  };
+  for (const Fog& fog : kFog) {
+    if (fog.sky != sky) continue;
+    std::copy(std::begin(fog.shown), std::end(fog.shown), shown);
+    return true;
+  }
+  return false;
+}
+
+float SkyFogValue(float shown, float exposure) {
+  const double y = std::clamp(static_cast<double>(shown), 0.0, 0.990);
+  const double a = 1.0 - y;
+  const double b = 1.29738 - 1.23941 * y;
+  const double c = 0.39093 * y;
+  const double x = (2.0 * c) / (b + std::sqrt(b * b + 4.0 * a * c));
+  return static_cast<float>((x * 0.25) / std::max(static_cast<double>(exposure), 0.001));
+}
 
 bool PlanSkyPipeline(std::string_view sky, std::string_view vertex_shader, std::string_view fragment_shader,
                      bool depth_test, SkyPlan* plan) {
@@ -1009,12 +1181,20 @@ void ConfigureSkyShaders(const SkyOptions& options) {
     }
     if (state.hide_interface) Log("sky: test switch: Roblox's interface is not drawn");
   }
+  state.set_buffers.clear();
+  state.buffer_places.clear();
+  state.memory_maps.clear();
+  state.templates.clear();
+  RebuildTemplatesLocked(state);
+  const bool fog = !state.sky.empty() && SkyUsesMaps(state.sky) && SkyFogColour(state.sky, state.fog);
+  g_fog_wanted.store(fog, std::memory_order_release);
   if (!state.sky.empty() && SkyUsesMaps(state.sky)) {
     const std::uint32_t size = state.map_size;
     state.maps = std::async(std::launch::async, [size] {
                    return std::make_shared<const SkyMaps>(GenerateSkyMaps(size));
                  }).share();
   }
+  g_trace.store(state.trace, std::memory_order_release);
   g_clock_wanted.store(!state.sky.empty(), std::memory_order_release);
   g_active.store(state.trace || state.hide_interface || !state.sky.empty(), std::memory_order_release);
 }
@@ -1046,8 +1226,19 @@ void ForgetSkyDevice(VkDevice device) {
     }
     state.sky_pipelines.clear();
     RebuildBloomLocked(state);
+    if (state.trace) {
+      Log("trace: %llu sets filled from templates, %llu of them named a buffer first (%zu sets, %zu templates kept)",
+          static_cast<unsigned long long>(g_template_updates.exchange(0)),
+          static_cast<unsigned long long>(g_template_names.exchange(0)), state.set_buffers.size(),
+          state.templates.size());
+    }
     state.tenures.clear();
     RebuildTenuresLocked(state);
+    state.set_buffers.clear();
+    state.buffer_places.clear();
+    state.memory_maps.clear();
+    state.templates.clear();
+    RebuildTemplatesLocked(state);
     for (auto it = state.queues.begin(); it != state.queues.end();) {
       it = it->second.device == device ? state.queues.erase(it) : std::next(it);
     }
@@ -1066,6 +1257,34 @@ void ForgetSkyCommands(VkCommandBuffer commands) {
   Shaders& state = State();
   std::lock_guard<std::mutex> lock(state.mutex);
   if (state.tenures.erase(Key(commands)) != 0) RebuildTenuresLocked(state);
+}
+
+void RememberSkyBuffer(VkBuffer buffer, VkDeviceMemory memory, VkDeviceSize offset) {
+  if (!g_fog_wanted.load(std::memory_order_relaxed)) return;
+  Shaders& state = State();
+  std::lock_guard<std::mutex> lock(state.mutex);
+  state.buffer_places[Key(buffer)] = BufferPlace{memory, offset};
+}
+
+void ForgetSkyBuffer(VkBuffer buffer) {
+  if (!g_fog_wanted.load(std::memory_order_relaxed)) return;
+  Shaders& state = State();
+  std::lock_guard<std::mutex> lock(state.mutex);
+  state.buffer_places.erase(Key(buffer));
+}
+
+void RememberSkyMemory(VkDeviceMemory memory, VkDeviceSize offset, VkDeviceSize size, void* data) {
+  if (!g_fog_wanted.load(std::memory_order_relaxed)) return;
+  Shaders& state = State();
+  std::lock_guard<std::mutex> lock(state.mutex);
+  state.memory_maps[Key(memory)] = MemoryMap{static_cast<unsigned char*>(data), offset, size};
+}
+
+void ForgetSkyMemory(VkDeviceMemory memory) {
+  if (!g_fog_wanted.load(std::memory_order_relaxed)) return;
+  Shaders& state = State();
+  std::lock_guard<std::mutex> lock(state.mutex);
+  state.memory_maps.erase(Key(memory));
 }
 
 void SendSkyMaps(VkQueue queue) {
@@ -1317,6 +1536,7 @@ ELIXIR_SYSV VkResult elixir_vk_intercept_vkCreateGraphicsPipelines(VkDevice devi
     pipeline.layout = pCreateInfos[i].layout;
     pipeline.pictures = replacements[i]->pictures;
     pipeline.picture_stages = replacements[i]->picture_stages;
+    pipeline.scene_values = replacements[i]->scene_values;
     pipeline.label = replacements[i]->label;
     vk::SayOnceLocked(state, "sky: " + state.sky + " replaces " + pipeline.label);
     state.sky_pipelines[vk::Key(pPipelines[i])] = std::move(pipeline);
@@ -1352,8 +1572,8 @@ ELIXIR_SYSV void elixir_vk_intercept_vkCmdBindPipeline(VkCommandBuffer commandBu
     const auto found = state.sky_pipelines.find(vk::Key(pipeline));
     const bool with_pictures = found != state.sky_pipelines.end() && found->second.pictures != VK_NULL_HANDLE;
     if (with_pictures) {
-      state.tenures[vk::Key(commandBuffer)] =
-          vk::Tenure{found->second.layout, found->second.pictures, found->second.picture_stages};
+      state.tenures[vk::Key(commandBuffer)] = vk::Tenure{found->second.layout, found->second.pictures,
+                                                         found->second.picture_stages, found->second.scene_values};
       vk::RebuildTenuresLocked(state);
     } else if (held && state.tenures.erase(vk::Key(commandBuffer)) != 0) {
       vk::RebuildTenuresLocked(state);
@@ -1384,9 +1604,14 @@ ELIXIR_SYSV void elixir_vk_intercept_vkCmdBindDescriptorSets(VkCommandBuffer com
                                                              uint32_t dynamicOffsetCount,
                                                              const uint32_t* pDynamicOffsets) {
   const auto host = ELIXIR_VK_HOST(vkCmdBindDescriptorSets);
-  if ((vk::g_tenures.load(std::memory_order_relaxed) & vk::BloomBit(vk::Key(commandBuffer))) != 0 &&
-      pipelineBindPoint == VK_PIPELINE_BIND_POINT_GRAPHICS && firstSet <= 1 && descriptorSetCount > 1 - firstSet &&
-      pDescriptorSets != nullptr) {
+  const bool held = (vk::g_tenures.load(std::memory_order_relaxed) & vk::BloomBit(vk::Key(commandBuffer))) != 0 &&
+                    pipelineBindPoint == VK_PIPELINE_BIND_POINT_GRAPHICS && pDescriptorSets != nullptr &&
+                    descriptorSetCount != 0;
+  if (held && firstSet == 0 && dynamicOffsetCount != 0 && pDynamicOffsets != nullptr &&
+      vk::g_fog_wanted.load(std::memory_order_relaxed)) {
+    vk::MatchFog(commandBuffer, layout, pDescriptorSets[0], pDynamicOffsets[0]);
+  }
+  if (held && firstSet <= 1 && descriptorSetCount > 1 - firstSet) {
     const VkDescriptorSet pictures = vk::PicturesFor(commandBuffer, layout);
     if (pictures != VK_NULL_HANDLE) {
       VkDescriptorSet few[8];
@@ -1406,6 +1631,98 @@ ELIXIR_SYSV void elixir_vk_intercept_vkCmdBindDescriptorSets(VkCommandBuffer com
   }
   host(commandBuffer, pipelineBindPoint, layout, firstSet, descriptorSetCount, pDescriptorSets, dynamicOffsetCount,
        pDynamicOffsets);
+}
+
+ELIXIR_SYSV void elixir_vk_intercept_vkUpdateDescriptorSets(VkDevice device, uint32_t descriptorWriteCount,
+                                                            const VkWriteDescriptorSet* pDescriptorWrites,
+                                                            uint32_t descriptorCopyCount,
+                                                            const VkCopyDescriptorSet* pDescriptorCopies) {
+  ELIXIR_VK_HOST(vkUpdateDescriptorSets)(device, descriptorWriteCount, pDescriptorWrites, descriptorCopyCount,
+                                         pDescriptorCopies);
+  if (vk::g_active.load(std::memory_order_relaxed)) {
+    vk::Shaders& traced = vk::State();
+    std::lock_guard<std::mutex> lock(traced.mutex);
+    for (uint32_t i = 0; traced.trace && pDescriptorWrites != nullptr && i < descriptorWriteCount; ++i) {
+      if (traced.traced_updates >= 60) break;
+      ++traced.traced_updates;
+      vk::Log("trace: set written: binding %u, type %d, %u descriptors, element %u", pDescriptorWrites[i].dstBinding,
+              static_cast<int>(pDescriptorWrites[i].descriptorType), pDescriptorWrites[i].descriptorCount,
+              pDescriptorWrites[i].dstArrayElement);
+    }
+  }
+  if (!vk::g_fog_wanted.load(std::memory_order_relaxed)) return;
+  bool first = false;
+  for (uint32_t i = 0; pDescriptorWrites != nullptr && i < descriptorWriteCount; ++i) {
+    first = first || (pDescriptorWrites[i].dstBinding == 0 && pDescriptorWrites[i].dstArrayElement == 0 &&
+                      pDescriptorWrites[i].descriptorCount != 0);
+  }
+  for (uint32_t i = 0; pDescriptorCopies != nullptr && i < descriptorCopyCount; ++i) {
+    first = first || pDescriptorCopies[i].dstBinding == 0;
+  }
+  if (!first) return;
+  vk::Shaders& state = vk::State();
+  std::lock_guard<std::mutex> lock(state.mutex);
+  for (uint32_t i = 0; pDescriptorWrites != nullptr && i < descriptorWriteCount; ++i) {
+    const VkWriteDescriptorSet& write = pDescriptorWrites[i];
+    if (write.dstBinding != 0 || write.dstArrayElement != 0 || write.descriptorCount == 0) continue;
+    const std::uint64_t set = vk::Key(write.dstSet);
+    if (vk::IsUniformBuffer(write.descriptorType) && write.pBufferInfo != nullptr) {
+      vk::NameSetBufferLocked(state, write.dstSet, write.pBufferInfo[0]);
+    } else {
+      state.set_buffers.erase(set);
+    }
+  }
+  for (uint32_t i = 0; pDescriptorCopies != nullptr && i < descriptorCopyCount; ++i) {
+    if (pDescriptorCopies[i].dstBinding == 0) state.set_buffers.erase(vk::Key(pDescriptorCopies[i].dstSet));
+  }
+}
+
+ELIXIR_SYSV VkResult elixir_vk_intercept_vkCreateDescriptorUpdateTemplate(
+    VkDevice device, const VkDescriptorUpdateTemplateCreateInfo* pCreateInfo, const VkAllocationCallbacks*,
+    VkDescriptorUpdateTemplate* pDescriptorUpdateTemplate) {
+  const VkResult result =
+      ELIXIR_VK_HOST(vkCreateDescriptorUpdateTemplate)(device, pCreateInfo, nullptr, pDescriptorUpdateTemplate);
+  if (result == VK_SUCCESS && pDescriptorUpdateTemplate != nullptr) {
+    vk::RememberTemplate(*pDescriptorUpdateTemplate, pCreateInfo);
+  }
+  return result;
+}
+
+ELIXIR_SYSV VkResult elixir_vk_intercept_vkCreateDescriptorUpdateTemplateKHR(
+    VkDevice device, const VkDescriptorUpdateTemplateCreateInfo* pCreateInfo, const VkAllocationCallbacks*,
+    VkDescriptorUpdateTemplate* pDescriptorUpdateTemplate) {
+  const VkResult result =
+      ELIXIR_VK_HOST(vkCreateDescriptorUpdateTemplateKHR)(device, pCreateInfo, nullptr, pDescriptorUpdateTemplate);
+  if (result == VK_SUCCESS && pDescriptorUpdateTemplate != nullptr) {
+    vk::RememberTemplate(*pDescriptorUpdateTemplate, pCreateInfo);
+  }
+  return result;
+}
+
+ELIXIR_SYSV void elixir_vk_intercept_vkDestroyDescriptorUpdateTemplate(
+    VkDevice device, VkDescriptorUpdateTemplate descriptorUpdateTemplate, const VkAllocationCallbacks*) {
+  vk::ForgetTemplate(descriptorUpdateTemplate);
+  ELIXIR_VK_HOST(vkDestroyDescriptorUpdateTemplate)(device, descriptorUpdateTemplate, nullptr);
+}
+
+ELIXIR_SYSV void elixir_vk_intercept_vkDestroyDescriptorUpdateTemplateKHR(
+    VkDevice device, VkDescriptorUpdateTemplate descriptorUpdateTemplate, const VkAllocationCallbacks*) {
+  vk::ForgetTemplate(descriptorUpdateTemplate);
+  ELIXIR_VK_HOST(vkDestroyDescriptorUpdateTemplateKHR)(device, descriptorUpdateTemplate, nullptr);
+}
+
+ELIXIR_SYSV void elixir_vk_intercept_vkUpdateDescriptorSetWithTemplate(VkDevice device, VkDescriptorSet descriptorSet,
+                                                                       VkDescriptorUpdateTemplate descriptorUpdateTemplate,
+                                                                       const void* pData) {
+  ELIXIR_VK_HOST(vkUpdateDescriptorSetWithTemplate)(device, descriptorSet, descriptorUpdateTemplate, pData);
+  vk::RememberTemplateUpdate(descriptorSet, descriptorUpdateTemplate, pData);
+}
+
+ELIXIR_SYSV void elixir_vk_intercept_vkUpdateDescriptorSetWithTemplateKHR(
+    VkDevice device, VkDescriptorSet descriptorSet, VkDescriptorUpdateTemplate descriptorUpdateTemplate,
+    const void* pData) {
+  ELIXIR_VK_HOST(vkUpdateDescriptorSetWithTemplateKHR)(device, descriptorSet, descriptorUpdateTemplate, pData);
+  vk::RememberTemplateUpdate(descriptorSet, descriptorUpdateTemplate, pData);
 }
 
 ELIXIR_SYSV void elixir_vk_intercept_vkGetDeviceQueue(VkDevice device, uint32_t queueFamilyIndex, uint32_t queueIndex,

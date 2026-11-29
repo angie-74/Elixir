@@ -118,6 +118,13 @@ INTERCEPTED = [
     'vkDestroyPipeline',
     'vkCmdBindPipeline',
     'vkCmdBindDescriptorSets',
+    'vkUpdateDescriptorSets',
+    'vkCreateDescriptorUpdateTemplate',
+    'vkCreateDescriptorUpdateTemplateKHR',
+    'vkDestroyDescriptorUpdateTemplate',
+    'vkDestroyDescriptorUpdateTemplateKHR',
+    'vkUpdateDescriptorSetWithTemplate',
+    'vkUpdateDescriptorSetWithTemplateKHR',
     'vkGetDeviceQueue',
     'vkGetDeviceQueue2',
 ]

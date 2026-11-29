@@ -912,6 +912,8 @@ ELIXIR_SYSV VkResult elixir_vk_intercept_vkCreateAndroidSurfaceKHR(VkInstance in
 ELIXIR_SYSV VkResult elixir_vk_intercept_vkCreateDebugReportCallbackEXT(VkInstance instance, const VkDebugReportCallbackCreateInfoEXT* pCreateInfo, const VkAllocationCallbacks* pAllocator, VkDebugReportCallbackEXT* pCallback);
 ELIXIR_SYSV VkResult elixir_vk_intercept_vkCreateDebugUtilsMessengerEXT(VkInstance instance, const VkDebugUtilsMessengerCreateInfoEXT* pCreateInfo, const VkAllocationCallbacks* pAllocator, VkDebugUtilsMessengerEXT* pMessenger);
 ELIXIR_SYSV VkResult elixir_vk_intercept_vkCreateDescriptorSetLayout(VkDevice device, const VkDescriptorSetLayoutCreateInfo* pCreateInfo, const VkAllocationCallbacks* pAllocator, VkDescriptorSetLayout* pSetLayout);
+ELIXIR_SYSV VkResult elixir_vk_intercept_vkCreateDescriptorUpdateTemplate(VkDevice device, const VkDescriptorUpdateTemplateCreateInfo* pCreateInfo, const VkAllocationCallbacks* pAllocator, VkDescriptorUpdateTemplate* pDescriptorUpdateTemplate);
+ELIXIR_SYSV VkResult elixir_vk_intercept_vkCreateDescriptorUpdateTemplateKHR(VkDevice device, const VkDescriptorUpdateTemplateCreateInfo* pCreateInfo, const VkAllocationCallbacks* pAllocator, VkDescriptorUpdateTemplate* pDescriptorUpdateTemplate);
 ELIXIR_SYSV VkResult elixir_vk_intercept_vkCreateDevice(VkPhysicalDevice physicalDevice, const VkDeviceCreateInfo* pCreateInfo, const VkAllocationCallbacks* pAllocator, VkDevice* pDevice);
 ELIXIR_SYSV VkResult elixir_vk_intercept_vkCreateGraphicsPipelines(VkDevice device, VkPipelineCache pipelineCache, uint32_t createInfoCount, const VkGraphicsPipelineCreateInfo* pCreateInfos, const VkAllocationCallbacks* pAllocator, VkPipeline* pPipelines);
 ELIXIR_SYSV VkResult elixir_vk_intercept_vkCreateImage(VkDevice device, const VkImageCreateInfo* pCreateInfo, const VkAllocationCallbacks* pAllocator, VkImage* pImage);
@@ -925,6 +927,8 @@ ELIXIR_SYSV void elixir_vk_intercept_vkDestroyCommandPool(VkDevice device, VkCom
 ELIXIR_SYSV void elixir_vk_intercept_vkDestroyDebugReportCallbackEXT(VkInstance instance, VkDebugReportCallbackEXT callback, const VkAllocationCallbacks* pAllocator);
 ELIXIR_SYSV void elixir_vk_intercept_vkDestroyDebugUtilsMessengerEXT(VkInstance instance, VkDebugUtilsMessengerEXT messenger, const VkAllocationCallbacks* pAllocator);
 ELIXIR_SYSV void elixir_vk_intercept_vkDestroyDescriptorSetLayout(VkDevice device, VkDescriptorSetLayout descriptorSetLayout, const VkAllocationCallbacks* pAllocator);
+ELIXIR_SYSV void elixir_vk_intercept_vkDestroyDescriptorUpdateTemplate(VkDevice device, VkDescriptorUpdateTemplate descriptorUpdateTemplate, const VkAllocationCallbacks* pAllocator);
+ELIXIR_SYSV void elixir_vk_intercept_vkDestroyDescriptorUpdateTemplateKHR(VkDevice device, VkDescriptorUpdateTemplate descriptorUpdateTemplate, const VkAllocationCallbacks* pAllocator);
 ELIXIR_SYSV void elixir_vk_intercept_vkDestroyDevice(VkDevice device, const VkAllocationCallbacks* pAllocator);
 ELIXIR_SYSV void elixir_vk_intercept_vkDestroyImage(VkDevice device, VkImage image, const VkAllocationCallbacks* pAllocator);
 ELIXIR_SYSV void elixir_vk_intercept_vkDestroyInstance(VkInstance instance, const VkAllocationCallbacks* pAllocator);
@@ -982,6 +986,9 @@ ELIXIR_SYSV VkResult elixir_vk_intercept_vkResetCommandPool(VkDevice device, VkC
 ELIXIR_SYSV void elixir_vk_intercept_vkUnmapMemory(VkDevice device, VkDeviceMemory memory);
 ELIXIR_SYSV VkResult elixir_vk_intercept_vkUnmapMemory2(VkDevice device, const VkMemoryUnmapInfo* pMemoryUnmapInfo);
 ELIXIR_SYSV VkResult elixir_vk_intercept_vkUnmapMemory2KHR(VkDevice device, const VkMemoryUnmapInfo* pMemoryUnmapInfo);
+ELIXIR_SYSV void elixir_vk_intercept_vkUpdateDescriptorSetWithTemplate(VkDevice device, VkDescriptorSet descriptorSet, VkDescriptorUpdateTemplate descriptorUpdateTemplate, const void* pData);
+ELIXIR_SYSV void elixir_vk_intercept_vkUpdateDescriptorSetWithTemplateKHR(VkDevice device, VkDescriptorSet descriptorSet, VkDescriptorUpdateTemplate descriptorUpdateTemplate, const void* pData);
+ELIXIR_SYSV void elixir_vk_intercept_vkUpdateDescriptorSets(VkDevice device, uint32_t descriptorWriteCount, const VkWriteDescriptorSet* pDescriptorWrites, uint32_t descriptorCopyCount, const VkCopyDescriptorSet* pDescriptorCopies);
 ELIXIR_SYSV VkResult elixir_vk_intercept_vkWaitForFences(VkDevice device, uint32_t fenceCount, const VkFence* pFences, VkBool32 waitAll, uint64_t timeout);
 }
 

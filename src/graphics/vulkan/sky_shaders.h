@@ -32,6 +32,13 @@ void RememberSkyDevice(VkDevice device, VkPhysicalDevice physical_device,
 void ForgetSkyDevice(VkDevice device);
 void ForgetSkyCommands(VkCommandBuffer commands);
 void SendSkyMaps(VkQueue queue);
+void RememberSkyBuffer(VkBuffer buffer, VkDeviceMemory memory, VkDeviceSize offset);
+void ForgetSkyBuffer(VkBuffer buffer);
+void RememberSkyMemory(VkDeviceMemory memory, VkDeviceSize offset, VkDeviceSize size, void* data);
+void ForgetSkyMemory(VkDeviceMemory memory);
+
+bool SkyFogColour(std::string_view sky, float shown[3]);
+float SkyFogValue(float shown, float exposure);
 
 struct SkyShaderCode {
   const std::uint32_t* words = nullptr;
