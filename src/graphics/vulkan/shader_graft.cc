@@ -148,6 +148,7 @@ bool GraftShader(const std::uint32_t* library, std::size_t count, std::uint32_t 
   std::unordered_map<std::uint32_t, Passed> passed;
   std::vector<std::size_t> annotations;
   bool in_functions = false;
+  bool open = false;
   std::size_t at = 5;
   while (at < count) {
     const std::uint32_t length = library[at] >> 16;
@@ -161,6 +162,10 @@ bool GraftShader(const std::uint32_t* library, std::size_t count, std::uint32_t 
     if (op == kFunction) in_functions = true;
     if (in_functions) {
       if (!BodyOp(op)) return Fail(why, "Elixir's own shader code uses an instruction that cannot be carried over");
+      if ((op == kFunction) == open || (op == kFunctionEnd && !open)) {
+        return Fail(why, "Elixir's own shader code has a function that does not begin and end as one");
+      }
+      open = op != kFunctionEnd;
       if (op == kVariable && (n < 3 || a[2] != kStorageFunction)) {
         return Fail(why, "Elixir's own shader code keeps a variable in an unusual place");
       }
@@ -251,6 +256,7 @@ bool GraftShader(const std::uint32_t* library, std::size_t count, std::uint32_t 
     }
   }
   if (entry == 0 || made.entry == 0) return Fail(why, "Elixir's own shader code has no entry");
+  if (open) return Fail(why, "Elixir's own shader code ends inside a function");
 
   for (const std::size_t where : annotations) {
     const std::uint32_t length = library[where] >> 16;

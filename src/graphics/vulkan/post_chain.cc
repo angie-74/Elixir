@@ -378,7 +378,7 @@ bool MakePostShared(const PostVk& vk, VkDevice device, const ShaderLook& look, b
   set.pBindings = &source;
   result = vk.CreateDescriptorSetLayout(device, &set, nullptr, &shared->source_layout);
   if (result != VK_SUCCESS) return failed("a set layout", result);
-  VkDescriptorSetLayoutBinding joined[4] = {};
+  VkDescriptorSetLayoutBinding joined[5] = {};
   std::uint32_t joined_count = 0;
   if (shared->history) {
     joined[joined_count++] = VkDescriptorSetLayoutBinding{kJoinHistoryBinding, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
@@ -394,6 +394,8 @@ bool MakePostShared(const PostVk& vk, VkDevice device, const ShaderLook& look, b
     joined[joined_count++] = VkDescriptorSetLayoutBinding{kJoinWeatherBinding,
                                                           VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, 1,
                                                           VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
+    joined[joined_count++] = VkDescriptorSetLayoutBinding{kJoinSceneBinding, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+                                                          1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
   }
   set.bindingCount = joined_count;
   set.pBindings = joined;
@@ -488,13 +490,15 @@ bool MakePostPictures(const PostVk& vk, const PostShared& shared, const VkPhysic
     return false;
   }
   pictures->extent = extent;
+  pictures->scene_view = scene;
+  pictures->scene_layout = scene_layout;
   const auto failed = [&vk, &shared, pictures, why](const char* what, VkResult result) {
     FreePostPictures(vk, shared.device, pictures);
     return Fail(why, what, result);
   };
 
   const VkDescriptorPoolSize pool_sizes[2] = {
-      {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, static_cast<std::uint32_t>(sizes.size()) + 3 + 3 * kPostMostJoinSets},
+      {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, static_cast<std::uint32_t>(sizes.size()) + 3 + 4 * kPostMostJoinSets},
       {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, kPostMostJoinSets}};
   VkDescriptorPoolCreateInfo pool{};
   pool.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
@@ -569,6 +573,9 @@ bool MakeJoinSet(const PostVk& vk, const PostShared& shared, const PostPictures&
   }
   if (shared.weather) {
     if (depth != VK_NULL_HANDLE) WritePicture(vk, shared, made, kJoinDepthBinding, depth, depth_layout, true);
+    if (pictures.scene_view != VK_NULL_HANDLE) {
+      WritePicture(vk, shared, made, kJoinSceneBinding, pictures.scene_view, pictures.scene_layout);
+    }
     const VkDescriptorBufferInfo values{shared.values, 0, kWeatherBytes};
     VkWriteDescriptorSet write{};
     write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;

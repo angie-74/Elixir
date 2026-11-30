@@ -103,6 +103,8 @@ struct PostLevel {
 
 struct PostPictures {
   VkExtent2D extent{};
+  VkImageView scene_view = VK_NULL_HANDLE;
+  VkImageLayout scene_layout = VK_IMAGE_LAYOUT_UNDEFINED;
   VkDescriptorPool pool = VK_NULL_HANDLE;
   VkDescriptorSet scene = VK_NULL_HANDLE;
   VkDescriptorSet joins[2] = {};

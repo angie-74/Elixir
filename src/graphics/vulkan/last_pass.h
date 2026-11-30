@@ -48,6 +48,7 @@ inline constexpr std::uint32_t kJoinHistoryBinding = 0;
 inline constexpr std::uint32_t kJoinBloomBinding = 1;
 inline constexpr std::uint32_t kJoinDepthBinding = 2;
 inline constexpr std::uint32_t kJoinWeatherBinding = 3;
+inline constexpr std::uint32_t kJoinSceneBinding = 4;
 
 struct LastPassDone {
   bool sharpen = false;

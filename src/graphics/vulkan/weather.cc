@@ -34,6 +34,8 @@ constexpr double kSplashCell = 0.9;
 constexpr double kPoolCell = 7.0;
 constexpr double kSplashShare = 0.36;
 constexpr double kGroundReach = 70.0;
+constexpr float kRainBrim = 0.62f;
+constexpr float kStormBrim = 0.56f;
 constexpr double kCells = 65536.0;
 
 constexpr Shape kRainShapes[kWeatherSheets] = {{2.2, 1.50, 2.6, 0.80, 36.0, 0.11, 0.37, 0.17, 0.35, 0.0},
@@ -339,7 +341,7 @@ void FillWeatherValues(WeatherKind kind, const WeatherView& view, double seconds
   const std::int32_t count[4] = {static_cast<std::int32_t>(lap), 0, 0, 0};
   PutWholes(values, 112, count);
   const float beat[4] = {static_cast<float>(lap_share), static_cast<float>(1.0 / kSplashShare), storm ? 0.9f : 0.6f,
-                         0.0f};
+                         storm ? kStormBrim : kRainBrim};
   PutFloats(values, 128, beat);
   const float size[4] = {static_cast<float>(std::max<std::uint32_t>(width, 1)),
                          static_cast<float>(std::max<std::uint32_t>(height, 1)), static_cast<float>(1.0 / kSplashCell),
