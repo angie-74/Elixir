@@ -224,18 +224,6 @@ ELIXIR_SYSV void elixir_vk_sysv_vkCmdBindVertexBuffers3KHR(VkCommandBuffer comma
   ELIXIR_VK_HOST(vkCmdBindVertexBuffers3KHR)(commandBuffer, firstBinding, bindingCount, pBindingInfos);
 }
 
-ELIXIR_SYSV void elixir_vk_sysv_vkCmdBlitImage(VkCommandBuffer commandBuffer, VkImage srcImage, VkImageLayout srcImageLayout, VkImage dstImage, VkImageLayout dstImageLayout, uint32_t regionCount, const VkImageBlit* pRegions, VkFilter filter) {
-  ELIXIR_VK_HOST(vkCmdBlitImage)(commandBuffer, srcImage, srcImageLayout, dstImage, dstImageLayout, regionCount, pRegions, filter);
-}
-
-ELIXIR_SYSV void elixir_vk_sysv_vkCmdBlitImage2(VkCommandBuffer commandBuffer, const VkBlitImageInfo2* pBlitImageInfo) {
-  ELIXIR_VK_HOST(vkCmdBlitImage2)(commandBuffer, pBlitImageInfo);
-}
-
-ELIXIR_SYSV void elixir_vk_sysv_vkCmdBlitImage2KHR(VkCommandBuffer commandBuffer, const VkBlitImageInfo2* pBlitImageInfo) {
-  ELIXIR_VK_HOST(vkCmdBlitImage2KHR)(commandBuffer, pBlitImageInfo);
-}
-
 ELIXIR_SYSV void elixir_vk_sysv_vkCmdBuildAccelerationStructureNV(VkCommandBuffer commandBuffer, const VkAccelerationStructureInfoNV* pInfo, VkBuffer instanceData, VkDeviceSize instanceOffset, VkBool32 update, VkAccelerationStructureNV dst, VkAccelerationStructureNV src, VkBuffer scratch, VkDeviceSize scratchOffset) {
   ELIXIR_VK_HOST(vkCmdBuildAccelerationStructureNV)(commandBuffer, pInfo, instanceData, instanceOffset, update, dst, src, scratch, scratchOffset);
 }
@@ -258,10 +246,6 @@ ELIXIR_SYSV void elixir_vk_sysv_vkCmdBuildMicromapsEXT(VkCommandBuffer commandBu
 
 ELIXIR_SYSV void elixir_vk_sysv_vkCmdBuildPartitionedAccelerationStructuresNV(VkCommandBuffer commandBuffer, const VkBuildPartitionedAccelerationStructureInfoNV* pBuildInfo) {
   ELIXIR_VK_HOST(vkCmdBuildPartitionedAccelerationStructuresNV)(commandBuffer, pBuildInfo);
-}
-
-ELIXIR_SYSV void elixir_vk_sysv_vkCmdClearAttachments(VkCommandBuffer commandBuffer, uint32_t attachmentCount, const VkClearAttachment* pAttachments, uint32_t rectCount, const VkClearRect* pRects) {
-  ELIXIR_VK_HOST(vkCmdClearAttachments)(commandBuffer, attachmentCount, pAttachments, rectCount, pRects);
 }
 
 ELIXIR_SYSV void elixir_vk_sysv_vkCmdClearColorImage(VkCommandBuffer commandBuffer, VkImage image, VkImageLayout imageLayout, const VkClearColorValue* pColor, uint32_t rangeCount, const VkImageSubresourceRange* pRanges) {
@@ -580,18 +564,6 @@ ELIXIR_SYSV void elixir_vk_sysv_vkCmdEndQueryIndexedEXT(VkCommandBuffer commandB
   ELIXIR_VK_HOST(vkCmdEndQueryIndexedEXT)(commandBuffer, queryPool, query, index);
 }
 
-ELIXIR_SYSV void elixir_vk_sysv_vkCmdEndRenderPass(VkCommandBuffer commandBuffer) {
-  ELIXIR_VK_HOST(vkCmdEndRenderPass)(commandBuffer);
-}
-
-ELIXIR_SYSV void elixir_vk_sysv_vkCmdEndRenderPass2(VkCommandBuffer commandBuffer, const VkSubpassEndInfo* pSubpassEndInfo) {
-  ELIXIR_VK_HOST(vkCmdEndRenderPass2)(commandBuffer, pSubpassEndInfo);
-}
-
-ELIXIR_SYSV void elixir_vk_sysv_vkCmdEndRenderPass2KHR(VkCommandBuffer commandBuffer, const VkSubpassEndInfo* pSubpassEndInfo) {
-  ELIXIR_VK_HOST(vkCmdEndRenderPass2KHR)(commandBuffer, pSubpassEndInfo);
-}
-
 ELIXIR_SYSV void elixir_vk_sysv_vkCmdEndRendering(VkCommandBuffer commandBuffer) {
   ELIXIR_VK_HOST(vkCmdEndRendering)(commandBuffer);
 }
@@ -734,18 +706,6 @@ ELIXIR_SYSV void elixir_vk_sysv_vkCmdResetEvent2KHR(VkCommandBuffer commandBuffe
 
 ELIXIR_SYSV void elixir_vk_sysv_vkCmdResetQueryPool(VkCommandBuffer commandBuffer, VkQueryPool queryPool, uint32_t firstQuery, uint32_t queryCount) {
   ELIXIR_VK_HOST(vkCmdResetQueryPool)(commandBuffer, queryPool, firstQuery, queryCount);
-}
-
-ELIXIR_SYSV void elixir_vk_sysv_vkCmdResolveImage(VkCommandBuffer commandBuffer, VkImage srcImage, VkImageLayout srcImageLayout, VkImage dstImage, VkImageLayout dstImageLayout, uint32_t regionCount, const VkImageResolve* pRegions) {
-  ELIXIR_VK_HOST(vkCmdResolveImage)(commandBuffer, srcImage, srcImageLayout, dstImage, dstImageLayout, regionCount, pRegions);
-}
-
-ELIXIR_SYSV void elixir_vk_sysv_vkCmdResolveImage2(VkCommandBuffer commandBuffer, const VkResolveImageInfo2* pResolveImageInfo) {
-  ELIXIR_VK_HOST(vkCmdResolveImage2)(commandBuffer, pResolveImageInfo);
-}
-
-ELIXIR_SYSV void elixir_vk_sysv_vkCmdResolveImage2KHR(VkCommandBuffer commandBuffer, const VkResolveImageInfo2* pResolveImageInfo) {
-  ELIXIR_VK_HOST(vkCmdResolveImage2KHR)(commandBuffer, pResolveImageInfo);
 }
 
 ELIXIR_SYSV void elixir_vk_sysv_vkCmdSetAlphaToCoverageEnableEXT(VkCommandBuffer commandBuffer, VkBool32 alphaToCoverageEnable) {
@@ -1100,18 +1060,6 @@ ELIXIR_SYSV void elixir_vk_sysv_vkCmdSetSampleMaskEXT(VkCommandBuffer commandBuf
   ELIXIR_VK_HOST(vkCmdSetSampleMaskEXT)(commandBuffer, samples, pSampleMask);
 }
 
-ELIXIR_SYSV void elixir_vk_sysv_vkCmdSetScissor(VkCommandBuffer commandBuffer, uint32_t firstScissor, uint32_t scissorCount, const VkRect2D* pScissors) {
-  ELIXIR_VK_HOST(vkCmdSetScissor)(commandBuffer, firstScissor, scissorCount, pScissors);
-}
-
-ELIXIR_SYSV void elixir_vk_sysv_vkCmdSetScissorWithCount(VkCommandBuffer commandBuffer, uint32_t scissorCount, const VkRect2D* pScissors) {
-  ELIXIR_VK_HOST(vkCmdSetScissorWithCount)(commandBuffer, scissorCount, pScissors);
-}
-
-ELIXIR_SYSV void elixir_vk_sysv_vkCmdSetScissorWithCountEXT(VkCommandBuffer commandBuffer, uint32_t scissorCount, const VkRect2D* pScissors) {
-  ELIXIR_VK_HOST(vkCmdSetScissorWithCountEXT)(commandBuffer, scissorCount, pScissors);
-}
-
 ELIXIR_SYSV void elixir_vk_sysv_vkCmdSetShadingRateImageEnableNV(VkCommandBuffer commandBuffer, VkBool32 shadingRateImageEnable) {
   ELIXIR_VK_HOST(vkCmdSetShadingRateImageEnableNV)(commandBuffer, shadingRateImageEnable);
 }
@@ -1152,10 +1100,6 @@ ELIXIR_SYSV void elixir_vk_sysv_vkCmdSetVertexInputEXT(VkCommandBuffer commandBu
   ELIXIR_VK_HOST(vkCmdSetVertexInputEXT)(commandBuffer, vertexBindingDescriptionCount, pVertexBindingDescriptions, vertexAttributeDescriptionCount, pVertexAttributeDescriptions);
 }
 
-ELIXIR_SYSV void elixir_vk_sysv_vkCmdSetViewport(VkCommandBuffer commandBuffer, uint32_t firstViewport, uint32_t viewportCount, const VkViewport* pViewports) {
-  ELIXIR_VK_HOST(vkCmdSetViewport)(commandBuffer, firstViewport, viewportCount, pViewports);
-}
-
 ELIXIR_SYSV void elixir_vk_sysv_vkCmdSetViewportShadingRatePaletteNV(VkCommandBuffer commandBuffer, uint32_t firstViewport, uint32_t viewportCount, const VkShadingRatePaletteNV* pShadingRatePalettes) {
   ELIXIR_VK_HOST(vkCmdSetViewportShadingRatePaletteNV)(commandBuffer, firstViewport, viewportCount, pShadingRatePalettes);
 }
@@ -1170,14 +1114,6 @@ ELIXIR_SYSV void elixir_vk_sysv_vkCmdSetViewportWScalingEnableNV(VkCommandBuffer
 
 ELIXIR_SYSV void elixir_vk_sysv_vkCmdSetViewportWScalingNV(VkCommandBuffer commandBuffer, uint32_t firstViewport, uint32_t viewportCount, const VkViewportWScalingNV* pViewportWScalings) {
   ELIXIR_VK_HOST(vkCmdSetViewportWScalingNV)(commandBuffer, firstViewport, viewportCount, pViewportWScalings);
-}
-
-ELIXIR_SYSV void elixir_vk_sysv_vkCmdSetViewportWithCount(VkCommandBuffer commandBuffer, uint32_t viewportCount, const VkViewport* pViewports) {
-  ELIXIR_VK_HOST(vkCmdSetViewportWithCount)(commandBuffer, viewportCount, pViewports);
-}
-
-ELIXIR_SYSV void elixir_vk_sysv_vkCmdSetViewportWithCountEXT(VkCommandBuffer commandBuffer, uint32_t viewportCount, const VkViewport* pViewports) {
-  ELIXIR_VK_HOST(vkCmdSetViewportWithCountEXT)(commandBuffer, viewportCount, pViewports);
 }
 
 ELIXIR_SYSV void elixir_vk_sysv_vkCmdSubpassShadingHUAWEI(VkCommandBuffer commandBuffer) {
@@ -1638,10 +1574,6 @@ ELIXIR_SYSV void elixir_vk_sysv_vkDestroyShaderEXT(VkDevice device, VkShaderEXT 
 
 ELIXIR_SYSV void elixir_vk_sysv_vkDestroyShaderInstrumentationARM(VkDevice device, VkShaderInstrumentationARM instrumentation, const VkAllocationCallbacks*) {
   ELIXIR_VK_HOST(vkDestroyShaderInstrumentationARM)(device, instrumentation, nullptr);
-}
-
-ELIXIR_SYSV void elixir_vk_sysv_vkDestroySwapchainKHR(VkDevice device, VkSwapchainKHR swapchain, const VkAllocationCallbacks*) {
-  ELIXIR_VK_HOST(vkDestroySwapchainKHR)(device, swapchain, nullptr);
 }
 
 ELIXIR_SYSV void elixir_vk_sysv_vkDestroyTensorARM(VkDevice device, VkTensorARM tensor, const VkAllocationCallbacks*) {
@@ -2388,10 +2320,6 @@ ELIXIR_SYSV VkResult elixir_vk_sysv_vkGetSwapchainCounterEXT(VkDevice device, Vk
   return ELIXIR_VK_HOST(vkGetSwapchainCounterEXT)(device, swapchain, counter, pCounterValue);
 }
 
-ELIXIR_SYSV VkResult elixir_vk_sysv_vkGetSwapchainImagesKHR(VkDevice device, VkSwapchainKHR swapchain, uint32_t* pSwapchainImageCount, VkImage* pSwapchainImages) {
-  return ELIXIR_VK_HOST(vkGetSwapchainImagesKHR)(device, swapchain, pSwapchainImageCount, pSwapchainImages);
-}
-
 ELIXIR_SYSV VkResult elixir_vk_sysv_vkGetSwapchainStatusKHR(VkDevice device, VkSwapchainKHR swapchain) {
   return ELIXIR_VK_HOST(vkGetSwapchainStatusKHR)(device, swapchain);
 }
@@ -2753,16 +2681,16 @@ ELIXIR_VK_SIGNATURE(vkCmdBindVertexBuffers, elixir_vk_sysv_vkCmdBindVertexBuffer
 ELIXIR_VK_SIGNATURE(vkCmdBindVertexBuffers2, elixir_vk_sysv_vkCmdBindVertexBuffers2)
 ELIXIR_VK_SIGNATURE(vkCmdBindVertexBuffers2EXT, elixir_vk_sysv_vkCmdBindVertexBuffers2EXT)
 ELIXIR_VK_SIGNATURE(vkCmdBindVertexBuffers3KHR, elixir_vk_sysv_vkCmdBindVertexBuffers3KHR)
-ELIXIR_VK_SIGNATURE(vkCmdBlitImage, elixir_vk_sysv_vkCmdBlitImage)
-ELIXIR_VK_SIGNATURE(vkCmdBlitImage2, elixir_vk_sysv_vkCmdBlitImage2)
-ELIXIR_VK_SIGNATURE(vkCmdBlitImage2KHR, elixir_vk_sysv_vkCmdBlitImage2KHR)
+ELIXIR_VK_SIGNATURE(vkCmdBlitImage, elixir_vk_intercept_vkCmdBlitImage)
+ELIXIR_VK_SIGNATURE(vkCmdBlitImage2, elixir_vk_intercept_vkCmdBlitImage2)
+ELIXIR_VK_SIGNATURE(vkCmdBlitImage2KHR, elixir_vk_intercept_vkCmdBlitImage2KHR)
 ELIXIR_VK_SIGNATURE(vkCmdBuildAccelerationStructureNV, elixir_vk_sysv_vkCmdBuildAccelerationStructureNV)
 ELIXIR_VK_SIGNATURE(vkCmdBuildAccelerationStructuresIndirectKHR, elixir_vk_sysv_vkCmdBuildAccelerationStructuresIndirectKHR)
 ELIXIR_VK_SIGNATURE(vkCmdBuildAccelerationStructuresKHR, elixir_vk_sysv_vkCmdBuildAccelerationStructuresKHR)
 ELIXIR_VK_SIGNATURE(vkCmdBuildClusterAccelerationStructureIndirectNV, elixir_vk_sysv_vkCmdBuildClusterAccelerationStructureIndirectNV)
 ELIXIR_VK_SIGNATURE(vkCmdBuildMicromapsEXT, elixir_vk_sysv_vkCmdBuildMicromapsEXT)
 ELIXIR_VK_SIGNATURE(vkCmdBuildPartitionedAccelerationStructuresNV, elixir_vk_sysv_vkCmdBuildPartitionedAccelerationStructuresNV)
-ELIXIR_VK_SIGNATURE(vkCmdClearAttachments, elixir_vk_sysv_vkCmdClearAttachments)
+ELIXIR_VK_SIGNATURE(vkCmdClearAttachments, elixir_vk_intercept_vkCmdClearAttachments)
 ELIXIR_VK_SIGNATURE(vkCmdClearColorImage, elixir_vk_sysv_vkCmdClearColorImage)
 ELIXIR_VK_SIGNATURE(vkCmdClearDepthStencilImage, elixir_vk_sysv_vkCmdClearDepthStencilImage)
 ELIXIR_VK_SIGNATURE(vkCmdControlVideoCodingKHR, elixir_vk_sysv_vkCmdControlVideoCodingKHR)
@@ -2853,9 +2781,9 @@ ELIXIR_VK_SIGNATURE(vkCmdEndGpaSessionAMD, elixir_vk_sysv_vkCmdEndGpaSessionAMD)
 ELIXIR_VK_SIGNATURE(vkCmdEndPerTileExecutionQCOM, elixir_vk_sysv_vkCmdEndPerTileExecutionQCOM)
 ELIXIR_VK_SIGNATURE(vkCmdEndQuery, elixir_vk_sysv_vkCmdEndQuery)
 ELIXIR_VK_SIGNATURE(vkCmdEndQueryIndexedEXT, elixir_vk_sysv_vkCmdEndQueryIndexedEXT)
-ELIXIR_VK_SIGNATURE(vkCmdEndRenderPass, elixir_vk_sysv_vkCmdEndRenderPass)
-ELIXIR_VK_SIGNATURE(vkCmdEndRenderPass2, elixir_vk_sysv_vkCmdEndRenderPass2)
-ELIXIR_VK_SIGNATURE(vkCmdEndRenderPass2KHR, elixir_vk_sysv_vkCmdEndRenderPass2KHR)
+ELIXIR_VK_SIGNATURE(vkCmdEndRenderPass, elixir_vk_intercept_vkCmdEndRenderPass)
+ELIXIR_VK_SIGNATURE(vkCmdEndRenderPass2, elixir_vk_intercept_vkCmdEndRenderPass2)
+ELIXIR_VK_SIGNATURE(vkCmdEndRenderPass2KHR, elixir_vk_intercept_vkCmdEndRenderPass2KHR)
 ELIXIR_VK_SIGNATURE(vkCmdEndRendering, elixir_vk_sysv_vkCmdEndRendering)
 ELIXIR_VK_SIGNATURE(vkCmdEndRendering2EXT, elixir_vk_sysv_vkCmdEndRendering2EXT)
 ELIXIR_VK_SIGNATURE(vkCmdEndRendering2KHR, elixir_vk_sysv_vkCmdEndRendering2KHR)
@@ -2896,9 +2824,9 @@ ELIXIR_VK_SIGNATURE(vkCmdResetEvent, elixir_vk_sysv_vkCmdResetEvent)
 ELIXIR_VK_SIGNATURE(vkCmdResetEvent2, elixir_vk_sysv_vkCmdResetEvent2)
 ELIXIR_VK_SIGNATURE(vkCmdResetEvent2KHR, elixir_vk_sysv_vkCmdResetEvent2KHR)
 ELIXIR_VK_SIGNATURE(vkCmdResetQueryPool, elixir_vk_sysv_vkCmdResetQueryPool)
-ELIXIR_VK_SIGNATURE(vkCmdResolveImage, elixir_vk_sysv_vkCmdResolveImage)
-ELIXIR_VK_SIGNATURE(vkCmdResolveImage2, elixir_vk_sysv_vkCmdResolveImage2)
-ELIXIR_VK_SIGNATURE(vkCmdResolveImage2KHR, elixir_vk_sysv_vkCmdResolveImage2KHR)
+ELIXIR_VK_SIGNATURE(vkCmdResolveImage, elixir_vk_intercept_vkCmdResolveImage)
+ELIXIR_VK_SIGNATURE(vkCmdResolveImage2, elixir_vk_intercept_vkCmdResolveImage2)
+ELIXIR_VK_SIGNATURE(vkCmdResolveImage2KHR, elixir_vk_intercept_vkCmdResolveImage2KHR)
 ELIXIR_VK_SIGNATURE(vkCmdSetAlphaToCoverageEnableEXT, elixir_vk_sysv_vkCmdSetAlphaToCoverageEnableEXT)
 ELIXIR_VK_SIGNATURE(vkCmdSetAlphaToOneEnableEXT, elixir_vk_sysv_vkCmdSetAlphaToOneEnableEXT)
 ELIXIR_VK_SIGNATURE(vkCmdSetAttachmentFeedbackLoopEnableEXT, elixir_vk_sysv_vkCmdSetAttachmentFeedbackLoopEnableEXT)
@@ -2987,9 +2915,9 @@ ELIXIR_VK_SIGNATURE(vkCmdSetRepresentativeFragmentTestEnableNV, elixir_vk_sysv_v
 ELIXIR_VK_SIGNATURE(vkCmdSetSampleLocationsEXT, elixir_vk_sysv_vkCmdSetSampleLocationsEXT)
 ELIXIR_VK_SIGNATURE(vkCmdSetSampleLocationsEnableEXT, elixir_vk_sysv_vkCmdSetSampleLocationsEnableEXT)
 ELIXIR_VK_SIGNATURE(vkCmdSetSampleMaskEXT, elixir_vk_sysv_vkCmdSetSampleMaskEXT)
-ELIXIR_VK_SIGNATURE(vkCmdSetScissor, elixir_vk_sysv_vkCmdSetScissor)
-ELIXIR_VK_SIGNATURE(vkCmdSetScissorWithCount, elixir_vk_sysv_vkCmdSetScissorWithCount)
-ELIXIR_VK_SIGNATURE(vkCmdSetScissorWithCountEXT, elixir_vk_sysv_vkCmdSetScissorWithCountEXT)
+ELIXIR_VK_SIGNATURE(vkCmdSetScissor, elixir_vk_intercept_vkCmdSetScissor)
+ELIXIR_VK_SIGNATURE(vkCmdSetScissorWithCount, elixir_vk_intercept_vkCmdSetScissorWithCount)
+ELIXIR_VK_SIGNATURE(vkCmdSetScissorWithCountEXT, elixir_vk_intercept_vkCmdSetScissorWithCountEXT)
 ELIXIR_VK_SIGNATURE(vkCmdSetShadingRateImageEnableNV, elixir_vk_sysv_vkCmdSetShadingRateImageEnableNV)
 ELIXIR_VK_SIGNATURE(vkCmdSetStencilCompareMask, elixir_vk_sysv_vkCmdSetStencilCompareMask)
 ELIXIR_VK_SIGNATURE(vkCmdSetStencilOp, elixir_vk_sysv_vkCmdSetStencilOp)
@@ -3000,13 +2928,13 @@ ELIXIR_VK_SIGNATURE(vkCmdSetStencilTestEnableEXT, elixir_vk_sysv_vkCmdSetStencil
 ELIXIR_VK_SIGNATURE(vkCmdSetStencilWriteMask, elixir_vk_sysv_vkCmdSetStencilWriteMask)
 ELIXIR_VK_SIGNATURE(vkCmdSetTessellationDomainOriginEXT, elixir_vk_sysv_vkCmdSetTessellationDomainOriginEXT)
 ELIXIR_VK_SIGNATURE(vkCmdSetVertexInputEXT, elixir_vk_sysv_vkCmdSetVertexInputEXT)
-ELIXIR_VK_SIGNATURE(vkCmdSetViewport, elixir_vk_sysv_vkCmdSetViewport)
+ELIXIR_VK_SIGNATURE(vkCmdSetViewport, elixir_vk_intercept_vkCmdSetViewport)
 ELIXIR_VK_SIGNATURE(vkCmdSetViewportShadingRatePaletteNV, elixir_vk_sysv_vkCmdSetViewportShadingRatePaletteNV)
 ELIXIR_VK_SIGNATURE(vkCmdSetViewportSwizzleNV, elixir_vk_sysv_vkCmdSetViewportSwizzleNV)
 ELIXIR_VK_SIGNATURE(vkCmdSetViewportWScalingEnableNV, elixir_vk_sysv_vkCmdSetViewportWScalingEnableNV)
 ELIXIR_VK_SIGNATURE(vkCmdSetViewportWScalingNV, elixir_vk_sysv_vkCmdSetViewportWScalingNV)
-ELIXIR_VK_SIGNATURE(vkCmdSetViewportWithCount, elixir_vk_sysv_vkCmdSetViewportWithCount)
-ELIXIR_VK_SIGNATURE(vkCmdSetViewportWithCountEXT, elixir_vk_sysv_vkCmdSetViewportWithCountEXT)
+ELIXIR_VK_SIGNATURE(vkCmdSetViewportWithCount, elixir_vk_intercept_vkCmdSetViewportWithCount)
+ELIXIR_VK_SIGNATURE(vkCmdSetViewportWithCountEXT, elixir_vk_intercept_vkCmdSetViewportWithCountEXT)
 ELIXIR_VK_SIGNATURE(vkCmdSubpassShadingHUAWEI, elixir_vk_sysv_vkCmdSubpassShadingHUAWEI)
 ELIXIR_VK_SIGNATURE(vkCmdTraceRaysIndirect2KHR, elixir_vk_sysv_vkCmdTraceRaysIndirect2KHR)
 ELIXIR_VK_SIGNATURE(vkCmdTraceRaysIndirectKHR, elixir_vk_sysv_vkCmdTraceRaysIndirectKHR)
@@ -3157,7 +3085,7 @@ ELIXIR_VK_SIGNATURE(vkDestroyShaderEXT, elixir_vk_sysv_vkDestroyShaderEXT)
 ELIXIR_VK_SIGNATURE(vkDestroyShaderInstrumentationARM, elixir_vk_sysv_vkDestroyShaderInstrumentationARM)
 ELIXIR_VK_SIGNATURE(vkDestroyShaderModule, elixir_vk_intercept_vkDestroyShaderModule)
 ELIXIR_VK_SIGNATURE(vkDestroySurfaceKHR, elixir_vk_intercept_vkDestroySurfaceKHR)
-ELIXIR_VK_SIGNATURE(vkDestroySwapchainKHR, elixir_vk_sysv_vkDestroySwapchainKHR)
+ELIXIR_VK_SIGNATURE(vkDestroySwapchainKHR, elixir_vk_intercept_vkDestroySwapchainKHR)
 ELIXIR_VK_SIGNATURE(vkDestroyTensorARM, elixir_vk_sysv_vkDestroyTensorARM)
 ELIXIR_VK_SIGNATURE(vkDestroyTensorViewARM, elixir_vk_sysv_vkDestroyTensorViewARM)
 ELIXIR_VK_SIGNATURE(vkDestroyValidationCacheEXT, elixir_vk_sysv_vkDestroyValidationCacheEXT)
@@ -3382,7 +3310,7 @@ ELIXIR_VK_SIGNATURE(vkGetShaderInstrumentationValuesARM, elixir_vk_sysv_vkGetSha
 ELIXIR_VK_SIGNATURE(vkGetShaderModuleCreateInfoIdentifierEXT, elixir_vk_sysv_vkGetShaderModuleCreateInfoIdentifierEXT)
 ELIXIR_VK_SIGNATURE(vkGetShaderModuleIdentifierEXT, elixir_vk_sysv_vkGetShaderModuleIdentifierEXT)
 ELIXIR_VK_SIGNATURE(vkGetSwapchainCounterEXT, elixir_vk_sysv_vkGetSwapchainCounterEXT)
-ELIXIR_VK_SIGNATURE(vkGetSwapchainImagesKHR, elixir_vk_sysv_vkGetSwapchainImagesKHR)
+ELIXIR_VK_SIGNATURE(vkGetSwapchainImagesKHR, elixir_vk_intercept_vkGetSwapchainImagesKHR)
 ELIXIR_VK_SIGNATURE(vkGetSwapchainStatusKHR, elixir_vk_sysv_vkGetSwapchainStatusKHR)
 ELIXIR_VK_SIGNATURE(vkGetSwapchainTimeDomainPropertiesEXT, elixir_vk_sysv_vkGetSwapchainTimeDomainPropertiesEXT)
 ELIXIR_VK_SIGNATURE(vkGetSwapchainTimingPropertiesEXT, elixir_vk_sysv_vkGetSwapchainTimingPropertiesEXT)
@@ -3543,16 +3471,16 @@ const CommandInfo kCommands[kCommandCount] = {
     {"vkCmdBindVertexBuffers2", ELIXIR_VK_PROC(elixir_vk_sysv_vkCmdBindVertexBuffers2), VK_API_VERSION_1_3, nullptr, CommandLevel::kDevice, kCommandCore | kCommandLibvulkanExport},
     {"vkCmdBindVertexBuffers2EXT", ELIXIR_VK_PROC(elixir_vk_sysv_vkCmdBindVertexBuffers2EXT), 0, "VK_EXT_extended_dynamic_state,VK_EXT_shader_object", CommandLevel::kDevice, kCommandAlias},
     {"vkCmdBindVertexBuffers3KHR", ELIXIR_VK_PROC(elixir_vk_sysv_vkCmdBindVertexBuffers3KHR), 0, "VK_KHR_device_address_commands", CommandLevel::kDevice, 0},
-    {"vkCmdBlitImage", ELIXIR_VK_PROC(elixir_vk_sysv_vkCmdBlitImage), VK_API_VERSION_1_0, nullptr, CommandLevel::kDevice, kCommandCore | kCommandLibvulkanExport},
-    {"vkCmdBlitImage2", ELIXIR_VK_PROC(elixir_vk_sysv_vkCmdBlitImage2), VK_API_VERSION_1_3, nullptr, CommandLevel::kDevice, kCommandCore | kCommandLibvulkanExport},
-    {"vkCmdBlitImage2KHR", ELIXIR_VK_PROC(elixir_vk_sysv_vkCmdBlitImage2KHR), 0, "VK_KHR_copy_commands2", CommandLevel::kDevice, kCommandAlias},
+    {"vkCmdBlitImage", ELIXIR_VK_PROC(elixir_vk_intercept_vkCmdBlitImage), VK_API_VERSION_1_0, nullptr, CommandLevel::kDevice, kCommandCore | kCommandIntercepted | kCommandLibvulkanExport},
+    {"vkCmdBlitImage2", ELIXIR_VK_PROC(elixir_vk_intercept_vkCmdBlitImage2), VK_API_VERSION_1_3, nullptr, CommandLevel::kDevice, kCommandCore | kCommandIntercepted | kCommandLibvulkanExport},
+    {"vkCmdBlitImage2KHR", ELIXIR_VK_PROC(elixir_vk_intercept_vkCmdBlitImage2KHR), 0, "VK_KHR_copy_commands2", CommandLevel::kDevice, kCommandIntercepted | kCommandAlias},
     {"vkCmdBuildAccelerationStructureNV", ELIXIR_VK_PROC(elixir_vk_sysv_vkCmdBuildAccelerationStructureNV), 0, "VK_NV_ray_tracing", CommandLevel::kDevice, 0},
     {"vkCmdBuildAccelerationStructuresIndirectKHR", ELIXIR_VK_PROC(elixir_vk_sysv_vkCmdBuildAccelerationStructuresIndirectKHR), 0, "VK_KHR_acceleration_structure", CommandLevel::kDevice, 0},
     {"vkCmdBuildAccelerationStructuresKHR", ELIXIR_VK_PROC(elixir_vk_sysv_vkCmdBuildAccelerationStructuresKHR), 0, "VK_KHR_acceleration_structure", CommandLevel::kDevice, 0},
     {"vkCmdBuildClusterAccelerationStructureIndirectNV", ELIXIR_VK_PROC(elixir_vk_sysv_vkCmdBuildClusterAccelerationStructureIndirectNV), 0, "VK_NV_cluster_acceleration_structure", CommandLevel::kDevice, 0},
     {"vkCmdBuildMicromapsEXT", ELIXIR_VK_PROC(elixir_vk_sysv_vkCmdBuildMicromapsEXT), 0, "VK_EXT_opacity_micromap", CommandLevel::kDevice, 0},
     {"vkCmdBuildPartitionedAccelerationStructuresNV", ELIXIR_VK_PROC(elixir_vk_sysv_vkCmdBuildPartitionedAccelerationStructuresNV), 0, "VK_NV_partitioned_acceleration_structure", CommandLevel::kDevice, 0},
-    {"vkCmdClearAttachments", ELIXIR_VK_PROC(elixir_vk_sysv_vkCmdClearAttachments), VK_API_VERSION_1_0, nullptr, CommandLevel::kDevice, kCommandCore | kCommandLibvulkanExport},
+    {"vkCmdClearAttachments", ELIXIR_VK_PROC(elixir_vk_intercept_vkCmdClearAttachments), VK_API_VERSION_1_0, nullptr, CommandLevel::kDevice, kCommandCore | kCommandIntercepted | kCommandLibvulkanExport},
     {"vkCmdClearColorImage", ELIXIR_VK_PROC(elixir_vk_sysv_vkCmdClearColorImage), VK_API_VERSION_1_0, nullptr, CommandLevel::kDevice, kCommandCore | kCommandLibvulkanExport},
     {"vkCmdClearDepthStencilImage", ELIXIR_VK_PROC(elixir_vk_sysv_vkCmdClearDepthStencilImage), VK_API_VERSION_1_0, nullptr, CommandLevel::kDevice, kCommandCore | kCommandLibvulkanExport},
     {"vkCmdControlVideoCodingKHR", ELIXIR_VK_PROC(elixir_vk_sysv_vkCmdControlVideoCodingKHR), 0, "VK_KHR_video_queue", CommandLevel::kDevice, 0},
@@ -3643,9 +3571,9 @@ const CommandInfo kCommands[kCommandCount] = {
     {"vkCmdEndPerTileExecutionQCOM", ELIXIR_VK_PROC(elixir_vk_sysv_vkCmdEndPerTileExecutionQCOM), 0, "VK_QCOM_tile_shading", CommandLevel::kDevice, 0},
     {"vkCmdEndQuery", ELIXIR_VK_PROC(elixir_vk_sysv_vkCmdEndQuery), VK_API_VERSION_1_0, nullptr, CommandLevel::kDevice, kCommandCore | kCommandLibvulkanExport},
     {"vkCmdEndQueryIndexedEXT", ELIXIR_VK_PROC(elixir_vk_sysv_vkCmdEndQueryIndexedEXT), 0, "VK_EXT_transform_feedback", CommandLevel::kDevice, 0},
-    {"vkCmdEndRenderPass", ELIXIR_VK_PROC(elixir_vk_sysv_vkCmdEndRenderPass), VK_API_VERSION_1_0, nullptr, CommandLevel::kDevice, kCommandCore | kCommandLibvulkanExport},
-    {"vkCmdEndRenderPass2", ELIXIR_VK_PROC(elixir_vk_sysv_vkCmdEndRenderPass2), VK_API_VERSION_1_2, nullptr, CommandLevel::kDevice, kCommandCore | kCommandLibvulkanExport},
-    {"vkCmdEndRenderPass2KHR", ELIXIR_VK_PROC(elixir_vk_sysv_vkCmdEndRenderPass2KHR), 0, "VK_KHR_create_renderpass2", CommandLevel::kDevice, kCommandAlias},
+    {"vkCmdEndRenderPass", ELIXIR_VK_PROC(elixir_vk_intercept_vkCmdEndRenderPass), VK_API_VERSION_1_0, nullptr, CommandLevel::kDevice, kCommandCore | kCommandIntercepted | kCommandLibvulkanExport},
+    {"vkCmdEndRenderPass2", ELIXIR_VK_PROC(elixir_vk_intercept_vkCmdEndRenderPass2), VK_API_VERSION_1_2, nullptr, CommandLevel::kDevice, kCommandCore | kCommandIntercepted | kCommandLibvulkanExport},
+    {"vkCmdEndRenderPass2KHR", ELIXIR_VK_PROC(elixir_vk_intercept_vkCmdEndRenderPass2KHR), 0, "VK_KHR_create_renderpass2", CommandLevel::kDevice, kCommandIntercepted | kCommandAlias},
     {"vkCmdEndRendering", ELIXIR_VK_PROC(elixir_vk_sysv_vkCmdEndRendering), VK_API_VERSION_1_3, nullptr, CommandLevel::kDevice, kCommandCore | kCommandLibvulkanExport},
     {"vkCmdEndRendering2EXT", ELIXIR_VK_PROC(elixir_vk_sysv_vkCmdEndRendering2EXT), 0, "VK_EXT_fragment_density_map_offset", CommandLevel::kDevice, kCommandAlias},
     {"vkCmdEndRendering2KHR", ELIXIR_VK_PROC(elixir_vk_sysv_vkCmdEndRendering2KHR), 0, "VK_KHR_maintenance10", CommandLevel::kDevice, 0},
@@ -3686,9 +3614,9 @@ const CommandInfo kCommands[kCommandCount] = {
     {"vkCmdResetEvent2", ELIXIR_VK_PROC(elixir_vk_sysv_vkCmdResetEvent2), VK_API_VERSION_1_3, nullptr, CommandLevel::kDevice, kCommandCore | kCommandLibvulkanExport},
     {"vkCmdResetEvent2KHR", ELIXIR_VK_PROC(elixir_vk_sysv_vkCmdResetEvent2KHR), 0, "VK_KHR_synchronization2", CommandLevel::kDevice, kCommandAlias},
     {"vkCmdResetQueryPool", ELIXIR_VK_PROC(elixir_vk_sysv_vkCmdResetQueryPool), VK_API_VERSION_1_0, nullptr, CommandLevel::kDevice, kCommandCore | kCommandLibvulkanExport},
-    {"vkCmdResolveImage", ELIXIR_VK_PROC(elixir_vk_sysv_vkCmdResolveImage), VK_API_VERSION_1_0, nullptr, CommandLevel::kDevice, kCommandCore | kCommandLibvulkanExport},
-    {"vkCmdResolveImage2", ELIXIR_VK_PROC(elixir_vk_sysv_vkCmdResolveImage2), VK_API_VERSION_1_3, nullptr, CommandLevel::kDevice, kCommandCore | kCommandLibvulkanExport},
-    {"vkCmdResolveImage2KHR", ELIXIR_VK_PROC(elixir_vk_sysv_vkCmdResolveImage2KHR), 0, "VK_KHR_copy_commands2", CommandLevel::kDevice, kCommandAlias},
+    {"vkCmdResolveImage", ELIXIR_VK_PROC(elixir_vk_intercept_vkCmdResolveImage), VK_API_VERSION_1_0, nullptr, CommandLevel::kDevice, kCommandCore | kCommandIntercepted | kCommandLibvulkanExport},
+    {"vkCmdResolveImage2", ELIXIR_VK_PROC(elixir_vk_intercept_vkCmdResolveImage2), VK_API_VERSION_1_3, nullptr, CommandLevel::kDevice, kCommandCore | kCommandIntercepted | kCommandLibvulkanExport},
+    {"vkCmdResolveImage2KHR", ELIXIR_VK_PROC(elixir_vk_intercept_vkCmdResolveImage2KHR), 0, "VK_KHR_copy_commands2", CommandLevel::kDevice, kCommandIntercepted | kCommandAlias},
     {"vkCmdSetAlphaToCoverageEnableEXT", ELIXIR_VK_PROC(elixir_vk_sysv_vkCmdSetAlphaToCoverageEnableEXT), 0, "VK_EXT_extended_dynamic_state3,VK_EXT_shader_object", CommandLevel::kDevice, 0},
     {"vkCmdSetAlphaToOneEnableEXT", ELIXIR_VK_PROC(elixir_vk_sysv_vkCmdSetAlphaToOneEnableEXT), 0, "VK_EXT_extended_dynamic_state3,VK_EXT_shader_object", CommandLevel::kDevice, 0},
     {"vkCmdSetAttachmentFeedbackLoopEnableEXT", ELIXIR_VK_PROC(elixir_vk_sysv_vkCmdSetAttachmentFeedbackLoopEnableEXT), 0, "VK_EXT_attachment_feedback_loop_dynamic_state", CommandLevel::kDevice, 0},
@@ -3777,9 +3705,9 @@ const CommandInfo kCommands[kCommandCount] = {
     {"vkCmdSetSampleLocationsEXT", ELIXIR_VK_PROC(elixir_vk_sysv_vkCmdSetSampleLocationsEXT), 0, "VK_EXT_sample_locations", CommandLevel::kDevice, 0},
     {"vkCmdSetSampleLocationsEnableEXT", ELIXIR_VK_PROC(elixir_vk_sysv_vkCmdSetSampleLocationsEnableEXT), 0, "VK_EXT_extended_dynamic_state3,VK_EXT_shader_object", CommandLevel::kDevice, 0},
     {"vkCmdSetSampleMaskEXT", ELIXIR_VK_PROC(elixir_vk_sysv_vkCmdSetSampleMaskEXT), 0, "VK_EXT_extended_dynamic_state3,VK_EXT_shader_object", CommandLevel::kDevice, 0},
-    {"vkCmdSetScissor", ELIXIR_VK_PROC(elixir_vk_sysv_vkCmdSetScissor), VK_API_VERSION_1_0, nullptr, CommandLevel::kDevice, kCommandCore | kCommandLibvulkanExport},
-    {"vkCmdSetScissorWithCount", ELIXIR_VK_PROC(elixir_vk_sysv_vkCmdSetScissorWithCount), VK_API_VERSION_1_3, nullptr, CommandLevel::kDevice, kCommandCore | kCommandLibvulkanExport},
-    {"vkCmdSetScissorWithCountEXT", ELIXIR_VK_PROC(elixir_vk_sysv_vkCmdSetScissorWithCountEXT), 0, "VK_EXT_extended_dynamic_state,VK_EXT_shader_object", CommandLevel::kDevice, kCommandAlias},
+    {"vkCmdSetScissor", ELIXIR_VK_PROC(elixir_vk_intercept_vkCmdSetScissor), VK_API_VERSION_1_0, nullptr, CommandLevel::kDevice, kCommandCore | kCommandIntercepted | kCommandLibvulkanExport},
+    {"vkCmdSetScissorWithCount", ELIXIR_VK_PROC(elixir_vk_intercept_vkCmdSetScissorWithCount), VK_API_VERSION_1_3, nullptr, CommandLevel::kDevice, kCommandCore | kCommandIntercepted | kCommandLibvulkanExport},
+    {"vkCmdSetScissorWithCountEXT", ELIXIR_VK_PROC(elixir_vk_intercept_vkCmdSetScissorWithCountEXT), 0, "VK_EXT_extended_dynamic_state,VK_EXT_shader_object", CommandLevel::kDevice, kCommandIntercepted | kCommandAlias},
     {"vkCmdSetShadingRateImageEnableNV", ELIXIR_VK_PROC(elixir_vk_sysv_vkCmdSetShadingRateImageEnableNV), 0, "VK_EXT_extended_dynamic_state3,VK_EXT_shader_object", CommandLevel::kDevice, 0},
     {"vkCmdSetStencilCompareMask", ELIXIR_VK_PROC(elixir_vk_sysv_vkCmdSetStencilCompareMask), VK_API_VERSION_1_0, nullptr, CommandLevel::kDevice, kCommandCore | kCommandLibvulkanExport},
     {"vkCmdSetStencilOp", ELIXIR_VK_PROC(elixir_vk_sysv_vkCmdSetStencilOp), VK_API_VERSION_1_3, nullptr, CommandLevel::kDevice, kCommandCore | kCommandLibvulkanExport},
@@ -3790,13 +3718,13 @@ const CommandInfo kCommands[kCommandCount] = {
     {"vkCmdSetStencilWriteMask", ELIXIR_VK_PROC(elixir_vk_sysv_vkCmdSetStencilWriteMask), VK_API_VERSION_1_0, nullptr, CommandLevel::kDevice, kCommandCore | kCommandLibvulkanExport},
     {"vkCmdSetTessellationDomainOriginEXT", ELIXIR_VK_PROC(elixir_vk_sysv_vkCmdSetTessellationDomainOriginEXT), 0, "VK_EXT_extended_dynamic_state3,VK_EXT_shader_object", CommandLevel::kDevice, 0},
     {"vkCmdSetVertexInputEXT", ELIXIR_VK_PROC(elixir_vk_sysv_vkCmdSetVertexInputEXT), 0, "VK_EXT_vertex_input_dynamic_state,VK_EXT_shader_object", CommandLevel::kDevice, 0},
-    {"vkCmdSetViewport", ELIXIR_VK_PROC(elixir_vk_sysv_vkCmdSetViewport), VK_API_VERSION_1_0, nullptr, CommandLevel::kDevice, kCommandCore | kCommandLibvulkanExport},
+    {"vkCmdSetViewport", ELIXIR_VK_PROC(elixir_vk_intercept_vkCmdSetViewport), VK_API_VERSION_1_0, nullptr, CommandLevel::kDevice, kCommandCore | kCommandIntercepted | kCommandLibvulkanExport},
     {"vkCmdSetViewportShadingRatePaletteNV", ELIXIR_VK_PROC(elixir_vk_sysv_vkCmdSetViewportShadingRatePaletteNV), 0, "VK_NV_shading_rate_image", CommandLevel::kDevice, 0},
     {"vkCmdSetViewportSwizzleNV", ELIXIR_VK_PROC(elixir_vk_sysv_vkCmdSetViewportSwizzleNV), 0, "VK_EXT_extended_dynamic_state3,VK_EXT_shader_object", CommandLevel::kDevice, 0},
     {"vkCmdSetViewportWScalingEnableNV", ELIXIR_VK_PROC(elixir_vk_sysv_vkCmdSetViewportWScalingEnableNV), 0, "VK_EXT_extended_dynamic_state3,VK_EXT_shader_object", CommandLevel::kDevice, 0},
     {"vkCmdSetViewportWScalingNV", ELIXIR_VK_PROC(elixir_vk_sysv_vkCmdSetViewportWScalingNV), 0, "VK_NV_clip_space_w_scaling", CommandLevel::kDevice, 0},
-    {"vkCmdSetViewportWithCount", ELIXIR_VK_PROC(elixir_vk_sysv_vkCmdSetViewportWithCount), VK_API_VERSION_1_3, nullptr, CommandLevel::kDevice, kCommandCore | kCommandLibvulkanExport},
-    {"vkCmdSetViewportWithCountEXT", ELIXIR_VK_PROC(elixir_vk_sysv_vkCmdSetViewportWithCountEXT), 0, "VK_EXT_extended_dynamic_state,VK_EXT_shader_object", CommandLevel::kDevice, kCommandAlias},
+    {"vkCmdSetViewportWithCount", ELIXIR_VK_PROC(elixir_vk_intercept_vkCmdSetViewportWithCount), VK_API_VERSION_1_3, nullptr, CommandLevel::kDevice, kCommandCore | kCommandIntercepted | kCommandLibvulkanExport},
+    {"vkCmdSetViewportWithCountEXT", ELIXIR_VK_PROC(elixir_vk_intercept_vkCmdSetViewportWithCountEXT), 0, "VK_EXT_extended_dynamic_state,VK_EXT_shader_object", CommandLevel::kDevice, kCommandIntercepted | kCommandAlias},
     {"vkCmdSubpassShadingHUAWEI", ELIXIR_VK_PROC(elixir_vk_sysv_vkCmdSubpassShadingHUAWEI), 0, "VK_HUAWEI_subpass_shading", CommandLevel::kDevice, 0},
     {"vkCmdTraceRaysIndirect2KHR", ELIXIR_VK_PROC(elixir_vk_sysv_vkCmdTraceRaysIndirect2KHR), 0, "VK_KHR_ray_tracing_maintenance1", CommandLevel::kDevice, 0},
     {"vkCmdTraceRaysIndirectKHR", ELIXIR_VK_PROC(elixir_vk_sysv_vkCmdTraceRaysIndirectKHR), 0, "VK_KHR_ray_tracing_pipeline", CommandLevel::kDevice, 0},
@@ -3948,7 +3876,7 @@ const CommandInfo kCommands[kCommandCount] = {
     {"vkDestroyShaderInstrumentationARM", ELIXIR_VK_PROC(elixir_vk_sysv_vkDestroyShaderInstrumentationARM), 0, "VK_ARM_shader_instrumentation", CommandLevel::kDevice, 0},
     {"vkDestroyShaderModule", ELIXIR_VK_PROC(elixir_vk_intercept_vkDestroyShaderModule), VK_API_VERSION_1_0, nullptr, CommandLevel::kDevice, kCommandCore | kCommandIntercepted | kCommandLibvulkanExport},
     {"vkDestroySurfaceKHR", ELIXIR_VK_PROC(elixir_vk_intercept_vkDestroySurfaceKHR), 0, "VK_KHR_surface", CommandLevel::kInstance, kCommandIntercepted | kCommandLibvulkanExport},
-    {"vkDestroySwapchainKHR", ELIXIR_VK_PROC(elixir_vk_sysv_vkDestroySwapchainKHR), 0, "VK_KHR_swapchain", CommandLevel::kDevice, kCommandLibvulkanExport},
+    {"vkDestroySwapchainKHR", ELIXIR_VK_PROC(elixir_vk_intercept_vkDestroySwapchainKHR), 0, "VK_KHR_swapchain", CommandLevel::kDevice, kCommandIntercepted | kCommandLibvulkanExport},
     {"vkDestroyTensorARM", ELIXIR_VK_PROC(elixir_vk_sysv_vkDestroyTensorARM), 0, "VK_ARM_tensors", CommandLevel::kDevice, 0},
     {"vkDestroyTensorViewARM", ELIXIR_VK_PROC(elixir_vk_sysv_vkDestroyTensorViewARM), 0, "VK_ARM_tensors", CommandLevel::kDevice, 0},
     {"vkDestroyValidationCacheEXT", ELIXIR_VK_PROC(elixir_vk_sysv_vkDestroyValidationCacheEXT), 0, "VK_EXT_validation_cache", CommandLevel::kDevice, 0},
@@ -4181,7 +4109,7 @@ const CommandInfo kCommands[kCommandCount] = {
     {"vkGetShaderModuleCreateInfoIdentifierEXT", ELIXIR_VK_PROC(elixir_vk_sysv_vkGetShaderModuleCreateInfoIdentifierEXT), 0, "VK_EXT_shader_module_identifier", CommandLevel::kDevice, 0},
     {"vkGetShaderModuleIdentifierEXT", ELIXIR_VK_PROC(elixir_vk_sysv_vkGetShaderModuleIdentifierEXT), 0, "VK_EXT_shader_module_identifier", CommandLevel::kDevice, 0},
     {"vkGetSwapchainCounterEXT", ELIXIR_VK_PROC(elixir_vk_sysv_vkGetSwapchainCounterEXT), 0, "VK_EXT_display_control", CommandLevel::kDevice, 0},
-    {"vkGetSwapchainImagesKHR", ELIXIR_VK_PROC(elixir_vk_sysv_vkGetSwapchainImagesKHR), 0, "VK_KHR_swapchain", CommandLevel::kDevice, kCommandLibvulkanExport},
+    {"vkGetSwapchainImagesKHR", ELIXIR_VK_PROC(elixir_vk_intercept_vkGetSwapchainImagesKHR), 0, "VK_KHR_swapchain", CommandLevel::kDevice, kCommandIntercepted | kCommandLibvulkanExport},
     {"vkGetSwapchainStatusKHR", ELIXIR_VK_PROC(elixir_vk_sysv_vkGetSwapchainStatusKHR), 0, "VK_KHR_shared_presentable_image", CommandLevel::kDevice, 0},
     {"vkGetSwapchainTimeDomainPropertiesEXT", ELIXIR_VK_PROC(elixir_vk_sysv_vkGetSwapchainTimeDomainPropertiesEXT), 0, "VK_EXT_present_timing", CommandLevel::kDevice, 0},
     {"vkGetSwapchainTimingPropertiesEXT", ELIXIR_VK_PROC(elixir_vk_sysv_vkGetSwapchainTimingPropertiesEXT), 0, "VK_EXT_present_timing", CommandLevel::kDevice, 0},

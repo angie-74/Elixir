@@ -82,7 +82,7 @@ struct SceneAir {
 
 void FillWeatherValues(WeatherKind kind, const WeatherView& view, double seconds, std::uint32_t width,
                        std::uint32_t height, const ShaderLook& look, const SceneLight& light, const SceneAir& air,
-                       unsigned char values[kWeatherBytes]);
+                       unsigned char values[kWeatherBytes], float enlarged = 0.0f);
 
 }
 

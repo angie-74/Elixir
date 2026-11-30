@@ -19,6 +19,7 @@ add_library(elixir_vulkan STATIC
   "${ELIXIR_VULKAN_SRC}/post_chain.cc"
   "${ELIXIR_VULKAN_SRC}/sky_maps.cc"
   "${ELIXIR_VULKAN_SRC}/sky_shaders.cc"
+  "${ELIXIR_VULKAN_SRC}/window_size_pass.cc"
 )
 elixir_target(elixir_vulkan)
 add_library(elixir_etc2 STATIC
@@ -50,7 +51,8 @@ if(BUILD_TESTING)
     "${ELIXIR_VULKAN_TESTS}/vulkan_present_scaling_test.cc"
     "${ELIXIR_VULKAN_TESTS}/vulkan_sky_shaders_test.cc"
     "${ELIXIR_VULKAN_TESTS}/vulkan_last_pass_test.cc"
-    "${ELIXIR_VULKAN_TESTS}/vulkan_weather_test.cc")
+    "${ELIXIR_VULKAN_TESTS}/vulkan_weather_test.cc"
+    "${ELIXIR_VULKAN_TESTS}/vulkan_window_size_pass_test.cc")
   target_link_libraries(elixir_vulkan_unit_test PRIVATE elixir_vulkan)
 
   elixir_gtest(elixir_sky_render_test

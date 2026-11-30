@@ -101,6 +101,14 @@ void ScaleSurfaceCapabilities(const RenderScale& render_scale, VkSurfaceCapabili
   capabilities->maxImageExtent.height = std::max(capabilities->maxImageExtent.height, current.height);
 }
 
+void NudgeSurfaceCapabilities(VkSurfaceCapabilitiesKHR* capabilities) {
+  if (capabilities == nullptr) return;
+  VkExtent2D& current = capabilities->currentExtent;
+  if (current.width == UINT32_MAX || current.height == UINT32_MAX || current.width == 0 || current.height < 2) return;
+  current.height -= 1;
+  capabilities->minImageExtent.height = std::min(capabilities->minImageExtent.height, current.height);
+}
+
 bool NeedsStretch(const VkExtent2D& image, const VkExtent2D& current) {
   if (current.width == UINT32_MAX || current.height == UINT32_MAX) return false;
   if (current.width == 0 || current.height == 0 || image.width == 0 || image.height == 0) return false;

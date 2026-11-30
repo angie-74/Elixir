@@ -40,6 +40,7 @@ VkResult QueryPresentScaling(PFN_vkGetPhysicalDeviceSurfaceCapabilities2KHR quer
 bool NeedsStretch(const VkExtent2D& image, const VkExtent2D& current);
 
 void ScaleSurfaceCapabilities(const RenderScale& render_scale, VkSurfaceCapabilitiesKHR* capabilities);
+void NudgeSurfaceCapabilities(VkSurfaceCapabilitiesKHR* capabilities);
 
 }
 

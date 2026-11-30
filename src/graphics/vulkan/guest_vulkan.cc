@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "graphics/render_scale.h"
+#include "graphics/vulkan/window_size_pass.h"
 #include "graphics/vulkan/device_order.h"
 #include "graphics/vulkan/etc2_emulation.h"
 #include "graphics/vulkan/extension_policy.h"
@@ -241,6 +242,7 @@ void ScaleSurfaceCapabilitiesForGuest(VkSurfaceKHR surface, VkSurfaceCapabilitie
   if (capabilities == nullptr || !PresentStretchWanted()) return;
   if (PresentStretchState() == PresentStretch::kUnsupported) return;
   ScaleSurfaceCapabilities(SurfaceRenderScale(surface), capabilities);
+  if (WindowSizeSurfaceIsStale(surface)) NudgeSurfaceCapabilities(capabilities);
 }
 
 void PublishLocked(State& state, std::size_t index) {
@@ -1443,37 +1445,64 @@ ELIXIR_SYSV VkResult elixir_vk_intercept_vkCreateSwapchainKHR(VkDevice device,
       Log("vkCreateSwapchainKHR: the surface's scaling query failed (%d)", static_cast<int>(queried));
     }
   }
-  if (stretched) {
-    scaling.sType = VK_STRUCTURE_TYPE_SWAPCHAIN_PRESENT_SCALING_CREATE_INFO_KHR;
-    scaling.pNext = host_info.pNext;
-    scaling.scalingBehavior = VK_PRESENT_SCALING_STRETCH_BIT_KHR;
-    host_info.pNext = &scaling;
-  }
+  const void* const guest_chain = host_info.pNext;
+  const VkExtent2D guest_extent = host_info.imageExtent;
   VkSurfaceFullScreenExclusiveInfoEXT exclusive{};
   const bool composed =
       exclusive_fullscreen_control &&
-      vk::FindInChain(host_info.pNext, VK_STRUCTURE_TYPE_SURFACE_FULL_SCREEN_EXCLUSIVE_INFO_EXT) == nullptr;
-  if (composed) {
-    exclusive.sType = VK_STRUCTURE_TYPE_SURFACE_FULL_SCREEN_EXCLUSIVE_INFO_EXT;
-    exclusive.pNext = const_cast<void*>(host_info.pNext);
-    exclusive.fullScreenExclusive = VK_FULL_SCREEN_EXCLUSIVE_DISALLOWED_EXT;
-    host_info.pNext = &exclusive;
-  }
-  VkResult created = create(device, &host_info, nullptr, pSwapchain);
-  if (created != VK_SUCCESS && stretched) {
-    Log("vkCreateSwapchainKHR: the driver refused a stretched %ux%u swapchain (%d); creating it without stretching",
-        host_info.imageExtent.width, host_info.imageExtent.height, static_cast<int>(created));
-    vk::NotePresentStretchRefused();
-    stretched = false;
-    if (composed) {
-      exclusive.pNext = const_cast<void*>(scaling.pNext);
-    } else {
-      host_info.pNext = scaling.pNext;
+      vk::FindInChain(guest_chain, VK_STRUCTURE_TYPE_SURFACE_FULL_SCREEN_EXCLUSIVE_INFO_EXT) == nullptr;
+  const auto chain = [&](bool with_stretch) {
+    const void* next = guest_chain;
+    if (with_stretch) {
+      scaling.sType = VK_STRUCTURE_TYPE_SWAPCHAIN_PRESENT_SCALING_CREATE_INFO_KHR;
+      scaling.pNext = next;
+      scaling.scalingBehavior = VK_PRESENT_SCALING_STRETCH_BIT_KHR;
+      next = &scaling;
     }
+    if (composed) {
+      exclusive.sType = VK_STRUCTURE_TYPE_SURFACE_FULL_SCREEN_EXCLUSIVE_INFO_EXT;
+      exclusive.pNext = const_cast<void*>(next);
+      exclusive.fullScreenExclusive = VK_FULL_SCREEN_EXCLUSIVE_DISALLOWED_EXT;
+      next = &exclusive;
+    }
+    host_info.pNext = next;
+  };
+  bool enlarged = stretched && vk::WindowSizePassUsable() && vk::SurfaceRenderScale(host_info.surface).smaller();
+  VkResult created = VK_ERROR_INITIALIZATION_FAILED;
+  if (enlarged) {
+    host_info.imageExtent = window_extent;
+    chain(false);
     created = create(device, &host_info, nullptr, pSwapchain);
+    if (created != VK_SUCCESS) {
+      Log("vkCreateSwapchainKHR: the driver refused a %ux%u swapchain of the window's size (%d); the game's own "
+          "%ux%u is stretched instead",
+          window_extent.width, window_extent.height, static_cast<int>(created), guest_extent.width,
+          guest_extent.height);
+      enlarged = false;
+      host_info.imageExtent = guest_extent;
+    }
   }
-  char stretch_note[64] = "";
-  if (stretched) {
+  if (!enlarged) {
+    chain(stretched);
+    created = create(device, &host_info, nullptr, pSwapchain);
+    if (created != VK_SUCCESS && stretched) {
+      Log("vkCreateSwapchainKHR: the driver refused a stretched %ux%u swapchain (%d); creating it without stretching",
+          host_info.imageExtent.width, host_info.imageExtent.height, static_cast<int>(created));
+      vk::NotePresentStretchRefused();
+      stretched = false;
+      chain(false);
+      created = create(device, &host_info, nullptr, pSwapchain);
+    }
+  }
+  if (created == VK_SUCCESS && enlarged && pSwapchain != nullptr) {
+    vk::RememberWindowSizeSwapchain(*pSwapchain, host_info.surface, vk::WindowSizeScale{guest_extent, window_extent});
+  }
+  char stretch_note[160] = "";
+  if (enlarged) {
+    std::snprintf(stretch_note, sizeof(stretch_note),
+                  ", the window's size: Roblox draws %ux%u (usage 0x%x) and its last step is drawn larger",
+                  guest_extent.width, guest_extent.height, static_cast<unsigned>(host_info.imageUsage));
+  } else if (stretched) {
     std::snprintf(stretch_note, sizeof(stretch_note), ", stretched to the window's %ux%u", window_extent.width,
                   window_extent.height);
   }
@@ -1515,6 +1544,9 @@ ELIXIR_SYSV VkResult elixir_vk_intercept_vkQueuePresentKHR(VkQueue queue,
   {
     const vk::CallTimer timer(vk::kTimedPresent);
     result = present(queue, pPresentInfo);
+  }
+  if (vk::WindowSizePassActive() && pPresentInfo != nullptr && pPresentInfo->pSwapchains != nullptr) {
+    for (uint32_t i = 0; i < pPresentInfo->swapchainCount; ++i) vk::NoteWindowSizePresent(pPresentInfo->pSwapchains[i]);
   }
   const elixir::vulkan::PresentHook hook = g_present_hook.load(std::memory_order_acquire);
   if (pPresentInfo != nullptr && pPresentInfo->pResults != nullptr) {
@@ -1686,7 +1718,10 @@ ELIXIR_SYSV VkResult elixir_vk_intercept_vkCreateImageView(VkDevice device, cons
     return etc2->CreateImageView(device, pCreateInfo, nullptr, pView);
   }
   const VkResult result = ELIXIR_VK_HOST(vkCreateImageView)(device, pCreateInfo, nullptr, pView);
-  if (result == VK_SUCCESS && pCreateInfo != nullptr && pView != nullptr) vk::RememberSkyView(*pView, *pCreateInfo);
+  if (result == VK_SUCCESS && pCreateInfo != nullptr && pView != nullptr) {
+    vk::RememberSkyView(*pView, *pCreateInfo);
+    vk::RememberWindowSizeView(*pView, *pCreateInfo);
+  }
   return result;
 }
 
@@ -1808,6 +1843,7 @@ ELIXIR_SYSV void elixir_vk_intercept_vkDestroyBuffer(VkDevice device, VkBuffer b
 ELIXIR_SYSV void elixir_vk_intercept_vkCmdCopyBufferToImage(VkCommandBuffer commandBuffer, VkBuffer srcBuffer,
                                                             VkImage dstImage, VkImageLayout dstImageLayout,
                                                             uint32_t regionCount, const VkBufferImageCopy* pRegions) {
+  vk::NoteWindowSizeTransfer(dstImage, "copies into");
   vk::VulkanEtc2Emulation* etc2 = vk::ActiveEtc2();
   if (etc2 != nullptr &&
       etc2->CmdCopyBufferToImage(commandBuffer, srcBuffer, dstImage, dstImageLayout, regionCount, pRegions)) {
@@ -1818,6 +1854,7 @@ ELIXIR_SYSV void elixir_vk_intercept_vkCmdCopyBufferToImage(VkCommandBuffer comm
 
 ELIXIR_SYSV void elixir_vk_intercept_vkCmdCopyBufferToImage2(VkCommandBuffer commandBuffer,
                                                              const VkCopyBufferToImageInfo2* pCopyBufferToImageInfo) {
+  if (pCopyBufferToImageInfo != nullptr) vk::NoteWindowSizeTransfer(pCopyBufferToImageInfo->dstImage, "copies into");
   vk::VulkanEtc2Emulation* etc2 = vk::ActiveEtc2();
   if (etc2 != nullptr && etc2->CmdCopyBufferToImage2(commandBuffer, pCopyBufferToImageInfo)) return;
   ELIXIR_VK_HOST(vkCmdCopyBufferToImage2)(commandBuffer, pCopyBufferToImageInfo);
@@ -1825,6 +1862,7 @@ ELIXIR_SYSV void elixir_vk_intercept_vkCmdCopyBufferToImage2(VkCommandBuffer com
 
 ELIXIR_SYSV void elixir_vk_intercept_vkCmdCopyBufferToImage2KHR(
     VkCommandBuffer commandBuffer, const VkCopyBufferToImageInfo2* pCopyBufferToImageInfo) {
+  if (pCopyBufferToImageInfo != nullptr) vk::NoteWindowSizeTransfer(pCopyBufferToImageInfo->dstImage, "copies into");
   vk::VulkanEtc2Emulation* etc2 = vk::ActiveEtc2();
   if (etc2 != nullptr && etc2->CmdCopyBufferToImage2(commandBuffer, pCopyBufferToImageInfo)) return;
   ELIXIR_VK_HOST(vkCmdCopyBufferToImage2KHR)(commandBuffer, pCopyBufferToImageInfo);
@@ -1834,6 +1872,8 @@ ELIXIR_SYSV void elixir_vk_intercept_vkCmdCopyImage(VkCommandBuffer commandBuffe
                                                     VkImageLayout srcImageLayout, VkImage dstImage,
                                                     VkImageLayout dstImageLayout, uint32_t regionCount,
                                                     const VkImageCopy* pRegions) {
+  vk::NoteWindowSizeTransfer(srcImage, "copies from");
+  vk::NoteWindowSizeTransfer(dstImage, "copies into");
   vk::VulkanEtc2Emulation* etc2 = vk::ActiveEtc2();
   if (etc2 != nullptr && etc2->CmdCopyImage(commandBuffer, srcImage, srcImageLayout, dstImage, dstImageLayout,
                                          regionCount, pRegions)) {
@@ -1845,6 +1885,10 @@ ELIXIR_SYSV void elixir_vk_intercept_vkCmdCopyImage(VkCommandBuffer commandBuffe
 
 ELIXIR_SYSV void elixir_vk_intercept_vkCmdCopyImage2(VkCommandBuffer commandBuffer,
                                                      const VkCopyImageInfo2* pCopyImageInfo) {
+  if (pCopyImageInfo != nullptr) {
+    vk::NoteWindowSizeTransfer(pCopyImageInfo->srcImage, "copies from");
+    vk::NoteWindowSizeTransfer(pCopyImageInfo->dstImage, "copies into");
+  }
   vk::VulkanEtc2Emulation* etc2 = vk::ActiveEtc2();
   if (etc2 != nullptr && etc2->CmdCopyImage2(commandBuffer, pCopyImageInfo)) return;
   ELIXIR_VK_HOST(vkCmdCopyImage2)(commandBuffer, pCopyImageInfo);
@@ -1852,6 +1896,10 @@ ELIXIR_SYSV void elixir_vk_intercept_vkCmdCopyImage2(VkCommandBuffer commandBuff
 
 ELIXIR_SYSV void elixir_vk_intercept_vkCmdCopyImage2KHR(VkCommandBuffer commandBuffer,
                                                         const VkCopyImageInfo2* pCopyImageInfo) {
+  if (pCopyImageInfo != nullptr) {
+    vk::NoteWindowSizeTransfer(pCopyImageInfo->srcImage, "copies from");
+    vk::NoteWindowSizeTransfer(pCopyImageInfo->dstImage, "copies into");
+  }
   vk::VulkanEtc2Emulation* etc2 = vk::ActiveEtc2();
   if (etc2 != nullptr && etc2->CmdCopyImage2(commandBuffer, pCopyImageInfo)) return;
   ELIXIR_VK_HOST(vkCmdCopyImage2KHR)(commandBuffer, pCopyImageInfo);
@@ -1860,6 +1908,7 @@ ELIXIR_SYSV void elixir_vk_intercept_vkCmdCopyImage2KHR(VkCommandBuffer commandB
 ELIXIR_SYSV void elixir_vk_intercept_vkCmdCopyImageToBuffer(VkCommandBuffer commandBuffer, VkImage srcImage,
                                                             VkImageLayout srcImageLayout, VkBuffer dstBuffer,
                                                             uint32_t regionCount, const VkBufferImageCopy* pRegions) {
+  vk::NoteWindowSizeTransfer(srcImage, "copies from");
   vk::VulkanEtc2Emulation* etc2 = vk::ActiveEtc2();
   if (etc2 != nullptr && etc2->DropImageToBufferCopy(srcImage)) return;
   ELIXIR_VK_HOST(vkCmdCopyImageToBuffer)(commandBuffer, srcImage, srcImageLayout, dstBuffer, regionCount, pRegions);
@@ -1867,6 +1916,7 @@ ELIXIR_SYSV void elixir_vk_intercept_vkCmdCopyImageToBuffer(VkCommandBuffer comm
 
 ELIXIR_SYSV void elixir_vk_intercept_vkCmdCopyImageToBuffer2(VkCommandBuffer commandBuffer,
                                                              const VkCopyImageToBufferInfo2* pCopyImageToBufferInfo) {
+  if (pCopyImageToBufferInfo != nullptr) vk::NoteWindowSizeTransfer(pCopyImageToBufferInfo->srcImage, "copies from");
   vk::VulkanEtc2Emulation* etc2 = vk::ActiveEtc2();
   if (etc2 != nullptr && pCopyImageToBufferInfo != nullptr &&
       etc2->DropImageToBufferCopy(pCopyImageToBufferInfo->srcImage)) {
@@ -1877,6 +1927,7 @@ ELIXIR_SYSV void elixir_vk_intercept_vkCmdCopyImageToBuffer2(VkCommandBuffer com
 
 ELIXIR_SYSV void elixir_vk_intercept_vkCmdCopyImageToBuffer2KHR(
     VkCommandBuffer commandBuffer, const VkCopyImageToBufferInfo2* pCopyImageToBufferInfo) {
+  if (pCopyImageToBufferInfo != nullptr) vk::NoteWindowSizeTransfer(pCopyImageToBufferInfo->srcImage, "copies from");
   vk::VulkanEtc2Emulation* etc2 = vk::ActiveEtc2();
   if (etc2 != nullptr && pCopyImageToBufferInfo != nullptr &&
       etc2->DropImageToBufferCopy(pCopyImageToBufferInfo->srcImage)) {
@@ -1889,6 +1940,7 @@ ELIXIR_SYSV void elixir_vk_intercept_vkCmdExecuteCommands(VkCommandBuffer comman
                                                           const VkCommandBuffer* pCommandBuffers) {
   vk::VulkanEtc2Emulation* etc2 = vk::ActiveEtc2();
   if (etc2 != nullptr) etc2->CmdExecuteCommands(commandBuffer, commandBufferCount, pCommandBuffers);
+  vk::NoteWindowSizeExecute(commandBuffer);
   ELIXIR_VK_HOST(vkCmdExecuteCommands)(commandBuffer, commandBufferCount, pCommandBuffers);
 }
 
@@ -1914,6 +1966,7 @@ ELIXIR_SYSV void elixir_vk_intercept_vkFreeCommandBuffers(VkDevice device, VkCom
   if (etc2 != nullptr) etc2->FreeCommandBuffers(commandBufferCount, pCommandBuffers);
   for (uint32_t i = 0; pCommandBuffers != nullptr && i < commandBufferCount; ++i) {
     vk::ForgetSkyCommands(pCommandBuffers[i]);
+    vk::ForgetWindowSizeCommands(pCommandBuffers[i]);
   }
   ELIXIR_VK_HOST(vkFreeCommandBuffers)(device, commandPool, commandBufferCount, pCommandBuffers);
 }
@@ -1937,6 +1990,7 @@ ELIXIR_SYSV VkResult elixir_vk_intercept_vkBeginCommandBuffer(VkCommandBuffer co
   vk::VulkanEtc2Emulation* etc2 = vk::ActiveEtc2();
   if (etc2 != nullptr) etc2->ReleaseCommandBuffer(commandBuffer);
   vk::ForgetSkyCommands(commandBuffer);
+  vk::ForgetWindowSizeCommands(commandBuffer);
   return ELIXIR_VK_HOST(vkBeginCommandBuffer)(commandBuffer, pBeginInfo);
 }
 
@@ -1945,6 +1999,7 @@ ELIXIR_SYSV VkResult elixir_vk_intercept_vkResetCommandBuffer(VkCommandBuffer co
   vk::VulkanEtc2Emulation* etc2 = vk::ActiveEtc2();
   if (etc2 != nullptr) etc2->ReleaseCommandBuffer(commandBuffer);
   vk::ForgetSkyCommands(commandBuffer);
+  vk::ForgetWindowSizeCommands(commandBuffer);
   return ELIXIR_VK_HOST(vkResetCommandBuffer)(commandBuffer, flags);
 }
 

@@ -24,9 +24,11 @@
 
 #include "graphics/vulkan/generated/vk_sysv_thunks.h"
 #include "graphics/vulkan/post_chain.h"
+#include "graphics/vulkan/present_scaling.h"
 #include "graphics/vulkan/shader_pack.h"
 #include "graphics/vulkan/sky_maps.h"
 #include "graphics/vulkan/weather.h"
+#include "graphics/vulkan/window_size_pass.h"
 
 namespace elixir::vulkan {
 
@@ -183,6 +185,7 @@ struct Twin {
   bool rained = false;
   bool depth_said = false;
   bool light_said = false;
+  bool enlarged_said = false;
 };
 
 struct DepthSets {
@@ -1465,8 +1468,20 @@ bool WeatherDrawLocked(Shaders& state, const Recording& recording, Twin* twin, P
                                 light.sun[0], light.sun[1], light.sun[2], light.to_sun[0], light.to_sun[1],
                                 light.to_sun[2], light.ambient[0], light.ambient[1], light.ambient[2], light.exposure));
   }
+  float enlarged = 0.0f;
+  WindowSizeScale shown;
+  if (WindowSizeFrameScale(recording.frame, &shown) && shown.Differs() && pictures->pictures.extent.height != 0) {
+    enlarged = static_cast<float>(shown.window.height) / static_cast<float>(pictures->pictures.extent.height);
+    if (!twin->enlarged_said) {
+      twin->enlarged_said = true;
+      SayOnceLocked(state, Format("%s is drawn at the window's size, %u x %u, over a game drawn at %u x %u",
+                                  name.c_str(), shown.window.width, shown.window.height,
+                                  pictures->pictures.extent.width, pictures->pictures.extent.height));
+    }
+  }
   FillWeatherValues(state.weather, view, seconds, pictures->pictures.extent.width, pictures->pictures.extent.height,
-                    state.look, light, air, post->shared.values_at + static_cast<std::size_t>(slot) * kWeatherBytes);
+                    state.look, light, air, post->shared.values_at + static_cast<std::size_t>(slot) * kWeatherBytes,
+                    enlarged);
   *pipeline = twin->weather[mode];
   *set = chosen;
   *offset = slot * static_cast<std::uint32_t>(kWeatherBytes);
@@ -3431,11 +3446,8 @@ ELIXIR_SYSV void elixir_vk_intercept_vkDestroyPipelineLayout(VkDevice device, Vk
   ELIXIR_VK_HOST(vkDestroyPipelineLayout)(device, pipelineLayout, nullptr);
 }
 
-ELIXIR_SYSV VkResult elixir_vk_intercept_vkCreateGraphicsPipelines(VkDevice device, VkPipelineCache pipelineCache,
-                                                                   uint32_t createInfoCount,
-                                                                   const VkGraphicsPipelineCreateInfo* pCreateInfos,
-                                                                   const VkAllocationCallbacks*,
-                                                                   VkPipeline* pPipelines) {
+static VkResult MakeGraphicsPipelines(VkDevice device, VkPipelineCache pipelineCache, uint32_t createInfoCount,
+                                      const VkGraphicsPipelineCreateInfo* pCreateInfos, VkPipeline* pPipelines) {
   if (!vk::g_active.load(std::memory_order_acquire) || pCreateInfos == nullptr || pPipelines == nullptr ||
       createInfoCount == 0) {
     return ELIXIR_VK_HOST(vkCreateGraphicsPipelines)(device, pipelineCache, createInfoCount, pCreateInfos, nullptr,
@@ -3526,8 +3538,21 @@ ELIXIR_SYSV VkResult elixir_vk_intercept_vkCreateGraphicsPipelines(VkDevice devi
   return result;
 }
 
+ELIXIR_SYSV VkResult elixir_vk_intercept_vkCreateGraphicsPipelines(VkDevice device, VkPipelineCache pipelineCache,
+                                                                   uint32_t createInfoCount,
+                                                                   const VkGraphicsPipelineCreateInfo* pCreateInfos,
+                                                                   const VkAllocationCallbacks*,
+                                                                   VkPipeline* pPipelines) {
+  const VkResult result = MakeGraphicsPipelines(device, pipelineCache, createInfoCount, pCreateInfos, pPipelines);
+  if (result == VK_SUCCESS && vk::PresentStretchWanted()) {
+    vk::NoteWindowSizePipelines(createInfoCount, pCreateInfos, pPipelines);
+  }
+  return result;
+}
+
 ELIXIR_SYSV void elixir_vk_intercept_vkDestroyPipeline(VkDevice device, VkPipeline pipeline,
                                                        const VkAllocationCallbacks*) {
+  vk::ForgetWindowSizePipeline(pipeline);
   if ((vk::g_bloom.load(std::memory_order_acquire) & vk::BloomBit(vk::Key(pipeline))) != 0) {
     vk::Shaders& state = vk::State();
     std::lock_guard<std::mutex> lock(state.mutex);
@@ -3555,6 +3580,7 @@ ELIXIR_SYSV void elixir_vk_intercept_vkCmdBindPipeline(VkCommandBuffer commandBu
                                                        VkPipelineBindPoint pipelineBindPoint, VkPipeline pipeline) {
   ELIXIR_VK_HOST(vkCmdBindPipeline)(commandBuffer, pipelineBindPoint, pipeline);
   if (pipelineBindPoint != VK_PIPELINE_BIND_POINT_GRAPHICS) return;
+  vk::NoteWindowSizeBind(commandBuffer, pipeline);
   if (vk::g_join.load(std::memory_order_relaxed)) vk::NoteBoundPipeline(commandBuffer, pipeline);
   if (vk::g_trace.load(std::memory_order_relaxed)) vk::TraceBoundPipeline(commandBuffer, pipeline);
   const std::uint64_t bloom = vk::g_bloom.load(std::memory_order_relaxed);
@@ -3782,6 +3808,7 @@ ELIXIR_SYSV void elixir_vk_intercept_vkGetDeviceQueue2(VkDevice device, const Vk
 
 ELIXIR_SYSV void elixir_vk_intercept_vkDestroyImageView(VkDevice device, VkImageView imageView,
                                                         const VkAllocationCallbacks*) {
+  vk::ForgetWindowSizeView(imageView);
   if (vk::g_join.load(std::memory_order_relaxed)) {
     vk::Shaders& state = vk::State();
     std::lock_guard<std::mutex> lock(state.mutex);
@@ -3799,7 +3826,10 @@ ELIXIR_SYSV void elixir_vk_intercept_vkDestroyImageView(VkDevice device, VkImage
 ELIXIR_SYSV VkResult elixir_vk_intercept_vkCreateFramebuffer(VkDevice device, const VkFramebufferCreateInfo* pCreateInfo,
                                                              const VkAllocationCallbacks*,
                                                              VkFramebuffer* pFramebuffer) {
-  const VkResult result = ELIXIR_VK_HOST(vkCreateFramebuffer)(device, pCreateInfo, nullptr, pFramebuffer);
+  VkResult result = VK_SUCCESS;
+  if (pCreateInfo == nullptr || !vk::CreateWindowSizeFrame(device, *pCreateInfo, pFramebuffer, &result)) {
+    result = ELIXIR_VK_HOST(vkCreateFramebuffer)(device, pCreateInfo, nullptr, pFramebuffer);
+  }
   if (result == VK_SUCCESS && vk::g_trace.load(std::memory_order_relaxed) && pCreateInfo != nullptr &&
       pFramebuffer != nullptr && (pCreateInfo->flags & VK_FRAMEBUFFER_CREATE_IMAGELESS_BIT) == 0) {
     vk::TraceFrame(*pFramebuffer, *pCreateInfo);
@@ -3839,6 +3869,7 @@ ELIXIR_SYSV VkResult elixir_vk_intercept_vkCreateFramebuffer(VkDevice device, co
 
 ELIXIR_SYSV void elixir_vk_intercept_vkDestroyFramebuffer(VkDevice device, VkFramebuffer framebuffer,
                                                           const VkAllocationCallbacks*) {
+  vk::ForgetWindowSizeFrame(framebuffer);
   if (vk::g_join.load(std::memory_order_relaxed)) {
     vk::Shaders& state = vk::State();
     std::lock_guard<std::mutex> lock(state.mutex);
@@ -3860,6 +3891,12 @@ ELIXIR_SYSV void elixir_vk_intercept_vkCmdBeginRenderPass(VkCommandBuffer comman
   if (vk::g_join.load(std::memory_order_relaxed) || vk::g_scene_watch.load(std::memory_order_relaxed)) {
     vk::NoteWeatherPass(commandBuffer, pRenderPassBegin);
   }
+  VkRenderPassBeginInfo larger;
+  if (pRenderPassBegin != nullptr && vk::BeginWindowSizePass(commandBuffer, *pRenderPassBegin, &larger)) {
+    ELIXIR_VK_HOST(vkCmdBeginRenderPass)(commandBuffer, &larger, contents);
+    vk::WindowSizePassBegun(commandBuffer);
+    return;
+  }
   ELIXIR_VK_HOST(vkCmdBeginRenderPass)(commandBuffer, pRenderPassBegin, contents);
 }
 
@@ -3872,6 +3909,12 @@ ELIXIR_SYSV void elixir_vk_intercept_vkCmdBeginRenderPass2(VkCommandBuffer comma
   }
   if (vk::g_join.load(std::memory_order_relaxed) || vk::g_scene_watch.load(std::memory_order_relaxed)) {
     vk::NoteWeatherPass(commandBuffer, pRenderPassBegin);
+  }
+  VkRenderPassBeginInfo larger;
+  if (pRenderPassBegin != nullptr && vk::BeginWindowSizePass(commandBuffer, *pRenderPassBegin, &larger)) {
+    ELIXIR_VK_HOST(vkCmdBeginRenderPass2)(commandBuffer, &larger, pSubpassBeginInfo);
+    vk::WindowSizePassBegun(commandBuffer);
+    return;
   }
   ELIXIR_VK_HOST(vkCmdBeginRenderPass2)(commandBuffer, pRenderPassBegin, pSubpassBeginInfo);
 }
@@ -3886,6 +3929,12 @@ ELIXIR_SYSV void elixir_vk_intercept_vkCmdBeginRenderPass2KHR(VkCommandBuffer co
   if (vk::g_join.load(std::memory_order_relaxed) || vk::g_scene_watch.load(std::memory_order_relaxed)) {
     vk::NoteWeatherPass(commandBuffer, pRenderPassBegin);
   }
+  VkRenderPassBeginInfo larger;
+  if (pRenderPassBegin != nullptr && vk::BeginWindowSizePass(commandBuffer, *pRenderPassBegin, &larger)) {
+    ELIXIR_VK_HOST(vkCmdBeginRenderPass2KHR)(commandBuffer, &larger, pSubpassBeginInfo);
+    vk::WindowSizePassBegun(commandBuffer);
+    return;
+  }
   ELIXIR_VK_HOST(vkCmdBeginRenderPass2KHR)(commandBuffer, pRenderPassBegin, pSubpassBeginInfo);
 }
 
@@ -3895,6 +3944,7 @@ ELIXIR_SYSV void elixir_vk_intercept_vkCmdBeginRendering(VkCommandBuffer command
   if (vk::g_join.load(std::memory_order_relaxed) || vk::g_scene_watch.load(std::memory_order_relaxed)) {
     vk::NoteWeatherRendering(commandBuffer);
   }
+  if (pRenderingInfo != nullptr) vk::NoteWindowSizeRendering(*pRenderingInfo);
   ELIXIR_VK_HOST(vkCmdBeginRendering)(commandBuffer, pRenderingInfo);
 }
 
@@ -3904,6 +3954,7 @@ ELIXIR_SYSV void elixir_vk_intercept_vkCmdBeginRenderingKHR(VkCommandBuffer comm
   if (vk::g_join.load(std::memory_order_relaxed) || vk::g_scene_watch.load(std::memory_order_relaxed)) {
     vk::NoteWeatherRendering(commandBuffer);
   }
+  if (pRenderingInfo != nullptr) vk::NoteWindowSizeRendering(*pRenderingInfo);
   ELIXIR_VK_HOST(vkCmdBeginRenderingKHR)(commandBuffer, pRenderingInfo);
 }
 

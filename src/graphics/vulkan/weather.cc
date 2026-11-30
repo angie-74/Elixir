@@ -372,7 +372,7 @@ void WeatherSheets(WeatherKind kind, const WeatherView& view, std::uint32_t heig
 
 void FillWeatherValues(WeatherKind kind, const WeatherView& view, double seconds, std::uint32_t width,
                        std::uint32_t height, const ShaderLook& look, const SceneLight& light, const SceneAir& air,
-                       unsigned char values[kWeatherBytes]) {
+                       unsigned char values[kWeatherBytes], float enlarged) {
   std::memset(values, 0, kWeatherBytes);
   const bool snow = kind == WeatherKind::kSnow;
   const bool storm = kind == WeatherKind::kStorm;
@@ -404,7 +404,8 @@ void FillWeatherValues(WeatherKind kind, const WeatherView& view, double seconds
                             light.known ? look.contact_shadows : 0.0f};
     const float lens[4] = {look.depth_of_field, light.known ? look.god_rays : 0.0f, look.lens_flare, look.fog};
     const float veil = storm ? 0.70f : (kind == WeatherKind::kRain ? 0.55f : (snow ? 0.45f : 0.0f));
-    const float tone[4] = {look.tone, look.reflections > 0.0f ? 1.0f : 0.0f, veil, 0.0f};
+    const float tone[4] = {look.tone, look.reflections > 0.0f ? 1.0f : 0.0f, veil,
+                           std::isfinite(enlarged) && enlarged > 0.0f ? enlarged : 0.0f};
     PutFloats(values, 480, sun);
     PutFloats(values, 496, sun_light);
     PutFloats(values, 512, air_colour);

@@ -61,6 +61,7 @@
 #include "elixir_runtime/gpu_memory.h"
 #include "graphics/vulkan/present_scaling.h"
 #include "graphics/vulkan/sky_shaders.h"
+#include "graphics/vulkan/window_size_pass.h"
 #endif
 
 #if defined(ELIXIR_RUNTIME_HAS_ANDROID)
@@ -794,6 +795,17 @@ int RunElixirRuntime(const std::vector<std::string>& arguments) {
   const bool renders_smaller = render_scale.smaller() && !config.config.headless();
 #if defined(ELIXIR_RUNTIME_HAS_VULKAN)
   vulkan::SetPresentStretchWanted(renders_smaller);
+  if (renders_smaller) {
+    const char* window_size_pass = std::getenv("ELIXIR_WINDOW_SIZE_PASS");
+    if (window_size_pass != nullptr && window_size_pass[0] == '0') {
+      vulkan::SetWindowSizePassAllowed(false);
+      Log("resolution scale: ELIXIR_WINDOW_SIZE_PASS is 0, so the whole frame is stretched by the graphics driver");
+    }
+    const char* refuse_after = std::getenv("ELIXIR_TEST_WINDOW_SIZE_PASS_REFUSE_AFTER");
+    if (refuse_after != nullptr && refuse_after[0] != 0) {
+      vulkan::RefuseWindowSizePassAfterFrames(static_cast<std::uint32_t>(std::strtoul(refuse_after, nullptr, 10)));
+    }
+  }
   {
     vulkan::SkyOptions sky;
     sky.sky = options.sky;

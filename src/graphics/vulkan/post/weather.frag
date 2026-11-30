@@ -158,6 +158,19 @@ float Reach(ivec2 texel) {
   return 1.0 / max(texelFetch(far, texel, 0).r * weather.ray.w + weather.across.w, 1.0e-6);
 }
 
+float Between(vec2 at, ivec2 last) {
+  vec2 p = at - 0.5;
+  vec2 base = floor(p);
+  vec2 f = p - base;
+  ivec2 i = ivec2(base);
+  float a = texelFetch(far, clamp(i, ivec2(0), last), 0).r;
+  float b = texelFetch(far, clamp(i + ivec2(1, 0), ivec2(0), last), 0).r;
+  float c = texelFetch(far, clamp(i + ivec2(0, 1), ivec2(0), last), 0).r;
+  float e = texelFetch(far, clamp(i + ivec2(1, 1), ivec2(0), last), 0).r;
+  float deep = mix(mix(a, b, f.x), mix(c, e, f.x), f.y);
+  return 1.0 / max(deep * weather.ray.w + weather.across.w, 1.0e-6);
+}
+
 vec3 Lit(vec2 at, vec2 ratio) {
   vec3 c = textureLod(scene, at * ratio / weather.size.xy, 0.0).rgb;
   return 4.0 * c * c;
@@ -266,31 +279,45 @@ void main() {
 #endif
 #if DEPTH
   ivec2 last = ivec2(weather.size.xy) - 1;
+  float larger = weather.tone.w;
 #if DEPTH == 2
   ivec2 pixel = ivec2(coord * weather.size.xy);
   ivec2 texel = clamp(pixel + (pixel & 1), ivec2(0), last);
-  float surface = Reach(texel);
-  vec2 here = (vec2(texel) + 0.5) / ratio;
+  float surface;
+  vec2 here;
+  if (larger > 0.0) {
+    surface = Between(coord * weather.size.xy, last);
+    here = screen;
+  } else {
+    surface = Reach(texel);
+    here = (vec2(texel) + 0.5) / ratio;
+  }
   vec3 r0 = (weather.ray.xyz + weather.across.xyz * here.x + weather.down.xyz * here.y) * surface;
   vec3 rx = dFdx(r0);
   vec3 ry = dFdy(r0);
   vec3 n = cross(rx, ry);
-  float steady = step(max(abs(dFdx(surface)), abs(dFdy(surface))), 0.12 * surface + 0.04);
-  float grain = 0.5 * (length(rx.xz) + length(ry.xz));
+  float steady = larger > 0.0 ? step(fwidth(surface) * larger, 0.06 * surface + 0.02)
+                              : step(max(abs(dFdx(surface)), abs(dFdy(surface))), 0.12 * surface + 0.04);
+  float grain = larger > 0.0 ? length(abs(rx.xz) + abs(ry.xz)) : 0.5 * (length(rx.xz) + length(ry.xz));
 #else
   ivec2 texel = clamp(ivec2(coord * weather.size.xy), ivec2(0), last);
-  float surface = Reach(texel);
+  float surface;
+  if (larger > 0.0) {
+    surface = Between(coord * weather.size.xy, last);
+  } else {
+    surface = Reach(texel);
+  }
   vec3 r0 = d * surface;
   vec3 rx = dFdx(r0);
   vec3 ry = dFdy(r0);
   vec3 n = cross(rx, ry);
-  float steady = step(fwidth(surface), 0.06 * surface + 0.02);
+  float steady = step(fwidth(surface) * max(larger, 1.0), 0.06 * surface + 0.02);
   float grain = length(abs(rx.xz) + abs(ry.xz));
 #endif
   n /= max(length(n), 1.0e-20);
   n = dot(n, d) > 0.0 ? -n : n;
   bool solid = surface < kSkyReach;
-  float rough = clamp(fwidth(lum) * 5.0 / (lum + 0.04), 0.0, 1.0);
+  float rough = clamp(fwidth(lum) * max(larger, 1.0) * 5.0 / (lum + 0.04), 0.0, 1.0);
   vec3 axis = cross(weather.across.xyz, weather.down.xyz);
   axis /= dot(axis, weather.ray.xyz);
   float aa = dot(weather.across.xyz, weather.across.xyz);
