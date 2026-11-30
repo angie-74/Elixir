@@ -93,6 +93,8 @@ enum : std::uint32_t {
   kDPdx = 207,
   kDPdy = 208,
   kFwidth = 209,
+  kDPdxFine = 210,
+  kDPdyFine = 211,
   kPhi = 245,
   kLoopMerge = 246,
   kSelectionMerge = 247,

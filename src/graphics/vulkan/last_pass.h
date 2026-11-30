@@ -21,11 +21,28 @@ struct ShaderLook {
   float vignette = 0.0f;
   float bloom = 0.0f;
   float motion_blur = 0.0f;
+  float ambient_occlusion = 0.0f;
+  float reflections = 0.0f;
+  float global_illumination = 0.0f;
+  float tone = 0.0f;
+  float god_rays = 0.0f;
+  float contact_shadows = 0.0f;
+  float depth_of_field = 0.0f;
+  float lens_flare = 0.0f;
+  float fog = 0.0f;
 
   bool Colour() const { return vibrance > 0.0f || contrast > 0.0f || warmth > 0.0f; }
   bool Plain() const { return sharpen > 0.0f || vignette > 0.0f || Colour(); }
   bool Joined() const { return bloom > 0.0f || motion_blur > 0.0f; }
-  bool Any() const { return Plain() || Joined(); }
+  bool Depth() const {
+    return ambient_occlusion > 0.0f || reflections > 0.0f || global_illumination > 0.0f || contact_shadows > 0.0f ||
+           depth_of_field > 0.0f || fog > 0.0f;
+  }
+  bool Glow() const { return god_rays > 0.0f || lens_flare > 0.0f; }
+  bool Scene() const { return Depth() || Glow() || tone > 0.0f; }
+  bool Pictures() const { return Joined() || Glow(); }
+  bool Twinned() const { return Joined() || Scene(); }
+  bool Any() const { return Plain() || Joined() || Scene(); }
 };
 
 struct LastPassShape {
@@ -63,6 +80,7 @@ struct LastPassDone {
 
 ShaderLook ShaderLookFrom(const ShaderStrengths& strengths);
 std::string ShaderLookText(const ShaderLook& look, const LastPassDone& done);
+std::string SceneLookText(const ShaderLook& look);
 
 bool IsLastPassShader(std::string_view fragment_name);
 LastPassShape LastPassShapeFor(std::string_view vertex_name, std::string_view fragment_name);

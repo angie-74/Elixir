@@ -201,8 +201,8 @@ bool RemoveCustomFont(const std::wstring& mods_directory, std::wstring* error) {
   return ok;
 }
 
-const std::array<SkyChoice, 12>& SkyChoices() {
-  static constexpr std::array<SkyChoice, 12> kChoices = {{
+const std::array<SkyChoice, 8>& SkyChoices() {
+  static constexpr std::array<SkyChoice, 8> kChoices = {{
       {"clear", ELIXIR_TR(L"Clear sky")},
       {"clouds", ELIXIR_TR(L"Clouds")},
       {"sunset", ELIXIR_TR(L"Sunset")},
@@ -211,10 +211,6 @@ const std::array<SkyChoice, 12>& SkyChoices() {
       {"storm", ELIXIR_TR(L"Storm")},
       {"snow", ELIXIR_TR(L"Snow")},
       {"aurora", ELIXIR_TR(L"Aurora")},
-      {"stars", ELIXIR_TR(L"Shooting stars")},
-      {"galaxy", ELIXIR_TR(L"Galaxy")},
-      {"bloodmoon", ELIXIR_TR(L"Blood moon")},
-      {"lanterns", ELIXIR_TR(L"Lanterns")},
   }};
   static_assert(kChoices.size() == kSkyNames.size());
   return kChoices;
@@ -229,6 +225,15 @@ const std::array<ShaderChoice, kShaderCount>& ShaderChoices() {
       {"vignette", ELIXIR_TR(L"Vignette"), ELIXIR_TR(L"Darkens the corners of the picture.")},
       {"bloom", ELIXIR_TR(L"Bloom"), ELIXIR_TR(L"Makes bright things glow.")},
       {"motionblur", ELIXIR_TR(L"Motion blur"), ELIXIR_TR(L"Blurs things that move.")},
+      {"ambientocclusion", ELIXIR_TR(L"Ambient occlusion"), ELIXIR_TR(L"Darkens corners and creases.")},
+      {"reflections", ELIXIR_TR(L"Reflections"), ELIXIR_TR(L"Mirrors the scene on floors and puddles.")},
+      {"globalillumination", ELIXIR_TR(L"Global illumination"), ELIXIR_TR(L"Lets bright surfaces light what is near.")},
+      {"tonemapping", ELIXIR_TR(L"HDR tone mapping"), ELIXIR_TR(L"Deepens contrast and softens bright areas.")},
+      {"godrays", ELIXIR_TR(L"God rays"), ELIXIR_TR(L"Draws shafts of light from the sun.")},
+      {"contactshadows", ELIXIR_TR(L"Contact shadows"), ELIXIR_TR(L"Adds small shadows where things touch.")},
+      {"depthoffield", ELIXIR_TR(L"Depth of field"), ELIXIR_TR(L"Blurs what is far behind the center.")},
+      {"lensflare", ELIXIR_TR(L"Lens flare"), ELIXIR_TR(L"Adds glints from bright lights.")},
+      {"fog", ELIXIR_TR(L"Volumetric fog"), ELIXIR_TR(L"Adds drifting fog in the distance.")},
   }};
   static_assert(kChoices.size() == kShaderNames.size());
   return kChoices;

@@ -809,6 +809,9 @@ int RunElixirRuntime(const std::vector<std::string>& arguments) {
     }
     const char* trace_pipelines = std::getenv("ELIXIR_VK_TRACE_PIPELINES");
     sky.trace_pipelines = trace_pipelines != nullptr && trace_pipelines[0] == '1';
+    sky.light_match = options.sky_light.value_or(false);
+    const char* everywhere = std::getenv("ELIXIR_SKY_TEST_EVERYWHERE");
+    sky.everywhere = everywhere != nullptr && everywhere[0] == '1';
     const char* weather = std::getenv("ELIXIR_SKY_TEST_WEATHER");
     if (weather != nullptr && weather[0] >= '0' && weather[0] <= '2' && weather[1] == '\0') sky.weather = weather[0] - '0';
     const char* clock_rate = std::getenv("ELIXIR_SKY_TEST_CLOCK");
@@ -1083,13 +1086,21 @@ int RunElixirRuntime(const std::vector<std::string>& arguments) {
       experience_options.presence = activity->observer();
       Log("activity: the games you play are noted for the launcher's Activity page");
     }
-    experience_options.in_game_changed = [account_use](bool in_game) { account_use->SetInGame(in_game); };
+    experience_options.in_game_changed = [account_use](bool in_game) {
+      account_use->SetInGame(in_game);
+#if defined(ELIXIR_RUNTIME_HAS_VULKAN)
+      vulkan::SetSkyInGame(in_game);
+#endif
+    };
     std::string experience_unavailable;
     experience = ExperienceSession::Create(handle, java_vm, experience_options, &experience_unavailable);
     if (experience == nullptr) {
       Log("experience launch unavailable: " + experience_unavailable);
       if (RefuseLinkJoins() > 0) EmitEvent(3, "join", "rejected");
     }
+#if defined(ELIXIR_RUNTIME_HAS_VULKAN)
+    if (experience != nullptr) vulkan::SetSkyInGame(false);
+#endif
     game.AttachExperience(experience.get());
 #endif
   }

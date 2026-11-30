@@ -74,6 +74,7 @@ struct ShaderSetting {
 struct ModSettings {
   bool enabled = true;
   std::string sky;
+  bool sky_light = false;
   std::array<ShaderSetting, kShaderCount> shaders{};
 };
 

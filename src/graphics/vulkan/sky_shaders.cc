@@ -182,6 +182,7 @@ struct Twin {
   VkPipeline weather[3] = {};
   bool rained = false;
   bool depth_said = false;
+  bool light_said = false;
 };
 
 struct DepthSets {
@@ -262,6 +263,11 @@ struct Recording {
   VkImage depth = VK_NULL_HANDLE;
   VkImageLayout depth_layout = VK_IMAGE_LAYOUT_UNDEFINED;
   bool depth_lent = false;
+  VkDescriptorSet globals_set = VK_NULL_HANDLE;
+  VkPipelineLayout globals_layout = VK_NULL_HANDLE;
+  std::uint32_t globals_offset = 0;
+  bool sky_in_pass = false;
+  VkExtent2D scene_extent{};
 };
 
 struct TwinPlan {
@@ -275,6 +281,14 @@ struct TwinPlan {
 };
 
 constexpr std::size_t kMostJoinedPictures = 6;
+constexpr std::size_t kSceneLayoutSlots = 1024;
+constexpr std::uint64_t kSlotLeft = 1;
+constexpr std::size_t kMostLitBlocks = 64;
+constexpr std::size_t kAmbientAt = 208;
+constexpr std::size_t kSkyAmbientAt = 224;
+constexpr std::size_t kLampColourAt = 240;
+constexpr std::size_t kAmbientNoCubeAt = 512;
+constexpr std::size_t kAmbientCubeEnd = 736;
 constexpr std::size_t kMostDepthSets = 4;
 constexpr int kWeatherSkyBinds = 6;
 constexpr std::size_t kMostSetPictures = 1u << 16;
@@ -295,6 +309,7 @@ struct SkyPipeline {
   bool scene_values = false;
   bool drawn = false;
   bool main_view = false;
+  bool watched = false;
 };
 
 struct SetBuffer {
@@ -348,6 +363,12 @@ struct DeviceInfo {
 struct QueueInfo {
   VkDevice device = VK_NULL_HANDLE;
   std::uint32_t family = 0;
+};
+
+struct LitBlock {
+  float lamp[3] = {0.0f, 0.0f, 0.0f};
+  float ambient[3] = {0.0f, 0.0f, 0.0f};
+  float sky[3] = {0.0f, 0.0f, 0.0f};
 };
 
 struct Tenure {
@@ -440,6 +461,18 @@ struct Shaders {
   std::uint32_t weather_slot = 0;
   int sky_binds = 0;
   int binds_since_weather = kWeatherSkyBinds;
+  bool scene_on = false;
+  bool depth_wanted = false;
+  bool fog_known = false;
+  bool everywhere = false;
+  SkyLight light_match;
+  std::unordered_map<std::uint64_t, VkExtent2D> frame_extents;
+  std::unordered_map<const unsigned char*, LitBlock> lit_blocks;
+  std::set<std::uint64_t> own_images;
+  std::set<std::uint64_t> own_views;
+  std::set<std::uint64_t> shown_frames;
+  std::uint64_t shown_steps = 0;
+  int other_steps = 0;
 };
 
 std::atomic<bool> g_active{false};
@@ -454,7 +487,10 @@ std::atomic<std::uint64_t> g_bloom{0};
 std::atomic<std::uint64_t> g_tenures{0};
 std::atomic<bool> g_join{false};
 std::atomic<bool> g_weather{false};
+std::atomic<bool> g_scene_watch{false};
+std::atomic<bool> g_in_game{true};
 std::atomic<bool> g_values{false};
+std::atomic<std::uint64_t> g_scene_layouts[kSceneLayoutSlots];
 std::atomic<std::uint64_t> g_twins{0};
 std::atomic<std::uint64_t> g_pending{0};
 std::atomic<std::uint64_t> g_awaiting{0};
@@ -476,6 +512,40 @@ std::uint64_t Key(Handle handle) {
 
 std::uint64_t BloomBit(std::uint64_t key) { return 1ull << ((key * 0x9E3779B97F4A7C15ull) >> 58); }
 
+std::size_t SceneLayoutSlot(std::uint64_t key) { return static_cast<std::size_t>((key * 0x9E3779B97F4A7C15ull) >> 54); }
+
+bool IsSceneLayout(std::uint64_t key) {
+  std::size_t at = SceneLayoutSlot(key);
+  for (std::size_t probe = 0; probe < kSceneLayoutSlots; ++probe, at = (at + 1) % kSceneLayoutSlots) {
+    const std::uint64_t held = g_scene_layouts[at].load(std::memory_order_acquire);
+    if (held == 0) return false;
+    if (held == key) return true;
+  }
+  return false;
+}
+
+void NameSceneLayout(std::uint64_t key) {
+  if (key <= kSlotLeft || IsSceneLayout(key)) return;
+  std::size_t at = SceneLayoutSlot(key);
+  for (std::size_t probe = 0; probe < kSceneLayoutSlots; ++probe, at = (at + 1) % kSceneLayoutSlots) {
+    const std::uint64_t held = g_scene_layouts[at].load(std::memory_order_relaxed);
+    if (held != 0 && held != kSlotLeft) continue;
+    g_scene_layouts[at].store(key, std::memory_order_release);
+    return;
+  }
+}
+
+void ForgetSceneLayout(std::uint64_t key) {
+  std::size_t at = SceneLayoutSlot(key);
+  for (std::size_t probe = 0; probe < kSceneLayoutSlots; ++probe, at = (at + 1) % kSceneLayoutSlots) {
+    const std::uint64_t held = g_scene_layouts[at].load(std::memory_order_relaxed);
+    if (held == 0) return;
+    if (held != key) continue;
+    g_scene_layouts[at].store(kSlotLeft, std::memory_order_release);
+    return;
+  }
+}
+
 void RebuildBloomLocked(Shaders& state) {
   std::uint64_t bloom = 0;
   for (const auto& pipeline : state.sky_pipelines) bloom |= BloomBit(pipeline.first);
@@ -496,6 +566,11 @@ void RebuildTemplatesLocked(Shaders& state) {
 
 void SayOnceLocked(Shaders& state, const std::string& line) {
   if (state.said.size() < 64 && state.said.insert(line).second) Log("%s", line.c_str());
+}
+
+std::string SceneTag(const Shaders& state) {
+  if (state.weather == WeatherKind::kNone) return "shaders: the scene's shading";
+  return std::string("weather: ") + WeatherName(state.weather);
 }
 
 std::string Stages(VkShaderStageFlags flags) {
@@ -569,7 +644,7 @@ VkShaderModule EditedModuleLocked(Shaders& state, VkDevice device, VkShaderModul
   if (module == VK_NULL_HANDLE) {
     made = LastPassDone();
     if (join.Weather()) {
-      SayOnceLocked(state, std::string("weather: ") + WeatherName(state.weather) + " stays in the sky for " + label +
+      SayOnceLocked(state, SceneTag(state) + " stays in the sky for " + label +
                                Format(" (kind %d): ", weather) + why);
     } else {
       SayOnceLocked(state, join.Any() ? "shaders: bloom and motion blur stay out of " + label + ": " + why
@@ -1003,9 +1078,12 @@ void StopWeatherDepth(VkCommandBuffer commands) {
   recording->depth = VK_NULL_HANDLE;
 }
 
+void CommitScene(VkCommandBuffer commands, Recording* recording);
+
 void NoteWeatherPass(VkCommandBuffer commands, const VkRenderPassBeginInfo* begin) {
   if (begin == nullptr) return;
   Recording& recording = RecordingFor(commands);
+  if (recording.sky_in_pass) CommitScene(commands, &recording);
   recording.pass = begin->renderPass;
   recording.frame = begin->framebuffer;
   if (recording.depth == VK_NULL_HANDLE) return;
@@ -1071,6 +1149,7 @@ void NoteWeatherPass(VkCommandBuffer commands, const VkRenderPassBeginInfo* begi
 void NoteWeatherRendering(VkCommandBuffer commands) {
   Recording* recording = FindRecording(commands);
   if (recording == nullptr) return;
+  if (recording->sky_in_pass) CommitScene(commands, recording);
   recording->pass = VK_NULL_HANDLE;
   recording->frame = VK_NULL_HANDLE;
   StopWeatherDepth(commands);
@@ -1117,7 +1196,7 @@ bool KeepSceneDepth(const Info& info, std::vector<Attachment>* kept) {
   {
     Shaders& state = State();
     std::lock_guard<std::mutex> lock(state.mutex);
-    if (!state.weather_depth) return false;
+    if (!state.depth_wanted) return false;
     SayOnceLocked(state, Format("weather: Roblox's scene keeps its depth picture for %s; it asked to drop it after "
                                 "drawing (%d samples)",
                                 WeatherName(state.weather), static_cast<int>(depth.samples)));
@@ -1189,18 +1268,18 @@ PostDevice* PostDeviceLocked(Shaders& state, VkDevice device) {
     } else {
       VkFormatProperties properties{};
       ELIXIR_VK_HOST(vkGetPhysicalDeviceFormatProperties)(known->second.physical, kPostFormat, &properties);
-      if (state.look.Joined() && !PostFormatFits(properties)) {
+      if (state.look.Pictures() && !PostFormatFits(properties)) {
         post.refused = "the graphics card cannot draw into the kind of picture they need";
       } else {
-        MakePostShared(HostPost(), device, state.look, state.weather != WeatherKind::kNone, known->second.memory,
-                       &post.shared, &post.refused);
+        MakePostShared(HostPost(), device, state.look, state.scene_on, known->second.memory, &post.shared,
+                       &post.refused);
       }
     }
-    if (!post.refused.empty() && state.look.Joined()) {
+    if (!post.refused.empty() && state.look.Pictures()) {
       SayOnceLocked(state, "shaders: bloom and motion blur stay off: " + post.refused);
     }
-    if (!post.refused.empty() && state.weather != WeatherKind::kNone) {
-      SayOnceLocked(state, std::string("weather: ") + WeatherName(state.weather) + " stays in the sky: " + post.refused);
+    if (!post.refused.empty() && state.scene_on) {
+      SayOnceLocked(state, SceneTag(state) + " stays out: " + post.refused);
     }
   }
   return post.refused.empty() ? &post : nullptr;
@@ -1306,15 +1385,15 @@ VkDescriptorSet DepthSetLocked(PostDevice* post, JoinedPictures* pictures, int i
 bool WeatherDrawLocked(Shaders& state, const Recording& recording, Twin* twin, PostDevice* post,
                        JoinedPictures* pictures, int index, VkPipeline* pipeline, VkDescriptorSet* set,
                        std::uint32_t* offset) {
-  const std::string name = WeatherName(state.weather);
+  const std::string name = SceneTag(state);
   if (recording.scene == nullptr) {
-    SayOnceLocked(state, "weather: " + name + " waits: no sky was drawn in the view before Roblox's last step");
+    SayOnceLocked(state, name + " waits: no sky was drawn in the view before Roblox's last step");
     return false;
   }
   const auto mapped = state.memory_maps.find(recording.scene_memory);
   if (mapped == state.memory_maps.end() || mapped->second.data == nullptr || recording.scene < mapped->second.data ||
       (mapped->second.size != VK_WHOLE_SIZE && recording.scene + 64 > mapped->second.data + mapped->second.size)) {
-    SayOnceLocked(state, "weather: " + name + " skips a frame: the camera's values are no longer where they were");
+    SayOnceLocked(state, name + " skips a frame: the camera's values are no longer where they were");
     return false;
   }
   float matrix[16];
@@ -1322,12 +1401,12 @@ bool WeatherDrawLocked(Shaders& state, const Recording& recording, Twin* twin, P
   WeatherView view;
   std::string why;
   if (!ReadWeatherView(matrix, &view, &why)) {
-    SayOnceLocked(state, "weather: " + name + " skips a frame: " + why);
+    SayOnceLocked(state, name + " skips a frame: " + why);
     return false;
   }
   int mode = 0;
   VkDescriptorSet chosen = pictures->pictures.joins[index];
-  if (recording.depth != VK_NULL_HANDLE && state.weather_depth) {
+  if (recording.depth != VK_NULL_HANDLE && state.depth_wanted) {
     std::string unread;
     const VkImageLayout layout =
         recording.depth_lent ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL : recording.depth_layout;
@@ -1353,23 +1432,41 @@ bool WeatherDrawLocked(Shaders& state, const Recording& recording, Twin* twin, P
         mode = image->second.samples > 1 ? 2 : 1;
         if (!twin->depth_said) {
           twin->depth_said = true;
-          SayOnceLocked(state, Format("weather: drops stop at what the game's depth picture shows (%u x %u, format %d, %d "
-                                      "samples)",
+          SayOnceLocked(state, Format(state.weather == WeatherKind::kNone
+                                          ? "shaders: the scene's shading reads the game's depth picture (%u x %u, format "
+                                            "%d, %d samples)"
+                                          : "weather: drops stop at what the game's depth picture shows (%u x %u, format "
+                                            "%d, %d samples)",
                                       image->second.extent.width, image->second.extent.height,
                                       static_cast<int>(image->second.format), image->second.samples));
         }
       }
     }
     if (!unread.empty()) SayOnceLocked(state, "weather: the game's depth picture is not read: " + unread);
-  } else if (state.weather_depth) {
+  } else if (state.depth_wanted) {
     SayOnceLocked(state, "weather: the game's depth picture is not read: none was seen where the sky is drawn");
   }
   if (twin->weather[mode] == VK_NULL_HANDLE) return false;
   const auto now = std::chrono::steady_clock::now();
   const std::uint32_t slot = state.weather_slot++ % kWeatherSlots;
   const double seconds = std::chrono::duration<double>(now - state.start).count() * state.clock_rate;
+  const bool whole = mapped->second.size == VK_WHOLE_SIZE ||
+                     recording.scene + kSceneBytes <= mapped->second.data + mapped->second.size;
+  const SceneLight light = whole ? ReadSceneLight(recording.scene) : SceneLight();
+  SceneAir air;
+  if (state.fog_known && light.known) {
+    air.known = true;
+    for (int i = 0; i < 3; ++i) air.colour[i] = SkyFogValue(state.fog[i], light.exposure) * 4.0f * light.exposure;
+  }
+  if (light.known && !twin->light_said) {
+    twin->light_said = true;
+    SayOnceLocked(state, Format("weather: the game's light as its shaders are given it: lamp %.2f %.2f %.2f from %.2f "
+                                "%.2f %.2f, ambient %.2f %.2f %.2f, exposure %.2f",
+                                light.sun[0], light.sun[1], light.sun[2], light.to_sun[0], light.to_sun[1],
+                                light.to_sun[2], light.ambient[0], light.ambient[1], light.ambient[2], light.exposure));
+  }
   FillWeatherValues(state.weather, view, seconds, pictures->pictures.extent.width, pictures->pictures.extent.height,
-                    post->shared.values_at + static_cast<std::size_t>(slot) * kWeatherBytes);
+                    state.look, light, air, post->shared.values_at + static_cast<std::size_t>(slot) * kWeatherBytes);
   *pipeline = twin->weather[mode];
   *set = chosen;
   *offset = slot * static_cast<std::uint32_t>(kWeatherBytes);
@@ -1381,7 +1478,7 @@ bool WeatherDrawLocked(Shaders& state, const Recording& recording, Twin* twin, P
   }
   if (!twin->rained) {
     twin->rained = true;
-    SayOnceLocked(state, "weather: a first frame is drawn with " + name + " over the whole picture in " + twin->label);
+    SayOnceLocked(state, name + " is drawn over the whole picture for the first time, in " + twin->label);
   }
   return true;
 }
@@ -1401,6 +1498,29 @@ bool BeginJoinedDraw(VkCommandBuffer commands, JoinedDraw* draw) {
     SayOnceLocked(state, "shaders: bloom and motion blur stay off: Roblox draws its last step from a secondary "
                          "command buffer");
     return false;
+  }
+  if (!g_in_game.load(std::memory_order_relaxed)) {
+    SayOnceLocked(state, "shaders: outside a game the picture is left as Roblox draws it");
+    return false;
+  }
+  const bool shown = recording->frame == VK_NULL_HANDLE || state.shown_frames.count(Key(recording->frame)) != 0;
+  if (shown) {
+    ++state.shown_steps;
+  } else {
+    const auto read = state.set_pictures.find(recording->textures);
+    const auto seen = read == state.set_pictures.end() ? state.target_views.end()
+                                                       : state.target_views.find(Key(read->second.view));
+    const bool whole = seen != state.target_views.end() && recording->scene_extent.width != 0 &&
+                       seen->second.extent.width == recording->scene_extent.width &&
+                       seen->second.extent.height == recording->scene_extent.height;
+    if (state.shown_steps != 0 || !whole || state.other_steps < kWaitsBeforeSaying) {
+      if (whole && state.shown_steps == 0) ++state.other_steps;
+      SayOnceLocked(state, "shaders: " + twin->second.label +
+                               " is left alone where it draws into one of Roblox's own pictures, not the one shown");
+      return false;
+    }
+    SayOnceLocked(state, "shaders: no step of Roblox's draws the game's picture straight into the one shown; the step "
+                         "that reads the whole scene is used instead");
   }
   const auto picture = state.set_pictures.find(recording->textures);
   if (picture == state.set_pictures.end() || state.target_views.count(Key(picture->second.view)) == 0) {
@@ -1438,11 +1558,11 @@ bool BeginJoinedDraw(VkCommandBuffer commands, JoinedDraw* draw) {
   VkPipeline pipeline = twin->second.pipeline;
   VkDescriptorSet set = pictures->pictures.joins[index];
   std::uint32_t offset = 0;
-  if (state.weather != WeatherKind::kNone && post->shared.weather && twin->second.weather[0] != VK_NULL_HANDLE) {
+  if (state.scene_on && post->shared.weather && twin->second.weather[0] != VK_NULL_HANDLE) {
     WeatherDrawLocked(state, *recording, &twin->second, post, pictures, index, &pipeline, &set, &offset);
   }
   if (pipeline == VK_NULL_HANDLE || set == VK_NULL_HANDLE) return false;
-  if (!twin->second.drawn && (post->shared.bloom || post->shared.history)) {
+  if (!twin->second.drawn && state.look.Joined() && (post->shared.bloom || post->shared.history)) {
     twin->second.drawn = true;
     LastPassDone done;
     done.bloom = post->shared.bloom;
@@ -1568,7 +1688,7 @@ void NoteBoundPipeline(VkCommandBuffer commands, VkPipeline pipeline) {
 
 bool PlanTwinLocked(Shaders& state, VkDevice device, const VkGraphicsPipelineCreateInfo& info,
                     const VkPipelineShaderStageCreateInfo* stages, TwinPlan* plan) {
-  const bool rains = state.weather != WeatherKind::kNone;
+  const bool rains = state.scene_on;
   if ((!state.look.Joined() && !rains) || info.pStages == nullptr || stages == nullptr) return false;
   int vertex = -1;
   int fragment = -1;
@@ -1594,7 +1714,7 @@ bool PlanTwinLocked(Shaders& state, VkDevice device, const VkGraphicsPipelineCre
                                ": its pipeline layout has no room for their pictures");
     }
     if (rains) {
-      SayOnceLocked(state, std::string("weather: ") + WeatherName(state.weather) + " stays in the sky for " + label +
+      SayOnceLocked(state, SceneTag(state) + " stays in the sky for " + label +
                                ": its pipeline layout has no room for what the weather reads");
     }
     return false;
@@ -1618,7 +1738,7 @@ bool PlanTwinLocked(Shaders& state, VkDevice device, const VkGraphicsPipelineCre
   }
   if (rains && post->shared.weather) {
     for (int mode = 0; mode < 3; ++mode) {
-      if (mode != 0 && !state.weather_depth) break;
+      if (mode != 0 && !state.depth_wanted) break;
       const WeatherCode code = WeatherShader(state.weather, static_cast<WeatherDepth>(mode));
       LastPassJoin with = join;
       with.weather = code.words;
@@ -1694,7 +1814,7 @@ void MakeTwins(VkDevice device, VkPipelineCache cache, std::uint32_t count, cons
                                       static_cast<int>(result)));
     }
     if (weather_result != VK_SUCCESS) {
-      SayOnceLocked(state, std::string("weather: ") + WeatherName(state.weather) + " loses a pipeline in " + plan.label +
+      SayOnceLocked(state, SceneTag(state) + " loses a pipeline in " + plan.label +
                                Format(": the graphics driver refused it (result %d)", static_cast<int>(weather_result)));
     }
     if (twin.pipeline == VK_NULL_HANDLE && twin.weather[0] == VK_NULL_HANDLE) {
@@ -1721,7 +1841,7 @@ void MakeTwins(VkDevice device, VkPipelineCache cache, std::uint32_t count, cons
       SayOnceLocked(state, "shaders: " + plan.shaders + " in " + plan.label + ", from the second frame on");
     }
     if (rains) {
-      SayOnceLocked(state, std::string("weather: ") + WeatherName(state.weather) + " goes into " + plan.label +
+      SayOnceLocked(state, SceneTag(state) + " goes into " + plan.label +
                                (twin.weather[1] != VK_NULL_HANDLE ? ", with a shader that reads the game's depth picture"
                                                                   : ", without the game's depth picture"));
     }
@@ -1740,6 +1860,7 @@ struct Replacement {
   bool undrawn = false;
   bool scene_values = false;
   bool main_view = false;
+  bool watch = false;
   std::string shaders;
 };
 
@@ -1845,11 +1966,28 @@ std::unique_ptr<Replacement> PlanReplacementLocked(Shaders& state, VkDevice devi
     return replacement;
   }
 
-  SkyPlan plan;
-  if (state.sky.empty() || !PlanSkyPipeline(state.sky, vertex_name, fragment_name, true, &plan)) return nullptr;
   const VkPipelineDepthStencilStateCreateInfo* depth = info.pDepthStencilState;
   const bool depth_test = depth != nullptr && depth->sType == VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO &&
                           depth->depthTestEnable != VK_FALSE;
+  const bool unblended = info.pColorBlendState == nullptr || info.pColorBlendState->attachmentCount == 0 ||
+                         info.pColorBlendState->pAttachments == nullptr ||
+                         info.pColorBlendState->pAttachments[0].blendEnable == VK_FALSE;
+  const bool own_sky = (vertex_name == kClassicVertex && OneOf(fragment_name, kClassicFragments)) ||
+                       (vertex_name == kAtmosphereVertex && OneOf(fragment_name, kAtmosphereFragments));
+  const auto watched = [&]() -> std::unique_ptr<Replacement> {
+    if (!own_sky || !depth_test || !unblended ||
+        !(state.scene_on || state.fog_known || state.light_match.on || state.look.Joined())) {
+      return nullptr;
+    }
+    auto replacement = std::make_unique<Replacement>();
+    replacement->watch = true;
+    replacement->main_view = true;
+    replacement->label = vertex_name + " + " + fragment_name;
+    replacement->stages.assign(info.pStages, info.pStages + info.stageCount);
+    return replacement;
+  };
+  SkyPlan plan;
+  if (state.sky.empty() || !PlanSkyPipeline(state.sky, vertex_name, fragment_name, true, &plan)) return watched();
   PlanSkyPipeline(state.sky, vertex_name, fragment_name, depth_test, &plan);
   const std::string pair = vertex_name + " + " + fragment_name;
   std::string why;
@@ -1890,7 +2028,7 @@ std::unique_ptr<Replacement> PlanReplacementLocked(Shaders& state, VkDevice devi
   }
   if (!why.empty()) {
     SayOnceLocked(state, "sky: " + pair + " keeps Roblox's own shaders: " + why);
-    return nullptr;
+    return watched();
   }
   bool blended = false;
   VkBlendFactor source = VK_BLEND_FACTOR_ONE;
@@ -1923,7 +2061,7 @@ std::unique_ptr<Replacement> PlanReplacementLocked(Shaders& state, VkDevice devi
   const VkShaderModule fragment_own = OwnModuleLocked(state, device, plan.fragment);
   if (vertex_own == VK_NULL_HANDLE || fragment_own == VK_NULL_HANDLE) {
     SayOnceLocked(state, "sky: " + pair + " keeps Roblox's own shaders: the graphics driver did not take " + plan.fragment);
-    return nullptr;
+    return watched();
   }
   auto replacement = std::make_unique<Replacement>();
   replacement->sky = true;
@@ -2169,7 +2307,7 @@ void TraceBegunPass(VkCommandBuffer commands, VkRenderPass pass, VkFramebuffer f
 }
 
 unsigned char* SceneBlockLocked(Shaders& state, VkDescriptorSet set, std::uint32_t dynamic_offset,
-                                std::uint64_t* memory, const char** why) {
+                                std::uint64_t* memory, const char** why, VkDeviceSize* room) {
   const auto named = state.set_buffers.find(Key(set));
   if (named == state.set_buffers.end()) {
     *why = "the set that names the scene's values was not seen";
@@ -2196,30 +2334,22 @@ unsigned char* SceneBlockLocked(Shaders& state, VkDescriptorSet set, std::uint32
     return nullptr;
   }
   *memory = Key(placed->second.memory);
+  if (room != nullptr) {
+    const VkDeviceSize mapped_room = mapped->second.size == VK_WHOLE_SIZE
+                                         ? VK_WHOLE_SIZE
+                                         : mapped->second.size - (in_memory - mapped->second.offset);
+    const VkDeviceSize named_room = named->second.range == VK_WHOLE_SIZE ? mapped_room : named->second.range;
+    *room = named_room == VK_WHOLE_SIZE ? kSceneBytes : std::min(named_room, mapped_room);
+  }
   return mapped->second.data + (in_memory - mapped->second.offset);
 }
 
-void NoteWeatherScene(VkCommandBuffer commands, VkPipelineLayout layout, VkDescriptorSet set,
-                      std::uint32_t dynamic_offset) {
-  Shaders& state = State();
-  std::lock_guard<std::mutex> lock(state.mutex);
-  const auto tenure = state.tenures.find(Key(commands));
-  if (tenure == state.tenures.end() || !tenure->second.scene_values || !tenure->second.main_view ||
-      layout != tenure->second.layout) {
-    return;
-  }
+void NoteSkyInPassLocked(Shaders& state, VkCommandBuffer commands) {
   Recording& recording = RecordingFor(commands);
-  const char* why = "";
-  std::uint64_t memory = 0;
-  unsigned char* block = SceneBlockLocked(state, set, dynamic_offset, &memory, &why);
-  if (block == nullptr) {
-    recording.scene = nullptr;
-    SayOnceLocked(state, std::string("weather: ") + WeatherName(state.weather) + " stays in the sky: " + why);
-    return;
-  }
-  recording.scene = block;
-  recording.scene_memory = memory;
-  if (!state.weather_depth || recording.depth != VK_NULL_HANDLE) return;
+  recording.sky_in_pass = true;
+  const auto extent = state.frame_extents.find(Key(recording.frame));
+  if (extent != state.frame_extents.end()) recording.scene_extent = extent->second;
+  if (!state.depth_wanted || recording.depth != VK_NULL_HANDLE) return;
   const auto held = state.frame_depths.find(Key(recording.frame));
   const auto pass = state.passes.find(Key(recording.pass));
   if (held == state.frame_depths.end() || pass == state.passes.end() || pass->second.depth < 0) return;
@@ -2238,19 +2368,7 @@ void NoteWeatherScene(VkCommandBuffer commands, VkPipelineLayout layout, VkDescr
   recording.depth_lent = false;
 }
 
-void MatchFog(VkCommandBuffer commands, VkPipelineLayout layout, VkDescriptorSet set, std::uint32_t dynamic_offset) {
-  Shaders& state = State();
-  std::lock_guard<std::mutex> lock(state.mutex);
-  const auto tenure = state.tenures.find(Key(commands));
-  if (tenure == state.tenures.end() || !tenure->second.scene_values || layout != tenure->second.layout) return;
-  const char* why = "";
-  std::uint64_t memory = 0;
-  unsigned char* block = SceneBlockLocked(state, set, dynamic_offset, &memory, &why);
-  if (block == nullptr) {
-    SayOnceLocked(state, std::string("sky: plain fog keeps the game's colour: ") + why);
-    return;
-  }
-  if (state.trace) TraceSceneValuesLocked(state, commands, layout, memory, block);
+void MatchFogLocked(Shaders& state, unsigned char* block) {
   float plain = 0.0f;
   float exposure = 0.0f;
   float own[3] = {0.0f, 0.0f, 0.0f};
@@ -2269,6 +2387,77 @@ void MatchFog(VkCommandBuffer commands, VkPipelineLayout layout, VkDescriptorSet
   SayOnceLocked(state, Format("sky: plain fog takes the sky's colour; how far it lets one see is the game's (its own "
                               "colour was %.3f %.3f %.3f, exposure %.2f)",
                               own[0], own[1], own[2], exposure));
+}
+
+void MatchLightLocked(Shaders& state, unsigned char* block, VkDeviceSize room) {
+  LitBlock now;
+  std::memcpy(now.lamp, block + kLampColourAt, sizeof(now.lamp));
+  std::memcpy(now.ambient, block + kAmbientAt, sizeof(now.ambient));
+  std::memcpy(now.sky, block + kSkyAmbientAt, sizeof(now.sky));
+  float exposure = 0.0f;
+  std::memcpy(&exposure, block + kExposure, sizeof(exposure));
+  for (int i = 0; i < 3; ++i) {
+    if (!std::isfinite(now.lamp[i]) || !std::isfinite(now.ambient[i]) || !std::isfinite(now.sky[i])) return;
+  }
+  if (!std::isfinite(exposure) || exposure < 0.001f || exposure > 1000.0f) return;
+  const auto known = state.lit_blocks.find(block);
+  const bool seen = known != state.lit_blocks.end();
+  const bool lamp_done = seen && std::memcmp(now.lamp, known->second.lamp, sizeof(now.lamp)) == 0;
+  const bool ambient_done = seen && std::memcmp(now.ambient, known->second.ambient, sizeof(now.ambient)) == 0;
+  const bool sky_done = seen && std::memcmp(now.sky, known->second.sky, sizeof(now.sky)) == 0;
+  if (lamp_done && ambient_done && sky_done) return;
+  const float scale = 4.0f * exposure;
+  LitBlock made = now;
+  if (!lamp_done) SkyLitValue(state.light_match, now.lamp, true, scale, made.lamp);
+  if (!ambient_done) SkyLitValue(state.light_match, now.ambient, false, scale, made.ambient);
+  if (!sky_done) SkyLitValue(state.light_match, now.sky, false, scale, made.sky);
+  std::memcpy(block + kLampColourAt, made.lamp, sizeof(made.lamp));
+  std::memcpy(block + kAmbientAt, made.ambient, sizeof(made.ambient));
+  std::memcpy(block + kSkyAmbientAt, made.sky, sizeof(made.sky));
+  if (room >= kAmbientCubeEnd && !ambient_done) {
+    for (std::size_t at = kAmbientNoCubeAt; at < kAmbientCubeEnd; at += 16) {
+      float one[3];
+      float lit[3];
+      std::memcpy(one, block + at, sizeof(one));
+      if (!std::isfinite(one[0]) || !std::isfinite(one[1]) || !std::isfinite(one[2])) continue;
+      SkyLitValue(state.light_match, one, false, scale, lit);
+      std::memcpy(block + at, lit, sizeof(lit));
+    }
+  }
+  if (state.lit_blocks.size() >= kMostLitBlocks) state.lit_blocks.clear();
+  state.lit_blocks[block] = made;
+  SayOnceLocked(state, Format("sky: the game's light follows the sky, never brighter than the game set it: its lamp "
+                              "%.2f %.2f %.2f becomes %.2f %.2f %.2f, its ambient light %.2f %.2f %.2f becomes %.2f "
+                              "%.2f %.2f",
+                              now.lamp[0], now.lamp[1], now.lamp[2], made.lamp[0], made.lamp[1], made.lamp[2],
+                              now.ambient[0], now.ambient[1], now.ambient[2], made.ambient[0], made.ambient[1],
+                              made.ambient[2]));
+}
+
+void CommitScene(VkCommandBuffer commands, Recording* recording) {
+  recording->sky_in_pass = false;
+  if (!g_scene_watch.load(std::memory_order_relaxed)) return;
+  const VkDescriptorSet set = recording->globals_set;
+  if (set == VK_NULL_HANDLE) return;
+  Shaders& state = State();
+  std::lock_guard<std::mutex> lock(state.mutex);
+  const char* why = "";
+  std::uint64_t memory = 0;
+  VkDeviceSize room = 0;
+  unsigned char* block = SceneBlockLocked(state, set, recording->globals_offset, &memory, &why, &room);
+  if (block == nullptr) {
+    recording->scene = nullptr;
+    if (state.scene_on) SayOnceLocked(state, SceneTag(state) + " waits: " + why);
+    if (state.fog_known) SayOnceLocked(state, std::string("sky: plain fog keeps the game's colour: ") + why);
+    return;
+  }
+  if (state.trace) TraceSceneValuesLocked(state, commands, recording->globals_layout, memory, block);
+  if (state.fog_known) MatchFogLocked(state, block);
+  if (state.light_match.on) MatchLightLocked(state, block, room);
+  if (state.scene_on) {
+    recording->scene = block;
+    recording->scene_memory = memory;
+  }
 }
 
 }
@@ -2314,8 +2503,7 @@ bool SkyFogColour(std::string_view sky, float shown[3]) {
   static constexpr Fog kFog[] = {
       {"clear", {0.81f, 0.88f, 0.91f}},  {"clouds", {0.84f, 0.88f, 0.89f}}, {"sunset", {0.75f, 0.60f, 0.37f}},
       {"rain", {0.45f, 0.49f, 0.55f}},   {"storm", {0.24f, 0.28f, 0.33f}},  {"snow", {0.79f, 0.81f, 0.84f}},
-      {"aurora", {0.15f, 0.20f, 0.25f}}, {"stars", {0.15f, 0.18f, 0.25f}},  {"galaxy", {0.16f, 0.21f, 0.23f}},
-      {"dusk", {0.64f, 0.48f, 0.47f}},   {"bloodmoon", {0.15f, 0.18f, 0.25f}}, {"lanterns", {0.20f, 0.20f, 0.25f}},
+      {"aurora", {0.15f, 0.20f, 0.25f}}, {"dusk", {0.64f, 0.48f, 0.47f}},
   };
   for (const Fog& fog : kFog) {
     if (fog.sky != sky) continue;
@@ -2450,6 +2638,51 @@ bool SkyShaderIsKnown(std::string_view name, const ShaderInterface& shader, std:
   return why->empty();
 }
 
+bool SkyLightFor(std::string_view sky, SkyLight* light) {
+  struct Entry {
+    std::string_view sky;
+    float lamp[3];
+    float ambient[3];
+  };
+  static constexpr Entry kEntries[] = {
+      {"rain", {0.30f, 0.33f, 0.38f}, {0.72f, 0.76f, 0.84f}},  {"storm", {0.14f, 0.16f, 0.20f}, {0.52f, 0.56f, 0.66f}},
+      {"snow", {0.55f, 0.58f, 0.64f}, {0.92f, 0.95f, 1.00f}},  {"sunset", {0.95f, 0.66f, 0.42f}, {0.85f, 0.74f, 0.70f}},
+      {"dusk", {0.55f, 0.36f, 0.30f}, {0.60f, 0.52f, 0.62f}},  {"aurora", {0.10f, 0.14f, 0.22f}, {0.22f, 0.30f, 0.42f}},
+  };
+  for (const Entry& entry : kEntries) {
+    if (entry.sky != sky) continue;
+    if (light != nullptr) {
+      light->on = true;
+      for (int i = 0; i < 3; ++i) {
+        light->lamp[i] = entry.lamp[i];
+        light->ambient[i] = entry.ambient[i];
+      }
+      light->lamp_floor = 0.06f;
+      light->ambient_floor = 0.10f;
+    }
+    return true;
+  }
+  return false;
+}
+
+void SkyLitValue(const SkyLight& light, const float original[3], bool lamp, float scale, float out[3]) {
+  const float* share = lamp ? light.lamp : light.ambient;
+  const float most = std::max(share[0], std::max(share[1], share[2]));
+  const float floor_level = (lamp ? light.lamp_floor : light.ambient_floor) / std::max(scale, 1.0e-6f);
+  for (int i = 0; i < 3; ++i) {
+    const float held = std::max(original[i], 0.0f);
+    const float tinted = held * share[i];
+    const float least = std::min(held, floor_level * (most > 0.0f ? share[i] / most : 1.0f));
+    out[i] = light.on ? std::min(held, std::max(tinted, least)) : original[i];
+  }
+}
+
+void SetSkyInGame(bool in_game) {
+  Shaders& state = State();
+  std::lock_guard<std::mutex> lock(state.mutex);
+  g_in_game.store(in_game || state.everywhere, std::memory_order_release);
+}
+
 SkyClock SkyClockAt(double seconds) {
   const double wrapped = std::fmod(std::max(seconds, 0.0), kClockWrapSeconds);
   SkyClock clock;
@@ -2469,6 +2702,19 @@ void ConfigureSkyShaders(const SkyOptions& options) {
   state.clock_rate = options.clock_rate > 0.0 ? options.clock_rate : 1.0;
   state.weather = WeatherKind::kNone;
   state.weather_depth = options.weather == 1;
+  state.scene_on = false;
+  state.depth_wanted = false;
+  state.fog_known = false;
+  state.everywhere = options.everywhere;
+  state.light_match = SkyLight();
+  state.lit_blocks.clear();
+  state.own_images.clear();
+  state.own_views.clear();
+  state.shown_frames.clear();
+  state.frame_extents.clear();
+  state.shown_steps = 0;
+  state.other_steps = 0;
+  for (auto& slot : g_scene_layouts) slot.store(0, std::memory_order_release);
   state.binds_since_weather = kWeatherSkyBinds;
   state.weather_slot = 0;
   state.passes.clear();
@@ -2547,13 +2793,20 @@ void ConfigureSkyShaders(const SkyOptions& options) {
       Log(state.keep_interface_boxes ? "sky: test switch: of Roblox's interface only the boxes are drawn"
                                      : "sky: test switch: Roblox's interface is not drawn");
     }
-    if (state.look.Any()) {
+    if (state.look.Plain() || state.look.Joined()) {
       LastPassDone all;
       all.sharpen = all.colour = all.vignette = all.bloom = all.motion_blur = true;
       Log("shaders: %s; they go into the step Roblox finishes the game's picture with, before its interface is drawn",
           ShaderLookText(state.look, all).c_str());
     }
+    if (state.look.Scene()) {
+      Log("shaders: %s; they are worked out from the game's own picture and its depth picture in the same step, in a "
+          "game only",
+          SceneLookText(state.look).c_str());
+    }
   }
+  state.scene_on = state.weather != WeatherKind::kNone || state.look.Scene();
+  state.depth_wanted = state.weather_depth && (state.weather != WeatherKind::kNone || state.look.Depth());
   state.set_buffers.clear();
   state.buffer_places.clear();
   state.memory_maps.clear();
@@ -2561,9 +2814,17 @@ void ConfigureSkyShaders(const SkyOptions& options) {
   RebuildTemplatesLocked(state);
   const bool fog = !state.sky.empty() && SkyUsesMaps(state.sky) && SkyFogColour(state.sky, state.fog);
   g_fog_wanted.store(fog, std::memory_order_release);
-  const bool rains = state.weather != WeatherKind::kNone;
-  g_values.store(fog || rains, std::memory_order_release);
+  state.fog_known = fog;
+  if (options.light_match && !state.sky.empty() && SkyLightFor(state.sky, &state.light_match)) {
+    Log("sky: the game's light is dimmed and tinted toward %s where it is brighter than that sky's light",
+        state.sky.c_str());
+  }
+  const bool rains = state.scene_on;
+  const bool lit = state.light_match.on;
+  g_values.store(fog || rains || lit, std::memory_order_release);
   g_weather.store(rains, std::memory_order_release);
+  g_scene_watch.store(fog || rains || lit, std::memory_order_release);
+  g_in_game.store(true, std::memory_order_release);
   if (!state.sky.empty() && SkyUsesMaps(state.sky)) {
     const std::uint32_t size = state.map_size;
     state.maps = std::async(std::launch::async, [size] {
@@ -2571,7 +2832,7 @@ void ConfigureSkyShaders(const SkyOptions& options) {
                  }).share();
   }
   g_trace.store(state.trace, std::memory_order_release);
-  g_join.store(state.look.Joined() || rains, std::memory_order_release);
+  g_join.store(state.look.Twinned() || rains, std::memory_order_release);
   g_clock_wanted.store(!state.sky.empty(), std::memory_order_release);
   g_active.store(state.trace || state.hide_interface || !state.sky.empty() || state.look.Any(),
                  std::memory_order_release);
@@ -2726,7 +2987,7 @@ void TraceBindOrder(VkCommandBuffer commands) {
 
 void ForgetSkyCommands(VkCommandBuffer commands) {
   if (g_trace.load(std::memory_order_relaxed)) TraceBindOrder(commands);
-  if (g_join.load(std::memory_order_relaxed)) {
+  if (g_join.load(std::memory_order_relaxed) || g_scene_watch.load(std::memory_order_relaxed)) {
     if (Recording* known = FindRecording(commands)) *known = Recording{commands, 0, VK_NULL_HANDLE};
     const std::uint64_t bit = BloomBit(Key(commands));
     if (((g_pending.load(std::memory_order_relaxed) | g_awaiting.load(std::memory_order_relaxed)) & bit) != 0) {
@@ -2800,6 +3061,12 @@ void RememberSkyTarget(VkImage image, const VkImageCreateInfo& info) {
     DropDepthLocked(state, Key(image));
     state.depth_images[Key(image)] = depth;
   }
+  const VkImageUsageFlags drawn = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
+  if (g_join.load(std::memory_order_relaxed) && image != VK_NULL_HANDLE && (info.usage & drawn) != 0) {
+    Shaders& state = State();
+    std::lock_guard<std::mutex> lock(state.mutex);
+    state.own_images.insert(Key(image));
+  }
   const VkImageUsageFlags wanted = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
   if (!g_join.load(std::memory_order_relaxed) || image == VK_NULL_HANDLE || (info.usage & wanted) != wanted) return;
   TargetImage target;
@@ -2825,6 +3092,7 @@ void ForgetSkyTarget(VkImage image) {
   if (!g_join.load(std::memory_order_relaxed)) return;
   Shaders& state = State();
   std::lock_guard<std::mutex> lock(state.mutex);
+  state.own_images.erase(Key(image));
   if (state.target_images.erase(Key(image)) == 0) return;
   std::vector<std::uint64_t> views;
   for (const auto& view : state.target_views) {
@@ -2855,6 +3123,11 @@ void RememberSkyView(VkImageView view, const VkImageViewCreateInfo& info) {
   if (!g_join.load(std::memory_order_relaxed) || view == VK_NULL_HANDLE) return;
   Shaders& state = State();
   std::lock_guard<std::mutex> lock(state.mutex);
+  if (state.own_images.count(Key(info.image)) != 0) {
+    state.own_views.insert(Key(view));
+  } else {
+    state.own_views.erase(Key(view));
+  }
   const auto image = state.target_images.find(Key(info.image));
   if (image == state.target_images.end()) return;
   const std::uint32_t level = std::min<std::uint32_t>(info.subresourceRange.baseMipLevel, 30);
@@ -3115,6 +3388,13 @@ ELIXIR_SYSV VkResult elixir_vk_intercept_vkCreatePipelineLayout(VkDevice device,
     if (inserted.second) vk::Log("trace: pipeline layout L%d: %s", inserted.first->second, shape.c_str());
     layout.trace_id = inserted.first->second;
   }
+  if (!layout.shapes.empty()) {
+    for (const vk::SkyBinding& binding : layout.shapes[0].bindings) {
+      if (binding.binding == 0 && binding.type == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC) {
+        vk::NameSceneLayout(vk::Key(*pPipelineLayout));
+      }
+    }
+  }
   state.layouts[vk::Key(*pPipelineLayout)] = std::move(layout);
   return result;
 }
@@ -3126,6 +3406,7 @@ ELIXIR_SYSV void elixir_vk_intercept_vkDestroyPipelineLayout(VkDevice device, Vk
     std::lock_guard<std::mutex> lock(state.mutex);
     state.layouts.erase(vk::Key(pipelineLayout));
     state.join_layouts.erase(vk::Key(pipelineLayout));
+    vk::ForgetSceneLayout(vk::Key(pipelineLayout));
     bool forgotten = false;
     for (auto it = state.sky_pipelines.begin(); it != state.sky_pipelines.end();) {
       if (it->second.layout == pipelineLayout) {
@@ -3218,6 +3499,16 @@ ELIXIR_SYSV VkResult elixir_vk_intercept_vkCreateGraphicsPipelines(VkDevice devi
     if (state.trace && pPipelines[i] != VK_NULL_HANDLE) {
       state.pipeline_labels[vk::Key(pPipelines[i])] = vk::PipelineNames(state, pCreateInfos[i]);
     }
+    if (replacements[i] != nullptr && replacements[i]->watch && pPipelines[i] != VK_NULL_HANDLE) {
+      vk::SkyPipeline seen;
+      seen.layout = pCreateInfos[i].layout;
+      seen.main_view = true;
+      seen.watched = true;
+      seen.drawn = true;
+      seen.label = replacements[i]->label;
+      state.sky_pipelines[vk::Key(pPipelines[i])] = std::move(seen);
+      continue;
+    }
     if (replacements[i] == nullptr || !replacements[i]->sky || pPipelines[i] == VK_NULL_HANDLE) continue;
     vk::SkyPipeline pipeline;
     pipeline.layout = pCreateInfos[i].layout;
@@ -3288,6 +3579,8 @@ ELIXIR_SYSV void elixir_vk_intercept_vkCmdBindPipeline(VkCommandBuffer commandBu
       vk::RebuildTenuresLocked(state);
     }
     if (found == state.sky_pipelines.end()) return;
+    if (found->second.main_view) vk::NoteSkyInPassLocked(state, commandBuffer);
+    if (found->second.watched) return;
     layout = found->second.layout;
     pictures = found->second.pictures;
     const auto now = std::chrono::steady_clock::now();
@@ -3331,13 +3624,13 @@ ELIXIR_SYSV void elixir_vk_intercept_vkCmdBindDescriptorSets(VkCommandBuffer com
   const bool held = (vk::g_tenures.load(std::memory_order_relaxed) & vk::BloomBit(vk::Key(commandBuffer))) != 0 &&
                     pipelineBindPoint == VK_PIPELINE_BIND_POINT_GRAPHICS && pDescriptorSets != nullptr &&
                     descriptorSetCount != 0;
-  if (held && firstSet == 0 && dynamicOffsetCount != 0 && pDynamicOffsets != nullptr) {
-    if (vk::g_fog_wanted.load(std::memory_order_relaxed)) {
-      vk::MatchFog(commandBuffer, layout, pDescriptorSets[0], pDynamicOffsets[0]);
-    }
-    if (vk::g_weather.load(std::memory_order_relaxed)) {
-      vk::NoteWeatherScene(commandBuffer, layout, pDescriptorSets[0], pDynamicOffsets[0]);
-    }
+  if (vk::g_scene_watch.load(std::memory_order_relaxed) && pipelineBindPoint == VK_PIPELINE_BIND_POINT_GRAPHICS &&
+      pDescriptorSets != nullptr && descriptorSetCount != 0 && firstSet == 0 && dynamicOffsetCount != 0 &&
+      pDynamicOffsets != nullptr && vk::IsSceneLayout(vk::Key(layout))) {
+    vk::Recording& recording = vk::RecordingFor(commandBuffer);
+    recording.globals_set = pDescriptorSets[0];
+    recording.globals_layout = layout;
+    recording.globals_offset = pDynamicOffsets[0];
   }
   if (held && firstSet <= 1 && descriptorSetCount > 1 - firstSet) {
     const VkDescriptorSet pictures = vk::PicturesFor(commandBuffer, layout);
@@ -3489,10 +3782,11 @@ ELIXIR_SYSV void elixir_vk_intercept_vkGetDeviceQueue2(VkDevice device, const Vk
 
 ELIXIR_SYSV void elixir_vk_intercept_vkDestroyImageView(VkDevice device, VkImageView imageView,
                                                         const VkAllocationCallbacks*) {
-  if (vk::g_join.load(std::memory_order_relaxed) && vk::ViewMayBeTarget(vk::Key(imageView))) {
+  if (vk::g_join.load(std::memory_order_relaxed)) {
     vk::Shaders& state = vk::State();
     std::lock_guard<std::mutex> lock(state.mutex);
-    vk::DropViewLocked(state, vk::Key(imageView));
+    state.own_views.erase(vk::Key(imageView));
+    if (vk::ViewMayBeTarget(vk::Key(imageView))) vk::DropViewLocked(state, vk::Key(imageView));
   }
   if (vk::g_weather.load(std::memory_order_relaxed)) {
     vk::Shaders& state = vk::State();
@@ -3525,6 +3819,16 @@ ELIXIR_SYSV VkResult elixir_vk_intercept_vkCreateFramebuffer(VkDevice device, co
   }
   vk::Shaders& state = vk::State();
   std::lock_guard<std::mutex> lock(state.mutex);
+  bool shown = false;
+  for (uint32_t i = 0; i < pCreateInfo->attachmentCount; ++i) {
+    shown = shown || state.own_views.count(vk::Key(pCreateInfo->pAttachments[i])) == 0;
+  }
+  if (shown) {
+    state.shown_frames.insert(vk::Key(*pFramebuffer));
+  } else {
+    state.shown_frames.erase(vk::Key(*pFramebuffer));
+  }
+  state.frame_extents[vk::Key(*pFramebuffer)] = VkExtent2D{pCreateInfo->width, pCreateInfo->height};
   if (views.empty()) {
     state.frames.erase(vk::Key(*pFramebuffer));
   } else {
@@ -3540,6 +3844,8 @@ ELIXIR_SYSV void elixir_vk_intercept_vkDestroyFramebuffer(VkDevice device, VkFra
     std::lock_guard<std::mutex> lock(state.mutex);
     state.frames.erase(vk::Key(framebuffer));
     state.frame_depths.erase(vk::Key(framebuffer));
+    state.shown_frames.erase(vk::Key(framebuffer));
+    state.frame_extents.erase(vk::Key(framebuffer));
   }
   ELIXIR_VK_HOST(vkDestroyFramebuffer)(device, framebuffer, nullptr);
 }
@@ -3551,7 +3857,9 @@ ELIXIR_SYSV void elixir_vk_intercept_vkCmdBeginRenderPass(VkCommandBuffer comman
   if (vk::g_trace.load(std::memory_order_relaxed) && pRenderPassBegin != nullptr) {
     vk::TraceBegunPass(commandBuffer, pRenderPassBegin->renderPass, pRenderPassBegin->framebuffer);
   }
-  if (vk::g_weather.load(std::memory_order_relaxed)) vk::NoteWeatherPass(commandBuffer, pRenderPassBegin);
+  if (vk::g_join.load(std::memory_order_relaxed) || vk::g_scene_watch.load(std::memory_order_relaxed)) {
+    vk::NoteWeatherPass(commandBuffer, pRenderPassBegin);
+  }
   ELIXIR_VK_HOST(vkCmdBeginRenderPass)(commandBuffer, pRenderPassBegin, contents);
 }
 
@@ -3562,7 +3870,9 @@ ELIXIR_SYSV void elixir_vk_intercept_vkCmdBeginRenderPass2(VkCommandBuffer comma
   if (vk::g_trace.load(std::memory_order_relaxed) && pRenderPassBegin != nullptr) {
     vk::TraceBegunPass(commandBuffer, pRenderPassBegin->renderPass, pRenderPassBegin->framebuffer);
   }
-  if (vk::g_weather.load(std::memory_order_relaxed)) vk::NoteWeatherPass(commandBuffer, pRenderPassBegin);
+  if (vk::g_join.load(std::memory_order_relaxed) || vk::g_scene_watch.load(std::memory_order_relaxed)) {
+    vk::NoteWeatherPass(commandBuffer, pRenderPassBegin);
+  }
   ELIXIR_VK_HOST(vkCmdBeginRenderPass2)(commandBuffer, pRenderPassBegin, pSubpassBeginInfo);
 }
 
@@ -3573,21 +3883,27 @@ ELIXIR_SYSV void elixir_vk_intercept_vkCmdBeginRenderPass2KHR(VkCommandBuffer co
   if (vk::g_trace.load(std::memory_order_relaxed) && pRenderPassBegin != nullptr) {
     vk::TraceBegunPass(commandBuffer, pRenderPassBegin->renderPass, pRenderPassBegin->framebuffer);
   }
-  if (vk::g_weather.load(std::memory_order_relaxed)) vk::NoteWeatherPass(commandBuffer, pRenderPassBegin);
+  if (vk::g_join.load(std::memory_order_relaxed) || vk::g_scene_watch.load(std::memory_order_relaxed)) {
+    vk::NoteWeatherPass(commandBuffer, pRenderPassBegin);
+  }
   ELIXIR_VK_HOST(vkCmdBeginRenderPass2KHR)(commandBuffer, pRenderPassBegin, pSubpassBeginInfo);
 }
 
 ELIXIR_SYSV void elixir_vk_intercept_vkCmdBeginRendering(VkCommandBuffer commandBuffer,
                                                          const VkRenderingInfo* pRenderingInfo) {
   if (vk::g_pending.load(std::memory_order_relaxed) != 0) vk::NoteRenderingBegun(commandBuffer, pRenderingInfo);
-  if (vk::g_weather.load(std::memory_order_relaxed)) vk::NoteWeatherRendering(commandBuffer);
+  if (vk::g_join.load(std::memory_order_relaxed) || vk::g_scene_watch.load(std::memory_order_relaxed)) {
+    vk::NoteWeatherRendering(commandBuffer);
+  }
   ELIXIR_VK_HOST(vkCmdBeginRendering)(commandBuffer, pRenderingInfo);
 }
 
 ELIXIR_SYSV void elixir_vk_intercept_vkCmdBeginRenderingKHR(VkCommandBuffer commandBuffer,
                                                             const VkRenderingInfo* pRenderingInfo) {
   if (vk::g_pending.load(std::memory_order_relaxed) != 0) vk::NoteRenderingBegun(commandBuffer, pRenderingInfo);
-  if (vk::g_weather.load(std::memory_order_relaxed)) vk::NoteWeatherRendering(commandBuffer);
+  if (vk::g_join.load(std::memory_order_relaxed) || vk::g_scene_watch.load(std::memory_order_relaxed)) {
+    vk::NoteWeatherRendering(commandBuffer);
+  }
   ELIXIR_VK_HOST(vkCmdBeginRenderingKHR)(commandBuffer, pRenderingInfo);
 }
 
@@ -3691,6 +4007,10 @@ ELIXIR_SYSV void elixir_vk_intercept_vkCmdDrawIndexed(VkCommandBuffer commandBuf
 ELIXIR_SYSV VkResult elixir_vk_intercept_vkEndCommandBuffer(VkCommandBuffer commandBuffer) {
   if (vk::g_trace.load(std::memory_order_relaxed)) {
     vk::TraceValuesAgain(commandBuffer, "the end of its command buffer", false);
+  }
+  if (vk::g_scene_watch.load(std::memory_order_relaxed)) {
+    vk::Recording* recording = vk::FindRecording(commandBuffer);
+    if (recording != nullptr && recording->sky_in_pass) vk::CommitScene(commandBuffer, recording);
   }
   if (vk::g_weather.load(std::memory_order_relaxed)) vk::ReturnWeatherDepth(commandBuffer);
   if ((vk::g_pending.load(std::memory_order_relaxed) & vk::BloomBit(vk::Key(commandBuffer))) != 0) {

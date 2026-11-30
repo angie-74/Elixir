@@ -12,6 +12,7 @@ namespace {
 using namespace spirv;
 
 constexpr std::uint32_t kCapabilityShader = 1;
+constexpr std::uint32_t kCapabilityDerivativeControl = 51;
 constexpr std::uint32_t kModelFragment = 4;
 
 bool Fail(std::string* why, const char* reason) {
@@ -52,6 +53,8 @@ bool BodyOp(std::uint32_t op) {
     case kDPdx:
     case kDPdy:
     case kFwidth:
+    case kDPdxFine:
+    case kDPdyFine:
     case kPhi:
     case kLoopMerge:
     case kSelectionMerge:
@@ -177,6 +180,10 @@ bool GraftShader(const std::uint32_t* library, std::size_t count, std::uint32_t 
     }
     switch (op) {
       case kCapability:
+        if (n >= 1 && a[0] == kCapabilityDerivativeControl) {
+          made.fine_derivatives = true;
+          break;
+        }
         if (n < 1 || a[0] != kCapabilityShader) return Fail(why, "Elixir's own shader code needs a capability Roblox's shader lacks");
         break;
       case kExtension:

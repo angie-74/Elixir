@@ -8,14 +8,17 @@
 #include <string>
 #include <string_view>
 
+#include "graphics/vulkan/last_pass.h"
+
 namespace elixir::vulkan {
 
 enum class WeatherKind { kNone, kRain, kStorm, kSnow };
 enum class WeatherDepth { kNone = 0, kPlain = 1, kManySampled = 2 };
 
 inline constexpr std::size_t kWeatherSheets = 4;
-inline constexpr std::size_t kWeatherBytes = 512;
-inline constexpr std::size_t kWeatherUsedBytes = 480;
+inline constexpr std::size_t kWeatherBytes = 768;
+inline constexpr std::size_t kWeatherUsedBytes = 592;
+inline constexpr std::size_t kSceneLightBytes = 328;
 inline constexpr double kWeatherWrapSeconds = 3600.0;
 
 WeatherKind WeatherKindFor(std::string_view sky);
@@ -59,8 +62,27 @@ struct WeatherSheet {
 
 void WeatherSheets(WeatherKind kind, const WeatherView& view, std::uint32_t height, WeatherSheet sheets[kWeatherSheets]);
 
+struct SceneLight {
+  bool known = false;
+  float to_sun[3] = {0.0f, 1.0f, 0.0f};
+  float sun[3] = {0.0f, 0.0f, 0.0f};
+  float ambient[3] = {0.0f, 0.0f, 0.0f};
+  float fog[3] = {0.0f, 0.0f, 0.0f};
+  bool fog_used = false;
+  float exposure = 0.25f;
+};
+
+SceneLight ReadSceneLight(const unsigned char block[kSceneLightBytes]);
+bool WeatherPlace(const WeatherView& view, const float direction[3], float place[2]);
+
+struct SceneAir {
+  bool known = false;
+  float colour[3] = {0.0f, 0.0f, 0.0f};
+};
+
 void FillWeatherValues(WeatherKind kind, const WeatherView& view, double seconds, std::uint32_t width,
-                       std::uint32_t height, unsigned char values[kWeatherBytes]);
+                       std::uint32_t height, const ShaderLook& look, const SceneLight& light, const SceneAir& air,
+                       unsigned char values[kWeatherBytes]);
 
 }
 

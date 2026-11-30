@@ -18,6 +18,7 @@ struct GraftedShader {
   std::vector<std::uint32_t> annotations;
   std::vector<std::uint32_t> functions;
   std::uint32_t entry = 0;
+  bool fine_derivatives = false;
   std::uint32_t inputs[kGraftMostLocations] = {};
   std::uint32_t input_types[kGraftMostLocations] = {};
   std::uint32_t outputs[kGraftMostLocations] = {};

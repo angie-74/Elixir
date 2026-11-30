@@ -229,12 +229,13 @@ const std::vector<OptionSpec>& Options() {
        }},
       {"--shaders", true,
        [](LaunchOptions* o, const std::string& v) -> std::string {
-         if (v.size() > 128 || !ParseShaderSpec(v, nullptr)) {
+         if (v.size() > 512 || !ParseShaderSpec(v, nullptr)) {
            return "expected shaders as name=1..100 with commas between, got " + Quoted(v);
          }
          o->shaders = v;
          return {};
        }},
+      {"--sky-light", true, [](LaunchOptions* o, const std::string& v) { return OnOff(&o->sky_light, v); }},
       {"--accounts-dir", true,
        [](LaunchOptions* o, const std::string& v) { return PathOption(&o->accounts_dir, v); }},
       {"--activity-dir", true,
@@ -439,7 +440,8 @@ std::string RuntimeUsage() {
            "  --renderer vulkan  --present-mode fifo|mailbox|immediate  --frame-rate-cap <fps>\n"
            "  --resolution-scale <0.25-1.00>  --stretch <0.00-0.50>  --controller on|off\n"
            "  --sky <name>                one of Elixir's moving skies in place of each game's own\n"
-           "  --shaders <name=1-100,...>  sharpen, vibrance, contrast, warmth, vignette on the game's picture\n"
+           "  --shaders <name=1-100,...>  sharpen, bloom, ambientocclusion, reflections, fog and the rest\n"
+           "  --sky-light on|off          dim and tint the game's light toward the chosen sky (default off)\n"
            "  (no frame-rate cap or window mode: Roblox's own settings decide both)\n"
            "  --background-fps <5-60>     frames a second while another program is in front (default: no limit)\n"
            "  --background-mute on|off    no sound while another program is in front (default off)\n"
@@ -492,6 +494,7 @@ std::vector<std::string> FormatRuntimeArguments(const LaunchOptions& options) {
   if (!options.mods_dir.empty()) add("--mods-dir", NativeUtf8(options.mods_dir));
   if (!options.sky.empty()) add("--sky", options.sky);
   if (!options.shaders.empty()) add("--shaders", options.shaders);
+  if (options.sky_light) add("--sky-light", on_off(*options.sky_light));
   if (!options.accounts_dir.empty()) add("--accounts-dir", NativeUtf8(options.accounts_dir));
   if (!options.activity_dir.empty()) add("--activity-dir", NativeUtf8(options.activity_dir));
   if (options.wait_spin_us) add("--wait-spin", std::to_string(*options.wait_spin_us));

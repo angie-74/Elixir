@@ -25,6 +25,8 @@ struct SkyOptions {
   ShaderLook look;
   double clock_rate = 1.0;
   int weather = 1;
+  bool light_match = false;
+  bool everywhere = false;
 };
 
 std::vector<std::string> SkyNames();
@@ -51,6 +53,18 @@ void NoteSkySubmitted(VkCommandBuffer commands);
 
 bool SkyFogColour(std::string_view sky, float shown[3]);
 float SkyFogValue(float shown, float exposure);
+
+struct SkyLight {
+  bool on = false;
+  float lamp[3] = {1.0f, 1.0f, 1.0f};
+  float ambient[3] = {1.0f, 1.0f, 1.0f};
+  float lamp_floor = 0.0f;
+  float ambient_floor = 0.0f;
+};
+
+bool SkyLightFor(std::string_view sky, SkyLight* light);
+void SkyLitValue(const SkyLight& light, const float original[3], bool lamp, float scale, float out[3]);
+void SetSkyInGame(bool in_game);
 
 struct SkyShaderCode {
   const std::uint32_t* words = nullptr;

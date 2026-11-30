@@ -20,6 +20,7 @@ using namespace spirv;
 enum : std::uint32_t { kFAbs = 4, kSqrt = 31, kFMax = 40, kFMin = 37, kFClamp = 43, kFMix = 46, kSmoothStep = 49, kLength = 66 };
 
 constexpr std::uint32_t kModelFragment = 4;
+constexpr std::uint32_t kCapabilityDerivativeControl = 51;
 constexpr std::uint32_t kFirstTypeOp = 19;
 constexpr std::uint32_t kLastTypeOp = 39;
 constexpr std::uint32_t kListsEveryGlobal = 0x00010400u;
@@ -87,6 +88,7 @@ struct Parsed {
   std::uint32_t coordinate_load = 0;
   int coordinate_loads = 0;
   std::size_t sample_at = 0;
+  bool fine_derivatives = false;
 };
 
 bool Fail(std::string* why, const char* reason) {
@@ -117,6 +119,7 @@ bool Read(const std::uint32_t* words, std::size_t count, Parsed* out, std::strin
     const std::uint32_t* a = words + at + 1;
     const std::uint32_t n = length - 1;
     if (parsed.first_type == 0 && op >= kFirstTypeOp && op <= kLastTypeOp) parsed.first_type = at;
+    if (op == kCapability && n >= 1 && a[0] == kCapabilityDerivativeControl) parsed.fine_derivatives = true;
     if (op == kFunction && !resolved) {
       resolved = true;
       parsed.first_function = at;
@@ -297,7 +300,37 @@ ShaderLook ShaderLookFrom(const ShaderStrengths& strengths) {
   look.vignette = part(4);
   look.bloom = part(5);
   look.motion_blur = part(6);
+  look.ambient_occlusion = part(7);
+  look.reflections = part(8);
+  look.global_illumination = part(9);
+  look.tone = part(10);
+  look.god_rays = part(11);
+  look.contact_shadows = part(12);
+  look.depth_of_field = part(13);
+  look.lens_flare = part(14);
+  look.fog = part(15);
   return look;
+}
+
+std::string SceneLookText(const ShaderLook& look) {
+  std::string text;
+  const auto add = [&text](const char* name, float strength) {
+    if (strength <= 0.0f) return;
+    char part[64];
+    std::snprintf(part, sizeof(part), "%s%s %d%%", text.empty() ? "" : ", ", name,
+                  static_cast<int>(std::lround(strength * 100.0f)));
+    text += part;
+  };
+  add("ambient occlusion", look.ambient_occlusion);
+  add("reflections", look.reflections);
+  add("global illumination", look.global_illumination);
+  add("tone mapping", look.tone);
+  add("god rays", look.god_rays);
+  add("contact shadows", look.contact_shadows);
+  add("depth of field", look.depth_of_field);
+  add("lens flare", look.lens_flare);
+  add("fog", look.fog);
+  return text;
 }
 
 std::string ShaderLookText(const ShaderLook& look, const LastPassDone& done) {
@@ -561,6 +594,10 @@ bool EditLastPass(const std::uint32_t* words, std::size_t count, const ShaderLoo
   out.insert(out.end(), weather.functions.begin(), weather.functions.end());
   if (next > kLargestBound) return Fail(why, "its id bound is out of range");
   out[3] = next;
+  if (weather.fine_derivatives && !parsed.fine_derivatives) {
+    const std::uint32_t capability[2] = {(2u << 16) | kCapability, kCapabilityDerivativeControl};
+    out.insert(out.begin() + 5, std::begin(capability), std::end(capability));
+  }
   *edited = std::move(out);
   if (done != nullptr) *done = made;
   return true;

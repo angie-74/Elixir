@@ -50,7 +50,7 @@ struct SkyChoice {
   const wchar_t* title;
 };
 
-const std::array<SkyChoice, 12>& SkyChoices();
+const std::array<SkyChoice, 8>& SkyChoices();
 
 struct ShaderChoice {
   const char* id;

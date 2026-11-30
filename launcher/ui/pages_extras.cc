@@ -126,6 +126,12 @@ float App::BuildMods(Ui& ui, float x, float y, float width) {
       SetMenu(kSkyControl, sky_open ? -1 : sky_index, count);
     });
   }
+  cy = SettingRow(ui, cx, cy, cw, T(L"Light from the sky"), T(L"Dims and tints each game’s light to suit the sky."),
+                  ui.ToggleWidth(), 32.0f, &control, false);
+  if (ui.Toggle(L"mods.sky.light", control, &config_.mods.sky_light, T(L"Light from the sky"))) {
+    sky_pending_ = runtime_.running;
+    SaveConfig();
+  }
   y = EndOptions(cy) + 24.0f;
 
   y = SectionTitle(ui, x, y, width, T(L"Shaders"));

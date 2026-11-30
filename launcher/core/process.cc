@@ -310,7 +310,10 @@ std::vector<std::wstring> BuildRuntimeArguments(const LauncherConfig& config, co
     const std::wstring mods = ModsDirectory(paths);
     if (PathIsDirectory(mods)) args.insert(args.end(), {L"--mods-dir", mods});
   }
-  if (IsKnownSkyName(config.mods.sky)) args.insert(args.end(), {L"--sky", Utf8ToWide(config.mods.sky)});
+  if (IsKnownSkyName(config.mods.sky)) {
+    args.insert(args.end(), {L"--sky", Utf8ToWide(config.mods.sky)});
+    if (config.mods.sky_light) args.insert(args.end(), {L"--sky-light", L"on"});
+  }
   const std::string shaders = ShaderSpec(ShaderStrengthsOf(config.mods));
   if (!shaders.empty()) args.insert(args.end(), {L"--shaders", Utf8ToWide(shaders)});
   if (config.windows.background_fps_on) {

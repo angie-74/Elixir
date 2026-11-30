@@ -49,10 +49,6 @@ EFFECTS = [
     ('storm', real(SCENE=1, DARK=0.90, RAIN_ON=1, RAIN=1.25, SLANT=0.30, DRIFT=1.8, LIGHTNING=1)),
     ('snow', real(SCENE=1, DARK=0.0, SNOW_ON=1, SNOW=1.0, DRIFT=0.7)),
     ('aurora', real(SCENE=2, EXPOSURE=1.6, AURORA=1, KEEP=0.6, MILKY=0.022)),
-    ('stars', real(SCENE=2, EXPOSURE=1.6, METEORS=1, MOON=1)),
-    ('galaxy', real(SCENE=2, EXPOSURE=1.6, GALAXY=1, TURNING=1, METEORS=1, KEEP=0.5)),
-    ('bloodmoon', real(SCENE=2, EXPOSURE=1.6, MOON=2, MOON_SIZE=2.4, VEIL_ON=1, VEIL=0.55, MILKY=0.030, KEEP=0.4)),
-    ('lanterns', real(SCENE=2, EXPOSURE=1.6, LANTERNS=1, MILKY=0.020, KEEP=0.5)),
 ]
 
 FRAGMENTS = [

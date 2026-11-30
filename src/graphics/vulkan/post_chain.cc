@@ -314,7 +314,7 @@ bool MakePostShared(const PostVk& vk, VkDevice device, const ShaderLook& look, b
   }
   shared->device = device;
   shared->history = look.motion_blur > 0.0f;
-  shared->bloom = look.bloom > 0.0f;
+  shared->bloom = look.bloom > 0.0f || look.Glow();
   shared->weather = weather;
   if (!shared->history && !shared->bloom && !shared->weather) {
     if (why != nullptr) *why = "neither is switched on";
@@ -384,7 +384,7 @@ bool MakePostShared(const PostVk& vk, VkDevice device, const ShaderLook& look, b
     joined[joined_count++] = VkDescriptorSetLayoutBinding{kJoinHistoryBinding, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
                                                           1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
   }
-  if (shared->bloom) {
+  if (shared->bloom || shared->weather) {
     joined[joined_count++] = VkDescriptorSetLayoutBinding{kJoinBloomBinding, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
                                                           1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
   }
@@ -570,6 +570,8 @@ bool MakeJoinSet(const PostVk& vk, const PostShared& shared, const PostPictures&
   }
   if (shared.bloom && pictures.levels.size() >= 2) {
     WritePicture(vk, shared, made, kJoinBloomBinding, pictures.levels[1].view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+  } else if (shared.weather && pictures.scene_view != VK_NULL_HANDLE) {
+    WritePicture(vk, shared, made, kJoinBloomBinding, pictures.scene_view, pictures.scene_layout);
   }
   if (shared.weather) {
     if (depth != VK_NULL_HANDLE) WritePicture(vk, shared, made, kJoinDepthBinding, depth, depth_layout, true);

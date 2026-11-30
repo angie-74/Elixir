@@ -33,10 +33,18 @@ constexpr double kWidest = 0.0045;
 constexpr double kSplashCell = 0.9;
 constexpr double kPoolCell = 7.0;
 constexpr double kSplashShare = 0.36;
-constexpr double kGroundReach = 70.0;
-constexpr float kRainBrim = 0.62f;
-constexpr float kStormBrim = 0.56f;
+constexpr double kGroundReach = 220.0;
+constexpr float kRainBrim = 0.66f;
+constexpr float kStormBrim = 0.61f;
 constexpr double kCells = 65536.0;
+constexpr std::size_t kAmbientAt = 208;
+constexpr std::size_t kSkyAmbientAt = 224;
+constexpr std::size_t kLampColourAt = 240;
+constexpr std::size_t kLampWayAt = 256;
+constexpr std::size_t kFogParamsAt = 288;
+constexpr std::size_t kFogColourAt = 304;
+constexpr std::size_t kExposureAt = 324;
+constexpr float kBrightest = 64.0f;
 
 constexpr Shape kRainShapes[kWeatherSheets] = {{2.2, 1.50, 2.6, 0.80, 36.0, 0.11, 0.37, 0.17, 0.35, 0.0},
                                                {5.0, 1.25, 3.0, 0.85, 38.0, 0.12, 1.21, 0.21, 0.50, 0.0},
@@ -144,12 +152,21 @@ const char* WeatherName(WeatherKind kind) {
     case WeatherKind::kSnow:
       return "snow";
     default:
-      return "no weather";
+      return "the scene's shading";
   }
 }
 
 WeatherCode WeatherShader(WeatherKind kind, WeatherDepth depth) {
-  if (kind == WeatherKind::kNone) return WeatherCode();
+  if (kind == WeatherKind::kNone) {
+    switch (depth) {
+      case WeatherDepth::kPlain:
+        return WeatherCode{kWeatherNoneDepth, std::size(kWeatherNoneDepth)};
+      case WeatherDepth::kManySampled:
+        return WeatherCode{kWeatherNoneDepthMany, std::size(kWeatherNoneDepthMany)};
+      default:
+        return WeatherCode{kWeatherNoneAlone, std::size(kWeatherNoneAlone)};
+    }
+  }
   const bool snow = kind == WeatherKind::kSnow;
   switch (depth) {
     case WeatherDepth::kPlain:
@@ -269,6 +286,63 @@ double WeatherReach(const WeatherView& view, double device_depth) {
   return 1.0 / std::max(device_depth * view.depth_scale + view.depth_offset, 1.0e-6);
 }
 
+SceneLight ReadSceneLight(const unsigned char block[kSceneLightBytes]) {
+  SceneLight light;
+  if (block == nullptr) return light;
+  const auto three = [block](std::size_t at, float out[3]) {
+    std::memcpy(out, block + at, 3 * sizeof(float));
+    return std::isfinite(out[0]) && std::isfinite(out[1]) && std::isfinite(out[2]);
+  };
+  float ambient[3];
+  float sky[3];
+  float lamp[3];
+  float way[3];
+  float fog[3];
+  float fog_params[4];
+  float exposure = 0.0f;
+  std::memcpy(&exposure, block + kExposureAt, sizeof(exposure));
+  std::memcpy(fog_params, block + kFogParamsAt, sizeof(fog_params));
+  if (!three(kAmbientAt, ambient) || !three(kSkyAmbientAt, sky) || !three(kLampColourAt, lamp) ||
+      !three(kLampWayAt, way) || !three(kFogColourAt, fog) || !std::isfinite(exposure) || exposure < 0.001f ||
+      exposure > 1000.0f) {
+    return light;
+  }
+  const float length = std::sqrt(way[0] * way[0] + way[1] * way[1] + way[2] * way[2]);
+  if (!(length > 0.5f && length < 1.5f)) return light;
+  const float scale = 4.0f * exposure;
+  for (int i = 0; i < 3; ++i) {
+    light.to_sun[i] = -way[i] / length;
+    light.sun[i] = std::min(std::max(lamp[i] * scale, 0.0f), kBrightest);
+    light.ambient[i] = std::min(std::max((ambient[i] + sky[i]) * scale, 0.0f), kBrightest);
+    light.fog[i] = std::min(std::max(fog[i] * scale, 0.0f), kBrightest);
+  }
+  light.fog_used = std::isfinite(fog_params[2]) && fog_params[2] < 0.0f;
+  light.exposure = exposure;
+  light.known = true;
+  return light;
+}
+
+bool WeatherPlace(const WeatherView& view, const float direction[3], float place[2]) {
+  const double way[3] = {direction[0], direction[1], direction[2]};
+  const double along = Dot(way, view.axis);
+  place[0] = 0.5f;
+  place[1] = 0.5f;
+  if (!(along > 1.0e-4)) return false;
+  const double aa = Dot(view.across, view.across);
+  const double dd = Dot(view.down, view.down);
+  const double ad = Dot(view.across, view.down);
+  const double size = aa * dd - ad * ad;
+  if (!(size > 1.0e-18)) return false;
+  const double from_corner[3] = {way[0] / along - view.corner[0], way[1] / along - view.corner[1],
+                                 way[2] / along - view.corner[2]};
+  const double u = (Dot(view.across, from_corner) * dd - Dot(view.down, from_corner) * ad) / size;
+  const double v = (Dot(view.down, from_corner) * aa - Dot(view.across, from_corner) * ad) / size;
+  if (!std::isfinite(u) || !std::isfinite(v)) return false;
+  place[0] = static_cast<float>(std::min(std::max(u, -8.0), 9.0));
+  place[1] = static_cast<float>(std::min(std::max(v, -8.0), 9.0));
+  return true;
+}
+
 void WeatherSheets(WeatherKind kind, const WeatherView& view, std::uint32_t height, WeatherSheet sheets[kWeatherSheets]) {
   const bool snow = kind == WeatherKind::kSnow;
   const bool storm = kind == WeatherKind::kStorm;
@@ -297,10 +371,48 @@ void WeatherSheets(WeatherKind kind, const WeatherView& view, std::uint32_t heig
 }
 
 void FillWeatherValues(WeatherKind kind, const WeatherView& view, double seconds, std::uint32_t width,
-                       std::uint32_t height, unsigned char values[kWeatherBytes]) {
+                       std::uint32_t height, const ShaderLook& look, const SceneLight& light, const SceneAir& air,
+                       unsigned char values[kWeatherBytes]) {
   std::memset(values, 0, kWeatherBytes);
   const bool snow = kind == WeatherKind::kSnow;
   const bool storm = kind == WeatherKind::kStorm;
+  const bool falls = kind != WeatherKind::kNone;
+  {
+    const float luma[3] = {0.2126f, 0.7152f, 0.0722f};
+    float sun_lum = 0.0f;
+    float ambient_lum = 0.0f;
+    for (int i = 0; i < 3; ++i) {
+      sun_lum += light.sun[i] * luma[i];
+      ambient_lum += light.ambient[i] * luma[i];
+    }
+    const float overcast = storm ? 0.0f : (kind == WeatherKind::kRain ? 0.15f : (snow ? 0.35f : 1.0f));
+    const float direct = light.known && sun_lum > 0.0f ? overcast * sun_lum / (sun_lum + ambient_lum + 1.0e-4f) : 0.0f;
+    float place[2] = {0.5f, 0.5f};
+    const bool ahead = light.known && WeatherPlace(view, light.to_sun, place);
+    float colour[3];
+    for (int i = 0; i < 3; ++i) {
+      colour[i] = air.known ? air.colour[i]
+                            : (light.fog_used ? light.fog[i] : 0.55f * light.ambient[i] + 0.12f * light.sun[i]);
+    }
+    const float sun[4] = {light.to_sun[0], light.to_sun[1], light.to_sun[2], direct};
+    const float sun_light[4] = {light.sun[0], light.sun[1], light.sun[2], light.known ? 1.0f : 0.0f};
+    const float air_colour[4] = {colour[0], colour[1], colour[2], 0.0f};
+    const float sun_place[4] = {place[0], place[1], ahead ? 1.0f : 0.0f,
+                                static_cast<float>(std::max<std::uint32_t>(width, 1)) /
+                                    static_cast<float>(std::max<std::uint32_t>(height, 1))};
+    const float shade[4] = {look.ambient_occlusion, look.global_illumination, look.reflections,
+                            light.known ? look.contact_shadows : 0.0f};
+    const float lens[4] = {look.depth_of_field, light.known ? look.god_rays : 0.0f, look.lens_flare, look.fog};
+    const float veil = storm ? 0.70f : (kind == WeatherKind::kRain ? 0.55f : (snow ? 0.45f : 0.0f));
+    const float tone[4] = {look.tone, look.reflections > 0.0f ? 1.0f : 0.0f, veil, 0.0f};
+    PutFloats(values, 480, sun);
+    PutFloats(values, 496, sun_light);
+    PutFloats(values, 512, air_colour);
+    PutFloats(values, 528, sun_place);
+    PutFloats(values, 544, shade);
+    PutFloats(values, 560, lens);
+    PutFloats(values, 576, tone);
+  }
   const double t = std::fmod(std::max(seconds, 0.0), kWeatherWrapSeconds);
   const float ray[4] = {static_cast<float>(view.corner[0]), static_cast<float>(view.corner[1]),
                         static_cast<float>(view.corner[2]), static_cast<float>(view.depth_scale)};
@@ -314,7 +426,7 @@ void FillWeatherValues(WeatherKind kind, const WeatherView& view, double seconds
 
   const double gust = storm ? 1.0 + 0.30 * std::sin(t * 0.53 + 1.3) * std::sin(t * 0.17 + 0.4)
                             : 0.86 + 0.14 * std::sin(t * 0.37 + 1.3) * std::sin(t * 0.11);
-  const double strength = (storm ? 1.45 : 1.0) * (snow ? 1.0 : gust);
+  const double strength = falls ? (storm ? 1.45 : 1.0) * (snow ? 1.0 : gust) : 0.0;
   const float amount[4] = {static_cast<float>(strength), storm ? 1.0f : 0.9f, snow ? 0.5f : (storm ? 1.0f : 0.85f),
                            static_cast<float>(kGroundReach)};
   PutFloats(values, 48, amount);

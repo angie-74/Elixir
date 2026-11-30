@@ -10,7 +10,8 @@ They are the drawing steps Elixir adds after Roblox's own for bloom and motion b
 parts of the picture and mixes the picture with the frames before it (alone or both at once), a step that halves a
 picture and one that doubles it. weather.frag is not a step of its own: it is the rain and snow that Elixir adds
 into Roblox's last step (see shader_graft.cc), once for rain and once for snow, each without the game's depth
-picture, with it, and with a many-sampled one. The output is checked in, so a normal build needs neither this
+picture, with it, and with a many-sampled one; a third set without rain or snow carries the shaders that read the
+scene (ambient occlusion, reflections, fog and the rest). The output is checked in, so a normal build needs neither this
 script nor a compiler.
 """
 import argparse
@@ -30,8 +31,9 @@ SHADERS = [('kPostWhole', 'whole.vert', 'vertex', []),
            ('kPostBoth', 'gather.frag', 'fragment', ['-DGLOW=1', '-DTRAIL=1']),
            ('kPostDown', 'down.frag', 'fragment', []), ('kPostUp', 'up.frag', 'fragment', [])]
 WEATHER_OUTPUT = os.path.join(ROOT, 'src', 'graphics', 'vulkan', 'generated', 'weather_shaders.inc')
-WEATHER = [('kWeather%s%s' % (kind, depth), 'weather.frag', 'fragment', ['-DSNOW=%d' % snow, '-DDEPTH=%d' % mode])
-           for snow, kind in enumerate(('Rain', 'Snow')) for mode, depth in enumerate(('Alone', 'Depth', 'DepthMany'))]
+WEATHER = [('kWeather%s%s' % (kind, depth), 'weather.frag', 'fragment', ['-DWEATHER=%d' % falls, '-DDEPTH=%d' % mode])
+           for falls, kind in enumerate(('None', 'Rain', 'Snow'))
+           for mode, depth in enumerate(('Alone', 'Depth', 'DepthMany'))]
 
 LEGAL = ('// Copyright 2026 Elixir Project Authors\n'
          '// Licensed under the Apache License, Version 2.0\n'
