@@ -51,6 +51,21 @@ Status ReadFloat(JNIEnv* env, jclass info_class, jobject info, const char* name,
   return CheckJni(env, name);
 }
 
+Status ReadOptionalFloat(JNIEnv* env, jclass info_class, jobject info,
+                         const char* name, float* value) {
+  *value = 0.0F;
+  const jfieldID field = env->GetFieldID(info_class, name, "F");
+  if (env->ExceptionCheck() != JNI_FALSE) {
+    env->ExceptionClear();
+    return Status::Ok();
+  }
+  if (field == nullptr) {
+    return Status::Ok();
+  }
+  *value = env->GetFloatField(info, field);
+  return CheckJni(env, name);
+}
+
 Status ReadInt(JNIEnv* env, jclass info_class, jobject info, const char* name,
                int* value) {
   jfieldID field = nullptr;
@@ -134,6 +149,22 @@ Status Snapshot(JNIEnv* env, jobject info,
   if (status.ok()) {
     status = ReadBoolean(env, info_class, info, "textWrapped",
                          &candidate.text_wrapped);
+  }
+  if (status.ok()) {
+    status = ReadOptionalFloat(env, info_class, info, "paddingLeft",
+                               &candidate.padding_left);
+  }
+  if (status.ok()) {
+    status = ReadOptionalFloat(env, info_class, info, "paddingTop",
+                               &candidate.padding_top);
+  }
+  if (status.ok()) {
+    status = ReadOptionalFloat(env, info_class, info, "paddingRight",
+                               &candidate.padding_right);
+  }
+  if (status.ok()) {
+    status = ReadOptionalFloat(env, info_class, info, "paddingBottom",
+                               &candidate.padding_bottom);
   }
 
   env->DeleteLocalRef(info_class);

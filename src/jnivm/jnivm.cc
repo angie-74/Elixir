@@ -2554,19 +2554,63 @@ constexpr char kRobloxShowKeyboardSignature[] =
     "(JZ[BLcom/roblox/engine/jni/model/NativeTextBoxInfo;)V";
 constexpr char kRobloxLegacyTextBoxInfoConstructor[] = "(FFFFFZIIIIIIZZ)V";
 constexpr char kRobloxTextBoxInfoConstructor[] = "(FFFFFZIIIIIIZZZ)V";
+constexpr char kRobloxPaddedTextBoxInfoConstructor[] =
+    "(FFFFFZIIIIIIZZZFFFF)V";
+constexpr const char* kRobloxTextBoxPaddingFields[] = {
+    "paddingLeft", "paddingTop", "paddingRight", "paddingBottom"};
 
-bool IsRobloxTextBoxInfoConstructor(jmethodID method_id) {
+constexpr char kRobloxTextBoxInfoArguments[] = "(FFFFFZIIIIIIZZ";
+constexpr char kRobloxTextBoxInfoClass[] =
+    "com/roblox/engine/jni/model/NativeTextBoxInfo";
+constexpr char kRobloxTextBoxInfoCopyConstructor[] =
+    "(Lcom/roblox/engine/jni/model/NativeTextBoxInfo;)V";
+std::atomic<bool> g_roblox_text_box_info_form_reported{false};
+
+const char* RobloxTextBoxInfoLaterArguments(jmethodID method_id) {
   if (std::strcmp(MethodName(method_id), "<init>") != 0) {
-    return false;
+    return nullptr;
   }
   const char* signature = MethodSignature(method_id);
-  return std::strcmp(signature, kRobloxLegacyTextBoxInfoConstructor) == 0 ||
-         std::strcmp(signature, kRobloxTextBoxInfoConstructor) == 0;
+  const std::size_t known = sizeof(kRobloxTextBoxInfoArguments) - 1;
+  return std::strncmp(signature, kRobloxTextBoxInfoArguments, known) == 0
+             ? signature + known
+             : nullptr;
+}
+
+bool IsRobloxTextBoxInfoConstructor(jmethodID method_id) {
+  return RobloxTextBoxInfoLaterArguments(method_id) != nullptr;
 }
 
 bool HasRobloxTextBoxEditableArgument(jmethodID method_id) {
-  return std::strcmp(MethodSignature(method_id),
-                     kRobloxTextBoxInfoConstructor) == 0;
+  const char* later = RobloxTextBoxInfoLaterArguments(method_id);
+  return later != nullptr && later[0] == 'Z';
+}
+
+bool HasRobloxTextBoxPaddingArguments(jmethodID method_id) {
+  const char* later = RobloxTextBoxInfoLaterArguments(method_id);
+  return later != nullptr && std::strncmp(later, "ZFFFF", 5) == 0;
+}
+
+void NoteRobloxTextBoxInfoConstructor(const std::string& class_name,
+                                      jmethodID method_id) {
+  if (class_name != kRobloxTextBoxInfoClass ||
+      std::strcmp(MethodName(method_id), "<init>") != 0) {
+    return;
+  }
+  const char* signature = MethodSignature(method_id);
+  if (std::strcmp(signature, kRobloxLegacyTextBoxInfoConstructor) == 0 ||
+      std::strcmp(signature, kRobloxTextBoxInfoConstructor) == 0 ||
+      std::strcmp(signature, kRobloxPaddedTextBoxInfoConstructor) == 0 ||
+      std::strcmp(signature, kRobloxTextBoxInfoCopyConstructor) == 0 ||
+      g_roblox_text_box_info_form_reported.exchange(true)) {
+    return;
+  }
+  std::fprintf(stderr,
+               "  [input] Roblox describes a text box with values Elixir does not know (%s): %s\n",
+               signature,
+               IsRobloxTextBoxInfoConstructor(method_id)
+                   ? "its place and size are read from the first ones"
+                   : "its place and size cannot be read, so typed text is not shown");
 }
 
 void ClearSensitiveString(std::string* value) {
@@ -2665,6 +2709,10 @@ bool SnapshotRobloxTextInputShow(jlong text_box, jboolean show_native_input,
   snapshot.info.manual_focus_release =
       BooleanFieldValue(info_object, "manualFocusRelease");
   snapshot.info.text_wrapped = BooleanFieldValue(info_object, "textWrapped");
+  snapshot.info.padding_left = FloatFieldValue(info_object, "paddingLeft");
+  snapshot.info.padding_top = FloatFieldValue(info_object, "paddingTop");
+  snapshot.info.padding_right = FloatFieldValue(info_object, "paddingRight");
+  snapshot.info.padding_bottom = FloatFieldValue(info_object, "paddingBottom");
   *request = std::move(snapshot);
   return true;
 }
@@ -3985,6 +4033,7 @@ jobject ConstructObjectV(jclass clazz, jmethodID methodID, JniVaArgs& args) {
   if (object_class == nullptr) {
     return object;
   }
+  NoteRobloxTextBoxInfoConstructor(object_class->GetName(), methodID);
   if (object_class->GetName() ==
           "com/roblox/universalapp/messagebus/Connection" &&
       std::strcmp(MethodName(methodID), "<init>") == 0 &&
@@ -4043,6 +4092,12 @@ jobject ConstructObjectV(jclass clazz, jmethodID methodID, JniVaArgs& args) {
       SetBooleanFieldRaw(object, "editable",
                          static_cast<jboolean>(args.Next<jint>()));
     }
+    if (HasRobloxTextBoxPaddingArguments(methodID)) {
+      for (const char* field : kRobloxTextBoxPaddingFields) {
+        SetFloatFieldRaw(object, field,
+                         static_cast<jfloat>(args.Next<double>()));
+      }
+    }
   } else if (object_class->GetName() ==
                  "com/roblox/engine/jni/model/NativeTextBoxInfo" &&
              std::strcmp(MethodName(methodID), "<init>") == 0 &&
@@ -4053,6 +4108,9 @@ jobject ConstructObjectV(jclass clazz, jmethodID methodID, JniVaArgs& args) {
     constexpr const char *kFloatFields[] = {"x", "y", "width", "height",
                                             "fontSize"};
     for (const char *field : kFloatFields) {
+      SetFloatFieldRaw(object, field, FloatFieldValue(source, field));
+    }
+    for (const char* field : kRobloxTextBoxPaddingFields) {
       SetFloatFieldRaw(object, field, FloatFieldValue(source, field));
     }
     constexpr const char *kIntFields[] = {"xAlignment",    "yAlignment",
@@ -4076,6 +4134,7 @@ jobject ConstructObjectA(jclass clazz, jmethodID methodID, const jvalue *args) {
   if (object_class == nullptr || args == nullptr) {
     return object;
   }
+  NoteRobloxTextBoxInfoConstructor(object_class->GetName(), methodID);
   if (object_class->GetName() ==
           "com/roblox/universalapp/messagebus/Connection" &&
       std::strcmp(MethodName(methodID), "<init>") == 0 &&
@@ -4125,6 +4184,12 @@ jobject ConstructObjectA(jclass clazz, jmethodID methodID, const jvalue *args) {
     if (HasRobloxTextBoxEditableArgument(methodID)) {
       SetBooleanFieldRaw(object, "editable", args[14].z);
     }
+    if (HasRobloxTextBoxPaddingArguments(methodID)) {
+      for (std::size_t index = 0; index < 4; ++index) {
+        SetFloatFieldRaw(object, kRobloxTextBoxPaddingFields[index],
+                         args[index + 15].f);
+      }
+    }
   } else if (object_class->GetName() ==
                  "com/roblox/engine/jni/model/NativeTextBoxInfo" &&
              std::strcmp(MethodName(methodID), "<init>") == 0 &&
@@ -4135,6 +4200,9 @@ jobject ConstructObjectA(jclass clazz, jmethodID methodID, const jvalue *args) {
     constexpr const char *kFloatFields[] = {"x", "y", "width", "height",
                                             "fontSize"};
     for (const char *field : kFloatFields) {
+      SetFloatFieldRaw(object, field, FloatFieldValue(source, field));
+    }
+    for (const char* field : kRobloxTextBoxPaddingFields) {
       SetFloatFieldRaw(object, field, FloatFieldValue(source, field));
     }
     constexpr const char *kIntFields[] = {"xAlignment",    "yAlignment",

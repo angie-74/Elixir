@@ -2,6 +2,7 @@
 // Licensed under the Apache License, Version 2.0
 #include "window/win32_text_overlay_window.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstdio>
@@ -11,6 +12,7 @@
 #include <vector>
 
 #include "mocktail/graphics/text_overlay_frame.h"
+#include "mocktail/platform/platform_runtime.h"
 #include "runtime/roblox_text_surface_overlay.h"
 
 namespace elixir::window {
@@ -188,13 +190,17 @@ void Win32TextOverlayWindow::Present() {
     Hide();
     return;
   }
+  const double stretch =
+      1.0 / static_cast<double>(mocktail::platform::SurfaceCoordinateTransform::horizontal_scale());
+  const int source_width = static_cast<int>(frame.width);
+  const int shown_width =
+      std::max(1, static_cast<int>(std::lround(static_cast<double>(frame.width) * stretch)));
   RECT client{};
   POINT origin{0, 0};
   if (!IsWindowVisible(owner_) || IsIconic(owner_) ||
       !GetClientRect(owner_, &client) || client.right <= 0 ||
       client.bottom <= 0 || !ClientToScreen(owner_, &origin) ||
-      !EnsureBitmap(static_cast<int>(frame.width),
-                    static_cast<int>(frame.height))) {
+      !EnsureBitmap(shown_width, static_cast<int>(frame.height))) {
     Hide();
     return;
   }
@@ -204,28 +210,52 @@ void Win32TextOverlayWindow::Present() {
     return;
   }
   auto* destination = static_cast<std::uint8_t*>(bits_);
-  const std::size_t pixels =
-      static_cast<std::size_t>(frame.width) * static_cast<std::size_t>(frame.height);
-  std::uint64_t opaque = 0;
-  for (std::size_t pixel = 0; pixel < pixels; ++pixel) {
-    const std::uint8_t* source = rgba.data() + pixel * 4;
-    std::uint8_t* target = destination + pixel * 4;
+  const auto ready = [&rgba, source_width](int x, std::size_t row, std::uint32_t out[4]) {
+    const std::uint8_t* source =
+        rgba.data() + (row * static_cast<std::size_t>(source_width) + static_cast<std::size_t>(x)) * 4;
     const std::uint32_t alpha = source[3];
-    target[0] = static_cast<std::uint8_t>((source[2] * alpha + 127U) / 255U);
-    target[1] = static_cast<std::uint8_t>((source[1] * alpha + 127U) / 255U);
-    target[2] = static_cast<std::uint8_t>((source[0] * alpha + 127U) / 255U);
-    target[3] = static_cast<std::uint8_t>(alpha);
-    opaque += alpha != 0 ? 1 : 0;
+    out[0] = (source[2] * alpha + 127U) / 255U;
+    out[1] = (source[1] * alpha + 127U) / 255U;
+    out[2] = (source[0] * alpha + 127U) / 255U;
+    out[3] = alpha;
+  };
+  std::uint64_t opaque = 0;
+  for (std::size_t row = 0; row < frame.height; ++row) {
+    for (int x = 0; x < shown_width; ++x) {
+      std::uint8_t* target = destination + (row * static_cast<std::size_t>(shown_width) + static_cast<std::size_t>(x)) * 4;
+      std::uint32_t value[4];
+      if (shown_width == source_width) {
+        ready(x, row, value);
+      } else {
+        const double at =
+            std::min(std::max((static_cast<double>(x) + 0.5) / stretch - 0.5, 0.0), static_cast<double>(source_width - 1));
+        const int first = static_cast<int>(at);
+        const int second = std::min(first + 1, source_width - 1);
+        const double share = at - static_cast<double>(first);
+        std::uint32_t a[4];
+        std::uint32_t b[4];
+        ready(first, row, a);
+        ready(second, row, b);
+        for (int channel = 0; channel < 4; ++channel) {
+          value[channel] = static_cast<std::uint32_t>(
+              std::lround(static_cast<double>(a[channel]) * (1.0 - share) + static_cast<double>(b[channel]) * share));
+        }
+      }
+      for (int channel = 0; channel < 4; ++channel) {
+        target[channel] = static_cast<std::uint8_t>(value[channel]);
+      }
+      opaque += value[3] != 0 ? 1 : 0;
+    }
   }
   SecureZeroMemory(rgba.data(), rgba.size());
 
   const double scale_x =
-      static_cast<double>(client.right) / static_cast<double>(frame.coordinate_width);
+      static_cast<double>(client.right) / static_cast<double>(frame.coordinate_width) * stretch;
   const double scale_y =
       static_cast<double>(client.bottom) / static_cast<double>(frame.coordinate_height);
   const LONG left = origin.x + static_cast<LONG>(std::lround(frame.x * scale_x));
   const LONG top = origin.y + static_cast<LONG>(std::lround(frame.y * scale_y));
-  const RECT box{left, top, left + static_cast<LONG>(frame.width),
+  const RECT box{left, top, left + static_cast<LONG>(shown_width),
                  top + static_cast<LONG>(frame.height)};
   const RECT area{origin.x, origin.y, origin.x + client.right,
                   origin.y + client.bottom};

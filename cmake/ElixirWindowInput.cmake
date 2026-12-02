@@ -169,7 +169,8 @@ if(BUILD_TESTING)
       tests/roblox_game_session_native_adapter_test.cc
       tests/roblox_experience_launch_bridge_test.cc
       tests/roblox_fresh_game_launch_controller_test.cc
-      tests/window_game_surface_bridge_test.cc)
+      tests/window_game_surface_bridge_test.cc
+      tests/roblox_text_input_jni_bridge_test.cc)
     target_link_libraries(elixir_roblox_experience_mocktail_test PRIVATE elixir_roblox_experience)
 
     elixir_gtest(elixir_roblox_platform_test

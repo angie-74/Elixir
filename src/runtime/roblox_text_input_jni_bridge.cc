@@ -50,6 +50,34 @@ bool HasUsableGeometry(const jnivm::RobloxTextBoxInfo& info) {
          RoundedCoordinate(info.height) > 0;
 }
 
+float UsablePadding(float value) {
+  return std::isfinite(value) && value > 0.0F ? value : 0.0F;
+}
+
+struct ContentBox {
+  float x = 0.0F;
+  float y = 0.0F;
+  float width = 0.0F;
+  float height = 0.0F;
+};
+
+ContentBox ContentOf(const jnivm::RobloxTextBoxInfo& info) {
+  ContentBox box{info.x, info.y, info.width, info.height};
+  const float left = UsablePadding(info.padding_left);
+  const float right = UsablePadding(info.padding_right);
+  const float top = UsablePadding(info.padding_top);
+  const float bottom = UsablePadding(info.padding_bottom);
+  if (std::isfinite(box.width) && left + right + 1.0F <= box.width) {
+    box.x += left;
+    box.width -= left + right;
+  }
+  if (std::isfinite(box.height) && top + bottom + 1.0F <= box.height) {
+    box.y += top;
+    box.height -= top + bottom;
+  }
+  return box;
+}
+
 bool SameTextBoxInfo(const jnivm::RobloxTextBoxInfo& left,
                      const jnivm::RobloxTextBoxInfo& right) {
   return left.x == right.x && left.y == right.y &&
@@ -62,7 +90,11 @@ bool SameTextBoxInfo(const jnivm::RobloxTextBoxInfo& left,
          left.text_input_type == right.text_input_type &&
          left.return_key_type == right.return_key_type &&
          left.manual_focus_release == right.manual_focus_release &&
-         left.text_wrapped == right.text_wrapped;
+         left.text_wrapped == right.text_wrapped &&
+         left.padding_left == right.padding_left &&
+         left.padding_top == right.padding_top &&
+         left.padding_right == right.padding_right &&
+         left.padding_bottom == right.padding_bottom;
 }
 
 void PreserveGeometry(const jnivm::RobloxTextBoxInfo& source,
@@ -74,6 +106,10 @@ void PreserveGeometry(const jnivm::RobloxTextBoxInfo& source,
   destination->y = source.y;
   destination->width = source.width;
   destination->height = source.height;
+  destination->padding_left = source.padding_left;
+  destination->padding_top = source.padding_top;
+  destination->padding_right = source.padding_right;
+  destination->padding_bottom = source.padding_bottom;
 }
 
 jnivm::RobloxTextBoxInfo ToTextBoxInfo(
@@ -93,6 +129,10 @@ jnivm::RobloxTextBoxInfo ToTextBoxInfo(
   info.return_key_type = snapshot.return_key_type;
   info.manual_focus_release = snapshot.manual_focus_release;
   info.text_wrapped = snapshot.text_wrapped;
+  info.padding_left = snapshot.padding_left;
+  info.padding_top = snapshot.padding_top;
+  info.padding_right = snapshot.padding_right;
+  info.padding_bottom = snapshot.padding_bottom;
   return info;
 }
 
@@ -101,10 +141,11 @@ RobloxTextFocusProperties ToFocusProperties(
   RobloxTextFocusProperties properties;
   properties.manual_focus_release = info.manual_focus_release;
   properties.multiline = info.multiline;
-  properties.area_x = RoundedCoordinate(info.x);
-  properties.area_y = RoundedCoordinate(info.y);
-  properties.area_width = RoundedCoordinate(info.width);
-  properties.area_height = RoundedCoordinate(info.height);
+  const ContentBox content = ContentOf(info);
+  properties.area_x = RoundedCoordinate(content.x);
+  properties.area_y = RoundedCoordinate(content.y);
+  properties.area_width = RoundedCoordinate(content.width);
+  properties.area_height = RoundedCoordinate(content.height);
   properties.font_size = info.font_size;
   properties.x_alignment = info.x_alignment;
   properties.y_alignment = info.y_alignment;
@@ -117,11 +158,12 @@ RobloxTextFocusProperties ToFocusProperties(
 }
 
 window::TextInputArea ToTextInputArea(const jnivm::RobloxTextBoxInfo& info) {
+  const ContentBox content = ContentOf(info);
   window::TextInputArea area;
-  area.x = RoundedCoordinate(info.x);
-  area.y = RoundedCoordinate(info.y);
-  area.width = RoundedCoordinate(info.width);
-  area.height = RoundedCoordinate(info.height);
+  area.x = RoundedCoordinate(content.x);
+  area.y = RoundedCoordinate(content.y);
+  area.width = RoundedCoordinate(content.width);
+  area.height = RoundedCoordinate(content.height);
   area.cursor = area.width;
   return area;
 }
@@ -343,14 +385,19 @@ struct RobloxTextInputJniBridge::State {
       }
       std::fprintf(stderr,
                    "  [input] TextBox focus snapshot native=%d "
-                   "handle_changed=%d geometry=%d,%d %dx%d inherited=%d\n",
+                   "handle_changed=%d geometry=%d,%d %dx%d inherited=%d "
+                   "padding=%d,%d,%d,%d\n",
                    request.show_native_input ? 1 : 0,
                    refreshes_active_focus && !same_handle ? 1 : 0,
                    RoundedCoordinate(effective_info.x),
                    RoundedCoordinate(effective_info.y),
                    RoundedCoordinate(effective_info.width),
                    RoundedCoordinate(effective_info.height),
-                   inherited_geometry ? 1 : 0);
+                   inherited_geometry ? 1 : 0,
+                   RoundedCoordinate(effective_info.padding_left),
+                   RoundedCoordinate(effective_info.padding_top),
+                   RoundedCoordinate(effective_info.padding_right),
+                   RoundedCoordinate(effective_info.padding_bottom));
       if (refreshes_active_focus && same_handle &&
           CoalescePendingShowLocked(request, effective_info)) {
         return;
