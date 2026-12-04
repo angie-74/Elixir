@@ -452,6 +452,7 @@ class App final : public AccessibilityHost {
   void BuildOverlays(Ui& ui, float width, float height);
   void ChooseLanguage(int option);
   void ChooseSky(int option);
+  void ChooseReflect(int option);
   void ChooseGraphicsCard(int option);
   void BuildOverlay(Ui& ui, float width, float height, const Overlay& overlay, float shown);
   float PageHeader(Ui& ui, float x, float y, float width, std::wstring_view title, std::wstring_view subtitle);
@@ -711,6 +712,7 @@ class App final : public AccessibilityHost {
   static constexpr wchar_t kLanguageControl[] = L"settings.language";
   static constexpr wchar_t kGraphicsCardControl[] = L"settings.gpu";
   static constexpr wchar_t kSkyControl[] = L"mods.sky";
+  static constexpr wchar_t kReflectControl[] = L"mods.reflect";
   bool sky_pending_ = false;
   bool windows_pending_ = false;
   static constexpr wchar_t kInstanceAccountControl[] = L"bar.window";

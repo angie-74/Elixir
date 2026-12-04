@@ -50,6 +50,7 @@ struct LaunchOptions {
   std::string sky;
   std::string shaders;
   std::optional<bool> sky_light;
+  std::string reflect;
   std::filesystem::path accounts_dir;
   std::filesystem::path activity_dir;
   std::optional<int> wait_spin_us;

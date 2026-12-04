@@ -455,7 +455,7 @@ constexpr SearchEntry kSearchIndex[] = {
     {Page::kMods, ELIXIR_TR(L"Shaders"),
      L"shaders shader sharpen vibrance contrast warmth vignette bloom motion blur colors picture look rtx graphics",
      L"mods.shader.sharpen"},
-    {Page::kMods, ELIXIR_TR(L"Reflections"), L"shaders reflections ssr mirror puddles water wet", L"mods.shader.reflections"},
+    {Page::kMods, ELIXIR_TR(L"Reflections"), L"shaders reflections ssr mirror ground floor walls surfaces everything wet", L"mods.shader.reflections"},
     {Page::kMods, ELIXIR_TR(L"Ambient occlusion"),
      L"shaders ambient occlusion ao mxao ssao ssgi global illumination contact shadows", L"mods.shader.ambientocclusion"},
     {Page::kMods, ELIXIR_TR(L"Depth of field"), L"shaders depth of field dof blur lens flare god rays fog tone hdr",

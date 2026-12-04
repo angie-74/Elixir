@@ -34,8 +34,6 @@ constexpr double kSplashCell = 0.9;
 constexpr double kPoolCell = 7.0;
 constexpr double kSplashShare = 0.36;
 constexpr double kGroundReach = 220.0;
-constexpr float kRainBrim = 0.66f;
-constexpr float kStormBrim = 0.61f;
 constexpr double kCells = 65536.0;
 constexpr std::size_t kAmbientAt = 208;
 constexpr std::size_t kSkyAmbientAt = 224;
@@ -396,7 +394,7 @@ void FillWeatherValues(WeatherKind kind, const WeatherView& view, double seconds
     }
     const float sun[4] = {light.to_sun[0], light.to_sun[1], light.to_sun[2], direct};
     const float sun_light[4] = {light.sun[0], light.sun[1], light.sun[2], light.known ? 1.0f : 0.0f};
-    const float air_colour[4] = {colour[0], colour[1], colour[2], 0.0f};
+    const float air_colour[4] = {colour[0], colour[1], colour[2], air.known || light.known ? 1.0f : 0.0f};
     const float sun_place[4] = {place[0], place[1], ahead ? 1.0f : 0.0f,
                                 static_cast<float>(std::max<std::uint32_t>(width, 1)) /
                                     static_cast<float>(std::max<std::uint32_t>(height, 1))};
@@ -404,7 +402,7 @@ void FillWeatherValues(WeatherKind kind, const WeatherView& view, double seconds
                             light.known ? look.contact_shadows : 0.0f};
     const float lens[4] = {look.depth_of_field, light.known ? look.god_rays : 0.0f, look.lens_flare, look.fog};
     const float veil = storm ? 0.70f : (kind == WeatherKind::kRain ? 0.55f : (snow ? 0.45f : 0.0f));
-    const float tone[4] = {look.tone, look.reflections > 0.0f ? 1.0f : 0.0f, veil,
+    const float tone[4] = {look.tone, look.reflections > 0.0f ? (look.reflect_everything ? 2.0f : 1.0f) : 0.0f, veil,
                            std::isfinite(enlarged) && enlarged > 0.0f ? enlarged : 0.0f};
     PutFloats(values, 480, sun);
     PutFloats(values, 496, sun_light);
@@ -454,7 +452,7 @@ void FillWeatherValues(WeatherKind kind, const WeatherView& view, double seconds
   const std::int32_t count[4] = {static_cast<std::int32_t>(lap), 0, 0, 0};
   PutWholes(values, 112, count);
   const float beat[4] = {static_cast<float>(lap_share), static_cast<float>(1.0 / kSplashShare), storm ? 0.9f : 0.6f,
-                         storm ? kStormBrim : kRainBrim};
+                         0.0f};
   PutFloats(values, 128, beat);
   const float size[4] = {static_cast<float>(std::max<std::uint32_t>(width, 1)),
                          static_cast<float>(std::max<std::uint32_t>(height, 1)), static_cast<float>(1.0 / kSplashCell),

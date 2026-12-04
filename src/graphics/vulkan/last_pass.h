@@ -30,6 +30,7 @@ struct ShaderLook {
   float depth_of_field = 0.0f;
   float lens_flare = 0.0f;
   float fog = 0.0f;
+  bool reflect_everything = false;
 
   bool Colour() const { return vibrance > 0.0f || contrast > 0.0f || warmth > 0.0f; }
   bool Plain() const { return sharpen > 0.0f || vignette > 0.0f || Colour(); }

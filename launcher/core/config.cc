@@ -179,6 +179,7 @@ Json ConfigToJson(const LauncherConfig& config) {
   mods.Set("enabled", config.mods.enabled);
   mods.Set("sky", IsKnownSkyName(config.mods.sky) ? config.mods.sky : std::string());
   mods.Set("sky_light", config.mods.sky_light);
+  mods.Set("reflect", config.mods.reflect_everything ? "everything" : "ground");
   Json& shaders = mods.Set("shaders", Json::MakeObject());
   for (std::size_t i = 0; i < kShaderCount; ++i) {
     Json& shader = shaders.Set(kShaderNames[i], Json::MakeObject());
@@ -322,6 +323,11 @@ LauncherConfig ConfigFromJson(const Json& json, std::vector<std::string>* warnin
       reader.Warn("mods.sky is not a sky Elixir has; using Roblox's own");
     }
     reader.Bool(mods, "mods", "sky_light", &config.mods.sky_light);
+    const std::string reflect = mods->GetString("reflect");
+    config.mods.reflect_everything = reflect == "everything";
+    if (!reflect.empty() && reflect != "ground" && reflect != "everything") {
+      reader.Warn("mods.reflect is not ground or everything; using ground");
+    }
     const Json* shaders = mods->Find("shaders");
     for (std::size_t i = 0; shaders != nullptr && shaders->is_object() && i < kShaderCount; ++i) {
       const Json* shader = shaders->Find(kShaderNames[i]);

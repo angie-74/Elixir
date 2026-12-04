@@ -828,6 +828,7 @@ int RunElixirRuntime(const std::vector<std::string>& arguments) {
     if (!options.shaders.empty() && ParseShaderSpec(options.shaders, &shader_strengths)) {
       sky.look = vulkan::ShaderLookFrom(shader_strengths);
     }
+    sky.look.reflect_everything = options.reflect == "everything";
     const char* hide_interface = std::getenv("ELIXIR_SKY_TEST_HIDE_UI");
     sky.hide_interface = hide_interface != nullptr && (hide_interface[0] == '1' || hide_interface[0] == '2');
     sky.keep_interface_boxes = hide_interface != nullptr && hide_interface[0] == '2';

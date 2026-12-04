@@ -319,6 +319,9 @@ std::vector<std::wstring> BuildRuntimeArguments(const LauncherConfig& config, co
   }
   const std::string shaders = ShaderSpec(ShaderStrengthsOf(config.mods));
   if (!shaders.empty()) args.insert(args.end(), {L"--shaders", Utf8ToWide(shaders)});
+  if (config.mods.reflect_everything && config.mods.shaders[kReflectionsShader].on) {
+    args.insert(args.end(), {L"--reflect", L"everything"});
+  }
   if (config.windows.background_fps_on) {
     args.insert(args.end(),
                 {L"--background-fps", std::to_wstring(BackgroundFpsOrDefault(config.windows.background_fps))});

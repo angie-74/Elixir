@@ -142,10 +142,11 @@ vec3 Ghost(vec2 at, vec2 ratio) {
 }
 
 #if DEPTH
-const int kMirrorSteps = 6;
+const int kMirrorSteps = 8;
 const int kMirrorFinds = 2;
 const float kMirrorFirst = 0.30;
 const float kMirrorGrowth = 2.4;
+const float kMirrorFar = 400.0;
 const float kMirrorNear = 0.2;
 const float kSkyReach = 3000.0;
 const int kShadeTaps = 8;
@@ -171,25 +172,36 @@ float Between(vec2 at, ivec2 last) {
   return 1.0 / max(deep * weather.ray.w + weather.across.w, 1.0e-6);
 }
 
+float Plane(ivec2 texel, ivec2 last) {
+  float above = texelFetch(far, clamp(texel - ivec2(0, 1), ivec2(0), last), 0).r;
+  float here = texelFetch(far, texel, 0).r;
+  float below = texelFetch(far, clamp(texel + ivec2(0, 1), ivec2(0), last), 0).r;
+  return step(abs(above + below - 2.0 * here), 0.04 * abs(below - above) + 1.0e-7);
+}
+
 vec3 Lit(vec2 at, vec2 ratio) {
   vec3 c = textureLod(scene, at * ratio / weather.size.xy, 0.0).rgb;
   return 4.0 * c * c;
 }
 
-vec4 Mirror(vec3 from, vec3 toward, vec2 start, vec3 axis, vec3 to_u, vec3 to_v, vec2 ratio, ivec2 last, bool march) {
-  float t = kMirrorFirst;
+vec4 Mirror(vec3 from, vec3 toward, vec2 start, vec3 axis, vec3 to_u, vec3 to_v, vec2 ratio, ivec2 last, bool march,
+            vec4 around, float first) {
+  float t = first;
   float before = 0.0;
   float short_by = 0.05;
   float past_by = 0.0;
   vec2 spot = start;
   float crossed = 0.0;
   float left = 0.0;
+  float f0 = dot(axis, from);
+  float f1 = dot(axis, toward);
+  vec2 p0 = vec2(dot(to_u, from), dot(to_v, from));
+  vec2 p1 = vec2(dot(to_u, toward), dot(to_v, toward));
+  vec2 base = vec2(dot(to_u, weather.ray.xyz), dot(to_v, weather.ray.xyz));
   if (march) {
     for (int i = 0; i < kMirrorSteps; ++i) {
-      vec3 q = from + toward * t;
-      float f = dot(axis, q);
-      vec3 w = q / max(f, 1.0e-4) - weather.ray.xyz;
-      vec2 s = vec2(dot(to_u, w), dot(to_v, w));
+      float f = f0 + f1 * t;
+      vec2 s = (p0 + p1 * t) / max(f, 1.0e-4) - base;
       if (f < kMirrorNear || s.x < 0.0 || s.x > 1.0 || s.y < 0.0 || s.y > 1.0) {
         left = 1.0;
         break;
@@ -204,6 +216,7 @@ vec4 Mirror(vec3 from, vec3 toward, vec2 start, vec3 axis, vec3 to_u, vec3 to_v,
       before = t;
       short_by = -past;
       t *= kMirrorGrowth;
+      if (t > kMirrorFar) break;
     }
   }
   float weight = 0.0;
@@ -212,10 +225,8 @@ vec4 Mirror(vec3 from, vec3 toward, vec2 start, vec3 axis, vec3 to_u, vec3 to_v,
     float high = t;
     for (int j = 0; j < kMirrorFinds; ++j) {
       float middle = low + (high - low) * clamp(short_by / (short_by + past_by), 0.12, 0.88);
-      vec3 q = from + toward * middle;
-      float f = dot(axis, q);
-      vec3 w = q / max(f, 1.0e-4) - weather.ray.xyz;
-      vec2 s = vec2(dot(to_u, w), dot(to_v, w));
+      float f = f0 + f1 * middle;
+      vec2 s = (p0 + p1 * middle) / max(f, 1.0e-4) - base;
       float past = f - Reach(clamp(ivec2(s * ratio), ivec2(0), last)) * 1.01 - 0.05;
       if (past > 0.0) {
         high = middle;
@@ -225,27 +236,28 @@ vec4 Mirror(vec3 from, vec3 toward, vec2 start, vec3 axis, vec3 to_u, vec3 to_v,
         short_by = -past;
       }
     }
-    vec3 q = from + toward * (low + (high - low) * clamp(short_by / (short_by + past_by), 0.0, 1.0));
-    float f = dot(axis, q);
-    vec3 w = q / max(f, 1.0e-4) - weather.ray.xyz;
-    spot = clamp(vec2(dot(to_u, w), dot(to_v, w)), vec2(0.0), vec2(1.0));
+    float met = low + (high - low) * clamp(short_by / (short_by + past_by), 0.0, 1.0);
+    float f = f0 + f1 * met;
+    spot = clamp((p0 + p1 * met) / max(f, 1.0e-4) - base, vec2(0.0), vec2(1.0));
     float thick = past_by / max(f, 1.0);
-    weight = clamp(1.5 - thick * 6.0, 0.0, 1.0);
-  } else if (left < 0.5) {
-    float f = dot(axis, toward);
-    vec3 w = toward / max(f, 1.0e-4) - weather.ray.xyz;
-    vec2 s = vec2(dot(to_u, w), dot(to_v, w));
-    if (f > 1.0e-3 && s.x > 0.0 && s.x < 1.0 && s.y > 0.0 && s.y < 1.0) {
-      spot = s;
-      weight = step(kSkyReach, Reach(clamp(ivec2(s * ratio), ivec2(0), last)));
+    weight = clamp(1.5 - thick * 6.0, 0.0, 1.0) * clamp(min(spot.x, 1.0 - spot.x) * 14.0, 0.0, 1.0) *
+             clamp(min(spot.y, 1.0 - spot.y) * 12.0, 0.0, 1.0);
+  } else {
+    if (f1 > 1.0e-3) {
+      vec2 s = clamp(p1 / f1 - base, vec2(0.0), vec2(1.0));
+      float beyond = Reach(clamp(ivec2(s * ratio), ivec2(0), last));
+      if (beyond >= kSkyReach) {
+        spot = s;
+        weight = 1.0;
+      } else if (left < 0.5 && beyond > (f0 + f1 * before) * 1.5 + 8.0) {
+        spot = s;
+        weight = 0.85;
+      }
     }
   }
-  vec3 seen = vec3(0.0);
-  if (weight > 0.0) {
-    weight *= clamp(min(spot.x, 1.0 - spot.x) * 14.0, 0.0, 1.0) * clamp(min(spot.y, 1.0 - spot.y) * 12.0, 0.0, 1.0);
-    seen = Lit(spot, ratio);
-  }
-  return vec4(seen, weight);
+  vec3 seen = around.rgb;
+  if (weight > 0.0) seen = mix(around.rgb, Lit(spot, ratio), weight);
+  return vec4(seen, mix(around.a, 1.0, weight));
 }
 #endif
 
@@ -317,7 +329,10 @@ void main() {
   n /= max(length(n), 1.0e-20);
   n = dot(n, d) > 0.0 ? -n : n;
   bool solid = surface < kSkyReach;
-  float rough = clamp(fwidth(lum) * max(larger, 1.0) * 5.0 / (lum + 0.04), 0.0, 1.0);
+  float firm = steady;
+  if (steady < 0.5 && solid && n.y > 0.985) firm = Plane(texel, last);
+  float rough = clamp(fwidth(lum) * max(larger, 1.0) * 5.0 / (lum + 0.04), 0.0, 1.0) *
+                clamp(1.5 - surface * (1.0 / 80.0), 0.0, 1.0);
   vec3 axis = cross(weather.across.xyz, weather.down.xyz);
   axis /= dot(axis, weather.ray.xyz);
   float aa = dot(weather.across.xyz, weather.across.xyz);
@@ -355,7 +370,10 @@ void main() {
         hidden += weight;
         if (weather.shade.y > 0.0 && weight > 0.0) lit += Lit(at, ratio) * weight;
       }
-      shade = 1.0 - fits * weather.shade.x * min(hidden * (1.9 / float(kShadeTaps)), 1.0);
+      float open = 1.0 - fits * weather.shade.x * min(hidden * (2.2 / float(kShadeTaps)), 1.0);
+      float tint = clamp(lum, 0.0, 1.0);
+      shade = min(max(open, ((open * (2.0404 * tint - 0.3324) - 4.7951 * tint + 0.6417) * open + 2.7552 * tint + 0.6903) * open),
+                  1.0);
       float peak = max(lin.r, max(lin.g, lin.b));
       bounce = lit * mix(vec3(1.0), lin / max(peak, 0.02), 0.7) * (fits * weather.shade.y * (0.7 / float(kShadeTaps)));
     }
@@ -385,16 +403,12 @@ void main() {
     }
   }
 
-  float pond_mirror = 0.0;
-  float pond = 0.0;
-  float crest = 0.0;
-  vec3 dull = vec3(0.0);
-  vec3 up = n;
+  float damp = 0.0;
   vec3 r = r0;
   float exact = surface;
 #if WEATHER
   float limit = weather.amount.w;
-  float within = clamp((limit - surface * d_length) / (0.45 * limit), 0.0, 1.0) * steady;
+  float within = clamp((limit - surface * d_length) / (0.45 * limit), 0.0, 1.0) * firm;
   float level = smoothstep(0.72, 0.93, n.y) * within;
   vec3 glare = weather.light.rgb * min(1.0, lum * 4.0 / light_lum);
 #if WEATHER == 1
@@ -405,33 +419,24 @@ void main() {
     glance *= glance * (1.0 - facing);
     kept *= 1.0 - 0.09 * soaked;
     added += glare * (soaked * (0.015 + 0.30 * glance));
+    damp = soaked;
   }
 #endif
   if (level > 0.0) {
     exact = dot(n, r0) / min(dot(n, d), -1.0e-6);
     r = d * exact;
-    vec2 g = weather.ground.zw + r.xz * weather.size.w;
-    float broad = Noise(g, weather.ground_cell.zw, 0x68E31DA4u);
 #if WEATHER == 2
-    float pool = smoothstep(0.50, 0.68, broad);
-    float cover = weather.amount.z * level * (0.45 + 0.55 * pool);
+    float cover = weather.amount.z * level * 0.75;
     kept *= 1.0 - cover;
     added += weather.light.rgb * (min(1.0, lum * 3.0 / light_lum) * cover);
 #else
-    float field = 0.72 * broad + 0.28 * Noise(g * 3.0, weather.ground_cell.zw * 3, 0x2F0B4C91u);
-    float brim = weather.beat.w;
-    float edge = max(0.010, 0.35 * min(length(rx.xz), length(ry.xz)) + 0.05 * grain);
     float wet = weather.amount.z * level;
-    float away = exact * d_length;
-    pond = smoothstep(brim - edge, brim + edge, field) * smoothstep(0.955, 0.990, n.y) * wet *
-           clamp((95.0 - away) * (1.0 / 55.0), 0.0, 1.0);
-    float deep = smoothstep(brim, brim + 0.16, field);
-    float damp = mix(smoothstep(brim - 0.22, brim - 0.02, field), 0.6, clamp(away * (1.0 / 90.0), 0.0, 1.0));
-    kept *= 1.0 - wet * (0.15 + 0.15 * damp);
+    damp = max(damp, wet);
+    kept *= 1.0 - 0.24 * wet;
     float glance = 1.0 - facing;
     glance *= glance;
     glance *= glance * (1.0 - facing);
-    added += glare * (wet * (1.0 - pond) * (0.02 + 0.55 * glance) * (0.35 + 0.65 * damp));
+    added += glare * (wet * (0.02 + 0.55 * glance) * (weather.tone.y > 0.5 ? 0.25 : 0.74));
 
     vec2 p = weather.ground.xy + r.xz * weather.size.z;
     vec2 pc = floor(p);
@@ -441,71 +446,52 @@ void main() {
     float lap = floor(beat);
     float age = (beat - lap) * weather.beat.y;
     uint eh = Scramble(ph + uint(weather.count.x + int(lap)) * 0x27D4EB2Fu);
-    vec2 tilt = vec2(0.0);
     if (age < 1.0 && float(eh >> 20) * (1.0 / 4095.0) < weather.beat.z) {
       vec2 centre = vec2(0.30) + 0.40 * vec2(float(eh & 0x3FFu), float((eh >> 10) & 0x3FFu)) * (1.0 / 1023.0);
-      float big = (0.55 + 0.45 * float((ph >> 16) & 0xFFu) * (1.0 / 255.0)) * (1.0 + 0.7 * pond);
-      vec2 out_way = pf - centre;
-      float apart = length(out_way);
+      float big = 0.55 + 0.45 * float((ph >> 16) & 0xFFu) * (1.0 / 255.0);
+      float apart = length(pf - centre);
       float soft = 0.020 + 0.035 * age;
       float fade = (1.0 - age) * (1.0 - age);
       float off = (apart - (0.03 + 0.15 * sqrt(age)) * big) / soft;
       float seen = clamp(1.6 * soft / max(grain * weather.size.z, 1.0e-6) - 0.3, 0.0, 1.0);
       float ring = (1.0 - smoothstep(0.0, 1.0, abs(off))) * fade;
       float speck = (1.0 - smoothstep(0.0, 0.09 * big, apart)) * max(1.0 - age * 3.5, 0.0) * 1.3;
-      added += glare * ((ring * 0.22 * (1.0 - pond) + speck) * seen * level * weather.amount.y * 0.75);
-      tilt = out_way * (off * exp2(-1.5 * off * off) * fade * seen * 0.60 / max(apart, 1.0e-4));
-      crest = ring * seen;
-    }
-    if (pond > 0.0) {
-      float swell = weather.down.w;
-      vec2 turn = 6.2832 * g;
-      tilt += (0.011 * clamp(1.0 - 2.5 * grain, 0.0, 1.0)) *
-              (vec2(0.53, 0.85) * cos(dot(turn, vec2(5.0, 8.0)) + swell * 2.1) +
-               vec2(-0.91, 0.41) * cos(dot(turn, vec2(-9.0, 4.0)) - swell * 1.7) +
-               vec2(0.96, -0.26) * cos(dot(turn, vec2(11.0, -3.0)) + swell * 2.6));
-      up = normalize(vec3(-tilt.x, 1.0, -tilt.y));
-      float graze = 1.0 - clamp(-dot(up, v), 0.0, 1.0);
-      graze *= graze;
-      float mirror = clamp(0.18 + 1.9 * graze * graze, 0.0, 0.85);
-      vec3 toward = reflect(v, up);
-      toward.y = max(toward.y, 0.03);
-      vec2 over = (vec2(weather.ground_cell.zw) + g) * (1.0 / 57.0) + toward.xz * (1.5 / max(toward.y, 0.08)) +
-                  vec2(swell * 0.010, swell * 0.004);
-      float clouds = 0.65 * Noise(over, ivec2(0), 0x1B873593u) + 0.35 * Noise(over * 2.7, ivec2(0), 0x7F4A7C15u);
-      dull = glare * (0.90 + 0.18 * clouds);
-      pond_mirror = pond * mirror;
-      if (dot(tilt, tilt) > 4.0e-4) {
-        vec3 shift = vec3(tilt.x, 0.0, tilt.y) * (0.35 / max(exact, 0.5));
-        vec2 below = clamp(screen + vec2(dot(to_u, shift), dot(to_v, shift)), vec2(0.0), vec2(1.0));
-        swapped = (Lit(below, ratio) - lin) * pond;
-      }
-      kept *= mix(1.0, (1.0 - mirror) * (0.80 - 0.16 * deep), pond);
+      added += glare * ((ring * 0.22 + speck) * seen * level * weather.amount.y * 0.75);
     }
 #endif
   }
 #endif
 
-  float gloss = 0.0;
-  if (weather.shade.z > 0.0 && solid) {
-    float graze = 1.0 - facing;
-    graze *= graze;
-    gloss = weather.shade.z * smoothstep(0.80, 0.97, n.y) * steady * (0.05 + 0.70 * graze * graze) * (1.0 - 0.5 * rough) *
-            clamp((300.0 - surface) * (1.0 / 120.0), 0.0, 1.0);
+  if (weather.tone.y > 0.5) {
+    float gloss = 0.0;
+    float flat_ground = smoothstep(0.80, 0.97, n.y);
+    if (solid) {
+      float graze = 1.0 - facing;
+      float steep = graze * graze;
+      steep *= steep * graze;
+      gloss = weather.shade.z * (weather.tone.y > 1.5 ? 1.0 : flat_ground) * firm *
+              (0.04 + mix(0.55, 0.92, damp) * steep) * (1.0 - 0.6 * rough) *
+              max(clamp((300.0 - surface) * (1.0 / 120.0), 0.0, 1.0), flat_ground);
+    }
+    vec4 mirrored = vec4(0.0);
+    if (gloss > 0.02) {
+      vec3 toward = reflect(v, n);
+      vec3 side = cross(toward, n);
+      side /= max(length(side), 1.0e-4);
+      vec3 lift = cross(side, toward);
+      float soft = mix(0.0030, 0.0012, damp) * (1.0 + 2.0 * rough);
+      toward = normalize(toward + (side * (odd.x - 0.5) + lift * (odd.y - 0.5)) * (2.0 * soft));
+      if (flat_ground > 0.5) toward.y = max(toward.y, 0.03);
+      vec4 around = vec4(weather.air.rgb * (0.55 + 0.45 * clamp(toward.y * 2.0 + 0.5, 0.0, 1.0)), 0.8 * weather.air.w);
+      float first = clamp(1.2 * max(length(rx), length(ry)), kMirrorFirst, 60.0);
+      mirrored = Mirror(r, toward, screen, axis, to_u, to_v, ratio, last, exact * d_length < 260.0, around, first);
+    }
+    float mine = gloss * mirrored.a;
+    vec3 mine_shine = mirrored.rgb * mine;
+    float alike = clamp(1.0 - abs(Even(gloss, odd) - gloss) * 6.0, 0.0, 1.0);
+    kept *= 1.0 - clamp(mix(mine, Even(mine, odd), alike), 0.0, 1.0);
+    added += max(mix(mine_shine, Even(mine_shine, odd), alike), vec3(0.0));
   }
-  vec4 mirrored = vec4(0.0);
-  if (weather.tone.y > 0.5 && max(pond_mirror, gloss) > 0.03) {
-    vec3 toward = reflect(v, up);
-    toward.y = max(toward.y, 0.03);
-    mirrored = Mirror(r, toward, screen, axis, to_u, to_v, ratio, last, exact * d_length < 90.0);
-  }
-  if (pond > 0.0) {
-    float mirror = pond_mirror / pond;
-    added += mix(dull, mirrored.rgb, mirrored.a) * (pond * (mirror + 0.10 * crest));
-  }
-  float polish = max(gloss - pond_mirror, 0.0) * mirrored.a * clamp(min(screen.x, 1.0 - screen.x) * 6.0, 0.0, 1.0);
-  kept *= 1.0 - polish;
-  added += mirrored.rgb * polish;
 
   if (weather.lens.x > 0.0) {
     vec2 middle = vec2(0.5);
@@ -515,19 +501,21 @@ void main() {
     focus = min(focus, Reach(clamp(ivec2((middle + vec2(0.0, 0.05)) * ratio), ivec2(0), last)));
     focus = min(focus, Reach(clamp(ivec2((middle - vec2(0.0, 0.05)) * ratio), ivec2(0), last)));
     float begins = focus * 1.3 + 3.0;
-    float wide = focus < kSkyReach
-                     ? weather.lens.x * smoothstep(begins, begins + focus * 3.0 + 60.0, surface) * (0.0085 * weather.size.y)
-                     : 0.0;
+    float behind = clamp(1.0 - begins / max(surface, begins), 0.0, 1.0);
+    float wide = focus < kSkyReach ? weather.lens.x * behind * (0.0085 * weather.size.y) : 0.0;
     if (wide > 0.5) {
-      vec3 sum = lin;
-      float total = 1.0;
+      float mine = 1.0 + 0.6 * min(lum, 3.0);
+      vec3 sum = lin * mine;
+      float total = mine;
       for (int i = 0; i < kBlurTaps; ++i) {
         float index = float(i * 4) + quad + 0.5;
         float turn = index * kTurn;
         vec2 at = clamp(screen + (wide * sqrt(index * (1.0 / float(kBlurTaps * 4)))) * vec2(cos(turn), sin(turn)) / ratio,
                         vec2(0.0), vec2(1.0));
-        float weight = smoothstep(begins * 0.85, begins, Reach(clamp(ivec2(at * ratio), ivec2(0), last)));
-        sum += Lit(at, ratio) * weight;
+        vec3 tap = Lit(at, ratio);
+        float weight = smoothstep(begins * 0.85, begins, Reach(clamp(ivec2(at * ratio), ivec2(0), last))) *
+                       (1.0 + 0.6 * min(dot(tap, kLuma), 3.0));
+        sum += tap * weight;
         total += weight;
       }
       hazy = sum / total;
@@ -549,7 +537,7 @@ void main() {
     float through = abs(rise) < 1.0e-3 ? 1.0 : min((1.0 - exp(-rise)) / rise, 3.0);
     vec2 where = (vec2(weather.ground_cell.zw) + weather.ground.zw) * (1.0 / 9.0) +
                  v.xz * (min(far_off, 160.0) * (0.45 / 63.0)) + vec2(weather.down.w * 0.012, weather.down.w * 0.007);
-    float thick = weather.lens.w * 0.0026 * far_off * through * (0.65 + 0.7 * Noise(where, ivec2(0), 0x3C6EF372u));
+    float thick = weather.lens.w * 0.0026 * far_off * through * (0.86 + 0.28 * Noise(where, ivec2(0), 0x3C6EF372u));
     float clear = exp(-thick);
     float sunward = max(dot(v, weather.sun.xyz), 0.0);
     sunward *= sunward;
@@ -587,23 +575,25 @@ void main() {
   if (weather.lens.z > 0.0) {
     vec2 flipped = vec2(1.0) - screen;
     vec2 hop = (vec2(0.5) - flipped) * 0.37;
-    flare = Ghost(flipped, ratio) * vec3(1.0, 0.82, 0.62) + Ghost(flipped + hop, ratio) * vec3(0.62, 0.84, 1.0) +
-            Ghost(flipped + hop * 2.0, ratio) * vec3(0.80, 1.0, 0.72) +
-            Ghost(flipped + hop * 3.0, ratio) * vec3(1.0, 0.70, 0.90);
+    flare = Ghost(flipped, ratio) * vec3(1.0, 0.92, 0.82) + Ghost(flipped + hop, ratio) * vec3(0.82, 0.92, 1.0) +
+            Ghost(flipped + hop * 2.0, ratio) * vec3(0.90, 1.0, 0.86) +
+            Ghost(flipped + hop * 3.0, ratio) * vec3(1.0, 0.85, 0.94);
     vec2 round_way = hop * vec2(weather.sun_place.w, 1.0);
     vec2 ring = flipped + hop * (0.43 / max(length(round_way), 1.0e-4));
     float rim = 1.0 - clamp(abs(length((screen - vec2(0.5)) * vec2(weather.sun_place.w, 1.0)) - 0.43) * 6.0, 0.0, 1.0);
     vec3 around = 0.5 * (Glow(ring + vec2(0.09, 0.0), ratio) + Glow(ring - vec2(0.09, 0.0), ratio));
-    flare += max(Glow(ring, ratio) - around, vec3(0.0)) * vec3(0.62, 0.74, 1.0) * (rim * rim * 0.6);
-    flare *= weather.lens.z * 0.9;
+    flare += max(Glow(ring, ratio) - around, vec3(0.0)) * vec3(0.80, 0.87, 1.0) * (rim * rim * 0.45);
+    flare *= weather.lens.z * 0.65;
   }
 
-  shade = clamp(Even(shade, odd), 0.0, 1.0);
-  bounce = max(Even(bounce, odd), vec3(0.0));
-  beam = max(Even(beam, odd), vec3(0.0));
-  float around = Even(blur, odd);
-  vec3 evened = max(Even(hazy, odd), vec3(0.0));
-  swapped += (mix(hazy, evened, clamp(1.0 - abs(around - blur) * 4.0, 0.0, 1.0)) - lin) * blur;
+  if (weather.shade.x > 0.0 || weather.shade.w > 0.0) shade = clamp(Even(shade, odd), 0.0, 1.0);
+  if (weather.shade.y > 0.0) bounce = max(Even(bounce, odd), vec3(0.0));
+  if (weather.lens.y > 0.0) beam = max(Even(beam, odd), vec3(0.0));
+  if (weather.lens.x > 0.0) {
+    float around = Even(blur, odd);
+    vec3 evened = max(Even(hazy, odd), vec3(0.0));
+    swapped += (mix(hazy, evened, clamp(1.0 - abs(around - blur) * 4.0, 0.0, 1.0)) - lin) * blur;
+  }
   kept *= shade;
 
 #if WEATHER
@@ -619,12 +609,11 @@ void main() {
   vec3 plus = (added + (swapped + bounce) * kept) * (1.0 - fall) + drop * fall + beam + flare;
   if (weather.tone.x > 0.0) {
     vec3 whole = max(lin * k + plus, vec3(0.0));
-    float bright = max(dot(whole, kLuma), 1.0e-5);
-    float shaped = 0.22 * pow(bright * (1.0 / 0.22), 1.0 + 0.45 * weather.tone.x);
-    shaped /= 1.0 + 0.18 * weather.tone.x * max(shaped - 0.9, 0.0);
-    whole *= shaped / bright;
-    whole = max(mix(vec3(dot(whole, kLuma)), whole, 1.0 + 0.18 * weather.tone.x), vec3(0.0));
-    result = vec4(sqrt(whole) * 0.5, stored.a);
+    vec3 shaped = 0.22 * pow(whole * (1.0 / 0.22), vec3(1.0 + 0.32 * weather.tone.x));
+    shaped /= vec3(1.0) + 0.22 * weather.tone.x * max(shaped - vec3(0.9), vec3(0.0));
+    float grey = dot(shaped, kLuma);
+    shaped = mix(shaped, vec3(grey), 0.35 * weather.tone.x * smoothstep(1.2, 4.0, grey));
+    result = vec4(sqrt(max(shaped, vec3(0.0))) * 0.5, stored.a);
   } else {
     float root = sqrt(k);
     result = vec4(s * root + (sqrt(max(s * s * k + 0.25 * plus, vec3(0.0))) - abs(s) * root), stored.a);

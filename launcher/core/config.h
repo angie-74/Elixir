@@ -79,6 +79,7 @@ struct ModSettings {
   std::string sky;
   bool sky_light = false;
   std::array<ShaderSetting, kShaderCount> shaders{};
+  bool reflect_everything = false;
 };
 
 inline ShaderStrengths ShaderStrengthsOf(const ModSettings& mods) {

@@ -323,6 +323,7 @@ std::string SceneLookText(const ShaderLook& look) {
   };
   add("ambient occlusion", look.ambient_occlusion);
   add("reflections", look.reflections);
+  if (look.reflections > 0.0f && look.reflect_everything) text += " on every surface";
   add("global illumination", look.global_illumination);
   add("tone mapping", look.tone);
   add("god rays", look.god_rays);

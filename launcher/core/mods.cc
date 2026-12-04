@@ -226,7 +226,7 @@ const std::array<ShaderChoice, kShaderCount>& ShaderChoices() {
       {"bloom", ELIXIR_TR(L"Bloom"), ELIXIR_TR(L"Makes bright things glow.")},
       {"motionblur", ELIXIR_TR(L"Motion blur"), ELIXIR_TR(L"Blurs things that move.")},
       {"ambientocclusion", ELIXIR_TR(L"Ambient occlusion"), ELIXIR_TR(L"Darkens corners and creases.")},
-      {"reflections", ELIXIR_TR(L"Reflections"), ELIXIR_TR(L"Mirrors the scene on floors and puddles.")},
+      {"reflections", ELIXIR_TR(L"Reflections"), ELIXIR_TR(L"Mirrors the scene on the surfaces you choose.")},
       {"globalillumination", ELIXIR_TR(L"Global illumination"), ELIXIR_TR(L"Lets bright surfaces light what is near.")},
       {"tonemapping", ELIXIR_TR(L"HDR tone mapping"), ELIXIR_TR(L"Deepens contrast and softens bright areas.")},
       {"godrays", ELIXIR_TR(L"God rays"), ELIXIR_TR(L"Draws shafts of light from the sun.")},

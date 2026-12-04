@@ -57,7 +57,7 @@ float App::BuildMods(Ui& ui, float x, float y, float width) {
   assets_.tab = std::clamp(assets_.tab, 0, 2);
   if (ui.Tabs(L"mods.tab", x, y, tabs, &assets_.tab, T(L"Mods"))) {
     Defer([this] {
-      if (MenuOpen(kSkyControl)) CloseMenu();
+      if (MenuOpen(kSkyControl) || MenuOpen(kReflectControl)) CloseMenu();
       if (assets_.tab == 1) RefreshAssets(false);
       if (assets_.tab == 2) RefreshPacks(false);
       Invalidate();
@@ -142,6 +142,9 @@ float App::BuildMods(Ui& ui, float x, float y, float width) {
   cy = y;
   const auto& shaders = ShaderChoices();
   const float toggle_width = ui.ToggleWidth();
+  D2D1_RECT_F reflect_button{};
+  const bool reflect_open = MenuOpen(kReflectControl);
+  const int reflect_index = config_.mods.reflect_everything ? 1 : 0;
   for (std::size_t i = 0; i < shaders.size(); ++i) {
     ShaderSetting& setting = config_.mods.shaders[i];
     const std::wstring id = L"mods.shader." + Utf8ToWide(shaders[i].id);
@@ -160,6 +163,14 @@ float App::BuildMods(Ui& ui, float x, float y, float width) {
                   &setting.on, T(shaders[i].title))) {
       sky_pending_ = runtime_.running;
       SaveConfig();
+    }
+    if (i == kReflectionsShader) {
+      cy = SettingRow(ui, cx, cy, cw, T(L"Reflective surfaces"), L"", std::min(200.0f, cw), 32.0f, &reflect_button,
+                      false);
+      if (ui.ComboBox(kReflectControl, reflect_button, T(L"Reflective surfaces"),
+                      reflect_index == 1 ? T(L"Everything") : T(L"Ground"), reflect_open, setting.on)) {
+        Defer([this, reflect_open, reflect_index] { SetMenu(kReflectControl, reflect_open ? -1 : reflect_index, 2); });
+      }
     }
   }
   y = EndOptions(cy) + 16.0f;
@@ -202,6 +213,16 @@ float App::BuildMods(Ui& ui, float x, float y, float width) {
       Defer([this, chosen] {
         CloseMenu();
         ChooseSky(chosen);
+      });
+    }
+  }
+  if (reflect_open) {
+    const std::vector<std::wstring> names{std::wstring(T(L"Ground")), std::wstring(T(L"Everything"))};
+    const int chosen = MenuPanel(ui, kReflectControl, reflect_button, names, reflect_index);
+    if (chosen >= 0) {
+      Defer([this, chosen] {
+        CloseMenu();
+        ChooseReflect(chosen);
       });
     }
   }

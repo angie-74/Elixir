@@ -16,6 +16,8 @@ inline constexpr std::array<std::string_view, kShaderCount> kShaderNames = {
     "sharpen",     "vibrance",           "contrast",    "warmth",  "vignette",       "bloom",
     "motionblur",  "ambientocclusion",   "reflections", "globalillumination",
     "tonemapping", "godrays",            "contactshadows", "depthoffield", "lensflare", "fog"};
+inline constexpr std::size_t kReflectionsShader = 8;
+static_assert(kShaderNames[kReflectionsShader] == "reflections");
 inline constexpr int kShaderStrengthMax = 100;
 inline constexpr int kShaderStrengthDefault = 50;
 

@@ -1259,6 +1259,15 @@ void App::ChooseLanguage(int option) {
   Invalidate();
 }
 
+void App::ChooseReflect(int option) {
+  const bool everything = option == 1;
+  if (config_.mods.reflect_everything == everything) return;
+  config_.mods.reflect_everything = everything;
+  sky_pending_ = runtime_.running;
+  SaveConfig();
+  Invalidate();
+}
+
 void App::ChooseSky(int option) {
   const auto& choices = SkyChoices();
   const std::string wanted =
