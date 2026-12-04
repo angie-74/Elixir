@@ -431,6 +431,8 @@ constexpr SearchEntry kSearchIndex[] = {
     {Page::kSettings, ELIXIR_TR(L"Language"), L"language locale translation english", L"settings.language"},
     {Page::kSettings, ELIXIR_TR(L"Resolution scale"), L"resolution scale render sharpness graphics quality", L"settings.scale"},
     {Page::kSettings, ELIXIR_TR(L"Stretch"), L"stretch stretched aspect ratio wide resolution", L"settings.stretch"},
+    {Page::kSettings, ELIXIR_TR(L"Preferred GPU"),
+     L"gpu graphics card video dedicated integrated nvidia amd radeon geforce intel", L"settings.gpu"},
     {Page::kSettings, ELIXIR_TR(L"Lower FPS in the background"),
      L"multi instance windows background unfocused fps frames limit alt accounts", L"settings.windows.fps"},
     {Page::kSettings, ELIXIR_TR(L"Mute in the background"),
@@ -745,6 +747,32 @@ float App::BuildSettings(Ui& ui, float x, float y, float width) {
       SaveConfig();
     }
   }
+  int card_index = 0;
+  for (std::size_t i = 0; i < graphics_cards_.size(); ++i) {
+    if (config_.graphics.gpu_id == graphics_cards_[i].id) card_index = static_cast<int>(i) + 1;
+  }
+  const bool card_missing = !config_.graphics.gpu_id.empty() && card_index == 0 && graphics_cards_loaded_;
+  const std::wstring card_name =
+      card_index > 0 ? graphics_cards_[static_cast<std::size_t>(card_index) - 1].name
+                     : config_.graphics.gpu_id.empty() ? std::wstring(T(L"Automatic"))
+                                                       : Utf8ToWide(config_.graphics.gpu_name);
+  const std::wstring card_description =
+      card_missing ? TF(L"{0} isn’t connected, so the choice is automatic.", card_name)
+                   : std::wstring(T(L"The graphics card Roblox runs on."));
+  D2D1_RECT_F card_button{};
+  const float card_top = cy;
+  cy = SettingRow(ui, cx, cy, cw, T(L"Preferred GPU"), card_description, std::min(300.0f, cw), 32.0f, &card_button,
+                  false);
+  if (card_missing) {
+    ui.Label(D2D1::RectF(cx, card_top, std::max(cx + 1.0f, card_button.left - 12.0f), card_button.bottom),
+             card_description);
+  }
+  const bool card_open = MenuOpen(kGraphicsCardControl);
+  if (ui.ComboBox(kGraphicsCardControl, card_button, T(L"Preferred GPU"), card_name, card_open, true)) {
+    Defer([this, card_open, card_index, count = static_cast<int>(graphics_cards_.size()) + 1] {
+      SetMenu(kGraphicsCardControl, card_open ? -1 : card_index, count);
+    });
+  }
   y = EndOptions(cy) + 24.0f;
 
   y = SectionTitle(ui, x, y, width, T(L"Multi-instance"));
@@ -892,6 +920,18 @@ float App::BuildSettings(Ui& ui, float x, float y, float width) {
       Defer([this, chosen] {
         CloseMenu();
         ChooseLanguage(chosen);
+      });
+    }
+  }
+  if (card_open) {
+    std::vector<std::wstring> names{T(L"Automatic")};
+    for (const GraphicsCard& card : graphics_cards_) names.push_back(card.name);
+    const int chosen = MenuPanel(ui, kGraphicsCardControl, card_button, names,
+                                 config_.graphics.gpu_id.empty() ? 0 : card_index > 0 ? card_index : -1);
+    if (chosen >= 0) {
+      Defer([this, chosen] {
+        CloseMenu();
+        ChooseGraphicsCard(chosen);
       });
     }
   }

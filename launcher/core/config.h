@@ -26,12 +26,15 @@ inline constexpr double kStretchMax = 0.5;
 
 double ResolutionScaleOrDefault(double scale);
 double StretchOrDefault(double stretch);
+bool IsGraphicsCardId(std::string_view id);
 
 struct GraphicsSettings {
   std::string renderer = "vulkan";
   PresentMode present_mode = PresentMode::kFifo;
   double resolution_scale = 1.0;
   double stretch = 0.0;
+  std::string gpu_id;
+  std::string gpu_name;
 };
 
 struct PerformanceSettings {

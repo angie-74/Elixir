@@ -4,6 +4,7 @@
 #define ELIXIR_GRAPHICS_VULKAN_DEVICE_ORDER_H_
 
 #include <cstddef>
+#include <cstdint>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -21,6 +22,14 @@ enum class DeviceOrderPolicy {
 struct DeviceCandidate {
   VkPhysicalDeviceType type = VK_PHYSICAL_DEVICE_TYPE_OTHER;
   bool can_present = true;
+  std::uint32_t vendor = 0;
+  std::uint32_t device = 0;
+};
+
+struct CardChoice {
+  std::uint32_t vendor = 0;
+  std::uint32_t device = 0;
+  bool set = false;
 };
 
 struct DeviceQueries {
@@ -35,7 +44,14 @@ void SetDeviceOrderPolicyForTest(const DeviceOrderPolicy* policy);
 const char* DeviceOrderPolicyName(DeviceOrderPolicy policy);
 const char* PhysicalDeviceTypeName(VkPhysicalDeviceType type);
 
-std::size_t PreferredDevice(DeviceOrderPolicy policy, const std::vector<DeviceCandidate>& devices);
+bool ParseCardChoice(std::string_view text, CardChoice* choice);
+std::string CardChoiceText(const CardChoice& choice);
+void SetCardChoice(const CardChoice& choice);
+CardChoice CurrentCardChoice();
+bool IsChosenCard(const CardChoice& choice, const DeviceCandidate& device);
+
+std::size_t PreferredDevice(DeviceOrderPolicy policy, const std::vector<DeviceCandidate>& devices,
+                            const CardChoice& choice = {});
 DeviceCandidate DescribeDevice(VkPhysicalDevice device, const DeviceQueries& queries, std::string* name = nullptr);
 
 std::string WindowsGpuPreference(std::wstring_view program_path = {});

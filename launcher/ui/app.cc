@@ -310,6 +310,7 @@ void App::StartLauncherServices() {
   if (services_started_) return;
   services_started_ = true;
   RefreshAudioDevices();
+  RefreshGraphicsCards();
   RefreshCrashLogs();
   PrefetchAccountPictures();
   if (page_ == Page::kFastFlags) LoadFastFlags(true);
@@ -1687,6 +1688,33 @@ void App::RefreshAudioDevices() {
       Invalidate();
     };
   });
+}
+
+void App::RefreshGraphicsCards() {
+  RunInBackground([this]() -> std::function<void()> {
+    std::vector<GraphicsCard> cards = ListGraphicsCards();
+    return [this, cards = std::move(cards)]() mutable {
+      if (graphics_cards_fixed_) return;
+      graphics_cards_ = std::move(cards);
+      graphics_cards_loaded_ = true;
+      Invalidate();
+    };
+  });
+}
+
+void App::ChooseGraphicsCard(int option) {
+  std::string id;
+  std::string name;
+  if (option >= 1 && option <= static_cast<int>(graphics_cards_.size())) {
+    const GraphicsCard& card = graphics_cards_[static_cast<std::size_t>(option) - 1];
+    id = card.id;
+    name = WideToUtf8(card.name);
+  }
+  if (config_.graphics.gpu_id == id) return;
+  config_.graphics.gpu_id = id;
+  config_.graphics.gpu_name = name;
+  SaveConfig();
+  Invalidate();
 }
 
 void App::RefreshCrashLogs() {

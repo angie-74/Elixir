@@ -59,6 +59,7 @@
 
 #if defined(ELIXIR_RUNTIME_HAS_VULKAN)
 #include "elixir_runtime/gpu_memory.h"
+#include "graphics/vulkan/device_order.h"
 #include "graphics/vulkan/present_scaling.h"
 #include "graphics/vulkan/sky_shaders.h"
 #include "graphics/vulkan/window_size_pass.h"
@@ -392,9 +393,10 @@ int BuildRuntimeFlagsDocument(const RuntimeSettings& settings, std::string* json
   inputs.performance = config.performance();
   inputs.microphone_enabled = config.microphone_enabled();
   inputs.host_memory_bytes = mr::DetectHostMemoryBytes();
+  std::vector<std::string> cards_not_listed;
 #if defined(ELIXIR_RUNTIME_HAS_VULKAN)
   if (!config.headless()) {
-    if (const auto gpu = DetectVulkanGpuMemory()) {
+    if (const auto gpu = DetectVulkanGpuMemory(&cards_not_listed)) {
       inputs.gpu_adapter_name = gpu->adapter_name;
       inputs.gpu_memory_bytes = gpu->bytes;
       inputs.gpu_memory_source = gpu->source == VulkanGpuMemorySource::kDedicatedVideoMemory
@@ -421,6 +423,12 @@ int BuildRuntimeFlagsDocument(const RuntimeSettings& settings, std::string* json
     } else {
       *gpu_report = "graphics memory: using Roblox's default budget";
     }
+    if (!cards_not_listed.empty()) {
+      std::string names;
+      for (const std::string& name : cards_not_listed) names += (names.empty() ? "" : ", ") + name;
+      *gpu_report += "\ngraphics cards: Windows also has " + names +
+                     ", which Vulkan does not list for this program, so Roblox cannot use it";
+    }
   }
   if (user_out != nullptr) *user_out = user;
   if (resolution_out != nullptr) *resolution_out = resolution;
@@ -434,6 +442,9 @@ int RunElixirRuntime(const std::vector<std::string>& arguments) {
     return kExitUsage;
   }
   const LaunchOptions& options = parsed.options;
+#if defined(ELIXIR_RUNTIME_HAS_VULKAN)
+  if (vulkan::CardChoice card; vulkan::ParseCardChoice(options.gpu, &card)) vulkan::SetCardChoice(card);
+#endif
   if (options.mode == RuntimeMode::kHelp) {
     std::fputs(RuntimeUsage().c_str(), stdout);
     std::fflush(stdout);
@@ -669,7 +680,11 @@ int RunElixirRuntime(const std::vector<std::string>& arguments) {
         NativeUtf8(settings.fflags_file) + (user.loaded ? "" : " (no file)") + ", " +
         std::to_string(resolution.applied_count) + " applied; " + std::to_string(resolution.effective.size()) +
         " flags in the effective set");
-    Log(gpu_report);
+    for (std::size_t begin = 0; begin <= gpu_report.size();) {
+      const std::size_t end = std::min(gpu_report.find('\n', begin), gpu_report.size());
+      if (end > begin) Log(gpu_report.substr(begin, end - begin));
+      begin = end + 1;
+    }
     for (const elixir::fflags::FlagReport& report : resolution.user) {
       if (report.status == elixir::fflags::FlagStatus::kApplied) continue;
       Log("fast flag " + report.name + " not applied: " + elixir::fflags::FlagStatusName(report.status) +

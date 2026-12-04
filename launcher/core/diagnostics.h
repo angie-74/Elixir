@@ -99,6 +99,14 @@ struct DiagnosticsReport {
   unsigned guest_runtime_libraries = 0;
 };
 
+struct GraphicsCard {
+  std::wstring name;
+  std::string id;
+};
+
+std::vector<GraphicsCard> GraphicsCardsOf(const std::vector<GpuInfo>& gpus);
+std::vector<GraphicsCard> ListGraphicsCards();
+
 WindowsInfo CollectWindowsInfo();
 CpuInfo CollectCpuInfo();
 MemoryInfo CollectMemoryInfo();

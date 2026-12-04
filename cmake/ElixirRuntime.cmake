@@ -165,6 +165,9 @@ elixir_gtest(elixir_runtime_test
   "${ELIXIR_RUNTIME_TESTS}/guest_runtime_test.cc"
   "${ELIXIR_RUNTIME_TESTS}/core_host_test.cc")
 target_link_libraries(elixir_runtime_test PRIVATE elixir_runtime_core)
+if(TARGET elixir_vulkan)
+  target_sources(elixir_runtime_test PRIVATE "${ELIXIR_RUNTIME_TESTS}/graphics_cards_test.cc")
+endif()
 add_dependencies(elixir_runtime_test elixir_runtime)
 target_compile_definitions(elixir_runtime_test PRIVATE
   "ELIXIR_SOURCE_DIR_DEFINE=\"${CMAKE_SOURCE_DIR}\""

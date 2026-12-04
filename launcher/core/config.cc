@@ -104,6 +104,15 @@ int MemoryLimitOrDefault(std::int64_t megabytes) {
 
 double StretchOrDefault(double stretch) { return stretch >= 0.0 && stretch <= kStretchMax ? stretch : 0.0; }
 
+bool IsGraphicsCardId(std::string_view id) {
+  if (id.size() != 9 || id[4] != ':') return false;
+  for (std::size_t index = 0; index < id.size(); ++index) {
+    const char c = id[index];
+    if (index != 4 && !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return false;
+  }
+  return true;
+}
+
 
 bool IsDiscordApplicationId(std::string_view id) {
   return id.size() >= 17 && id.size() <= 20 && id.find_first_not_of("0123456789") == std::string_view::npos;
@@ -136,6 +145,9 @@ Json ConfigToJson(const LauncherConfig& config) {
   graphics.Set("present_mode", ToString(config.graphics.present_mode));
   graphics.Set("resolution_scale", ResolutionScaleOrDefault(config.graphics.resolution_scale));
   graphics.Set("stretch", StretchOrDefault(config.graphics.stretch));
+  const bool card_chosen = IsGraphicsCardId(config.graphics.gpu_id);
+  graphics.Set("gpu_id", card_chosen ? config.graphics.gpu_id : std::string());
+  graphics.Set("gpu_name", card_chosen ? config.graphics.gpu_name : std::string());
 
   Json& performance = root.Set("performance", Json::MakeObject());
   performance.Set("high_priority", config.performance.high_priority);
@@ -259,6 +271,13 @@ LauncherConfig ConfigFromJson(const Json& json, std::vector<std::string>* warnin
         config.graphics.stretch = std::round(value * 100.0) / 100.0;
       }
     }
+    reader.String(graphics, "graphics", "gpu_id", &config.graphics.gpu_id);
+    reader.String(graphics, "graphics", "gpu_name", &config.graphics.gpu_name);
+    if (!config.graphics.gpu_id.empty() && !IsGraphicsCardId(config.graphics.gpu_id)) {
+      reader.Warn("graphics.gpu_id is not a graphics card; the card is chosen automatically");
+      config.graphics.gpu_id.clear();
+    }
+    if (config.graphics.gpu_id.empty() || config.graphics.gpu_name.size() > 256) config.graphics.gpu_name.clear();
   }
 
   if (const Json* performance = reader.Section("performance")) {

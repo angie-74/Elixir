@@ -154,6 +154,21 @@ const std::vector<OptionSpec>& Options() {
          o->renderer = v;
          return {};
        }},
+      {"--gpu", true,
+       [](LaunchOptions* o, const std::string& v) -> std::string {
+         if (v == "auto") {
+           o->gpu.clear();
+           return {};
+         }
+         const auto hex = [](char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'); };
+         if (v.size() != 9 || v[4] != ':' || !std::all_of(v.begin(), v.begin() + 4, hex) ||
+             !std::all_of(v.begin() + 5, v.end(), hex)) {
+           return "expected auto or a graphics card as vendor:device, four hexadecimal digits each (10de:25a2), got " +
+                  Quoted(v);
+         }
+         o->gpu = v;
+         return {};
+       }},
       {"--present-mode", true,
        [](LaunchOptions* o, const std::string& v) { return Choice(&o->present_mode, v, {"fifo", "mailbox", "immediate"}); }},
       {"--frame-rate-cap", true,
@@ -439,6 +454,7 @@ std::string RuntimeUsage() {
            "Settings (default: config.json):\n"
            "  --renderer vulkan  --present-mode fifo|mailbox|immediate  --frame-rate-cap <fps>\n"
            "  --resolution-scale <0.25-1.00>  --stretch <0.00-0.50>  --controller on|off\n"
+           "  --gpu auto|<vendor:device>  the graphics card Roblox is offered first (default: the dedicated one)\n"
            "  --sky <name>                one of Elixir's moving skies in place of each game's own\n"
            "  --shaders <name=1-100,...>  sharpen, bloom, ambientocclusion, reflections, fog and the rest\n"
            "  --sky-light on|off          dim and tint the game's light toward the chosen sky (default off)\n"
@@ -500,6 +516,7 @@ std::vector<std::string> FormatRuntimeArguments(const LaunchOptions& options) {
   if (options.wait_spin_us) add("--wait-spin", std::to_string(*options.wait_spin_us));
   if (!options.guest_runtime_dir.empty()) add("--guest-runtime", NativeUtf8(options.guest_runtime_dir));
   if (!options.renderer.empty()) add("--renderer", options.renderer);
+  if (!options.gpu.empty()) add("--gpu", options.gpu);
   if (!options.present_mode.empty()) add("--present-mode", options.present_mode);
   if (options.frame_rate_cap > 0) add("--frame-rate-cap", std::to_string(options.frame_rate_cap));
   if (options.background_fps > 0) add("--background-fps", std::to_string(options.background_fps));

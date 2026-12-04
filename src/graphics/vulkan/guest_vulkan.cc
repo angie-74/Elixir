@@ -16,6 +16,7 @@
 
 #include "graphics/render_scale.h"
 #include "graphics/vulkan/window_size_pass.h"
+#include "graphics/vulkan/card_listing.h"
 #include "graphics/vulkan/device_order.h"
 #include "graphics/vulkan/etc2_emulation.h"
 #include "graphics/vulkan/extension_policy.h"
@@ -261,6 +262,12 @@ struct HostLoader {
   std::string error;
 
   HostLoader() {
+    if (CardSwitchingIsLeftToTheDrivers()) {
+      Log("graphics cards: the drivers' own switching between cards is left on (ELIXIR_GPU_ORDER=loader)");
+    } else if (ListEveryGraphicsCard() > 0) {
+      Log("graphics cards: the drivers' own switching between cards is off for this program, so every card is "
+          "listed and Elixir chooses");
+    }
     wchar_t directory[MAX_PATH];
     const UINT length = GetSystemDirectoryW(directory, MAX_PATH);
     if (length == 0 || length >= MAX_PATH - 16) {
@@ -413,7 +420,7 @@ void RecordPhysicalDeviceGroups(VkInstance instance, std::uint32_t count,
 std::atomic<std::uint64_t> g_announced_device_order{0};
 
 void OrderPhysicalDevicesForGuest(std::vector<VkPhysicalDevice>* devices, bool announce) {
-  if (devices->size() < 2) return;
+  if (devices->empty() || (devices->size() < 2 && !announce)) return;
   const DeviceOrderPolicy policy = CachedDeviceOrderPolicy();
   DeviceQueries queries;
   queries.properties = ELIXIR_VK_HOST(vkGetPhysicalDeviceProperties);
@@ -425,10 +432,18 @@ void OrderPhysicalDevicesForGuest(std::vector<VkPhysicalDevice>* devices, bool a
   for (std::size_t index = 0; index < devices->size(); ++index) {
     candidates.push_back(DescribeDevice((*devices)[index], queries, &names[index]));
   }
-  const std::size_t preferred = PreferredDevice(policy, candidates);
+  const CardChoice choice = CurrentCardChoice();
+  const std::size_t preferred = PreferredDevice(policy, candidates, choice);
+  const bool chosen = IsChosenCard(choice, candidates[preferred]);
   if (announce) {
-    const std::uint64_t signature = (reinterpret_cast<std::uintptr_t>((*devices)[preferred]) << 8) ^
-                                    (devices->size() << 4) ^ (static_cast<std::uint64_t>(policy) + 1);
+    std::uint64_t signature = (reinterpret_cast<std::uintptr_t>((*devices)[preferred]) << 8) ^
+                              (devices->size() << 4) ^ (static_cast<std::uint64_t>(policy) + 1);
+    if (choice.set) signature ^= 0x9E3779B97F4A7C15ull ^ (static_cast<std::uint64_t>(choice.vendor) << 40) ^
+                                 (static_cast<std::uint64_t>(choice.device) << 24);
+    for (const DeviceCandidate& candidate : candidates) {
+      signature = signature * 1099511628211ull + static_cast<std::uint64_t>(candidate.type) * 2 +
+                  (candidate.can_present ? 1 : 0);
+    }
     if (g_announced_device_order.exchange(signature, std::memory_order_relaxed) != signature) {
       std::string listed;
       for (std::size_t index = 0; index < devices->size(); ++index) {
@@ -436,8 +451,17 @@ void OrderPhysicalDevicesForGuest(std::vector<VkPhysicalDevice>* devices, bool a
         listed += names[index] + " (" + PhysicalDeviceTypeName(candidates[index].type) +
                   (candidates[index].can_present ? ")" : ", cannot show a window)");
       }
-      Log("graphics cards: %s; Roblox is offered %s first (order: %s)", listed.c_str(), names[preferred].c_str(),
-          DeviceOrderPolicyName(policy));
+      const std::string missing =
+          choice.set && !chosen ? "; the card chosen in Settings (" + CardChoiceText(choice) + ") is not listed"
+                                : std::string();
+      if (devices->size() == 1) {
+        Log("graphics cards: %s is the only one Vulkan lists; Roblox is offered it%s", listed.c_str(),
+            missing.c_str());
+      } else {
+        Log("graphics cards: %s; Roblox is offered %s first (order: %s%s)", listed.c_str(),
+            names[preferred].c_str(), chosen ? "the card chosen in Settings" : DeviceOrderPolicyName(policy),
+            missing.c_str());
+      }
     }
   }
   if (preferred != 0) {

@@ -61,6 +61,7 @@ struct LaunchOptions {
   std::filesystem::path guest_runtime_dir;
   std::filesystem::path roblox_library;
   std::string renderer;
+  std::string gpu;
   std::string present_mode;
   int frame_rate_cap = 0;
   int background_fps = 0;

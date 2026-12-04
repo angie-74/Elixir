@@ -288,6 +288,9 @@ std::vector<std::wstring> BuildRuntimeArguments(const LauncherConfig& config, co
                config.audio.output_device_id.empty() ? L"default" : Utf8ToWide(config.audio.output_device_id),
                L"--timer-resolution-1ms", on_off(config.performance.timer_resolution_1ms),
                L"--mmcss", on_off(config.performance.mmcss)});
+  if (IsGraphicsCardId(config.graphics.gpu_id)) {
+    args.insert(args.end(), {L"--gpu", Utf8ToWide(config.graphics.gpu_id)});
+  }
   if (!paths.accounts_dir.empty()) args.insert(args.end(), {L"--accounts-dir", paths.accounts_dir});
   if (config.integrations.activity_history && !paths.activity_dir.empty()) {
     args.insert(args.end(), {L"--activity-dir", paths.activity_dir});

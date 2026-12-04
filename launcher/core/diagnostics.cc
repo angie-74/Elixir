@@ -10,10 +10,13 @@
 #define VK_NO_PROTOTYPES
 #include <vulkan/vulkan_core.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
+#include <iterator>
 
 #include "core/util.h"
+#include "graphics/vulkan/card_listing.h"
 
 #ifndef ELIXIR_VERSION
 #define ELIXIR_VERSION "0.0.0"
@@ -346,8 +349,27 @@ std::vector<GpuInfo> CollectGpus() {
   return gpus;
 }
 
+std::vector<GraphicsCard> GraphicsCardsOf(const std::vector<GpuInfo>& gpus) {
+  constexpr std::uint32_t kMakers[] = {0x10DE, 0x1002, 0x1022, 0x8086};
+  std::vector<GraphicsCard> cards;
+  for (const GpuInfo& gpu : gpus) {
+    if (gpu.software || gpu.name.empty() || gpu.device_id > 0xFFFF ||
+        std::find(std::begin(kMakers), std::end(kMakers), gpu.vendor_id) == std::end(kMakers)) {
+      continue;
+    }
+    char id[16];
+    std::snprintf(id, sizeof(id), "%04x:%04x", gpu.vendor_id, gpu.device_id);
+    const bool listed = std::any_of(cards.begin(), cards.end(), [&id](const GraphicsCard& card) { return card.id == id; });
+    if (!listed) cards.push_back({gpu.name, id});
+  }
+  return cards;
+}
+
+std::vector<GraphicsCard> ListGraphicsCards() { return GraphicsCardsOf(CollectGpus()); }
+
 VulkanInfo CollectVulkan() {
   VulkanInfo info;
+  elixir::vulkan::ListEveryGraphicsCard();
   HMODULE loader = LoadLibraryExW(L"vulkan-1.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
   if (loader == nullptr) {
     info.error = L"vulkan-1.dll could not be loaded: " + Win32ErrorText(GetLastError());

@@ -26,6 +26,7 @@
 #include "core/cache_cleaner.h"
 #include "core/config.h"
 #include "core/crash_logs.h"
+#include "core/diagnostics.h"
 #include "core/game_shortcuts.h"
 #include "core/global_settings.h"
 #include "core/installer.h"
@@ -214,6 +215,12 @@ class App final : public AccessibilityHost {
   const std::vector<AssetItem>& assets() const { return assets_.items; }
   void ReplaceAssetForTest(const std::string& key, const std::wstring& file) { ReplaceAssetWith(key, file); }
   const std::string* PendingJoinForTest() const { return pending_join_ ? &pending_join_->request : nullptr; }
+  void SetGraphicsCardsForTest(std::vector<GraphicsCard> cards) {
+    graphics_cards_ = std::move(cards);
+    graphics_cards_loaded_ = true;
+    graphics_cards_fixed_ = true;
+    Invalidate();
+  }
   void SetRuntimeRunningForTest(bool running) {
     runtime_.running = running;
     Invalidate();
@@ -445,6 +452,7 @@ class App final : public AccessibilityHost {
   void BuildOverlays(Ui& ui, float width, float height);
   void ChooseLanguage(int option);
   void ChooseSky(int option);
+  void ChooseGraphicsCard(int option);
   void BuildOverlay(Ui& ui, float width, float height, const Overlay& overlay, float shown);
   float PageHeader(Ui& ui, float x, float y, float width, std::wstring_view title, std::wstring_view subtitle);
   float Banner(Ui& ui, float x, float y, float width, int status, std::wstring_view title, std::wstring_view body,
@@ -500,6 +508,7 @@ class App final : public AccessibilityHost {
   void ShowToast(std::wstring text);
 
   void RefreshAudioDevices();
+  void RefreshGraphicsCards();
   void RefreshCrashLogs();
   void SelectCrashLog(int index);
   void DeleteSelectedCrashLog();
@@ -670,6 +679,9 @@ class App final : public AccessibilityHost {
   std::vector<AudioDevice> audio_input_devices_;
   std::wstring audio_input_error_;
   bool audio_loaded_ = false;
+  std::vector<GraphicsCard> graphics_cards_;
+  bool graphics_cards_loaded_ = false;
+  bool graphics_cards_fixed_ = false;
   RuntimeProcess runtime_;
   struct ExtraWindow {
     int number = 0;
@@ -697,6 +709,7 @@ class App final : public AccessibilityHost {
   bool global_data_in_use_ = false;
   static constexpr wchar_t kTextSizeControl[] = L"global.textsize";
   static constexpr wchar_t kLanguageControl[] = L"settings.language";
+  static constexpr wchar_t kGraphicsCardControl[] = L"settings.gpu";
   static constexpr wchar_t kSkyControl[] = L"mods.sky";
   bool sky_pending_ = false;
   bool windows_pending_ = false;

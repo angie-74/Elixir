@@ -19,9 +19,15 @@
 namespace elixir::runtime {
 namespace {
 
+constexpr std::uint32_t kListedCards = 16;
+constexpr std::uint32_t kCardMakers[] = {0x10DE, 0x1002, 0x1022, 0x8086};
+
 struct VulkanAdapter {
   VkPhysicalDeviceProperties properties;
   VkPhysicalDeviceIDProperties identity;
+  std::uint32_t listed;
+  std::uint32_t listed_vendor[kListedCards];
+  std::uint32_t listed_device[kListedCards];
 };
 
 bool ProbeAdapter(PFN_vkGetInstanceProcAddr get_proc, VkInstance* instance, PFN_vkDestroyInstance* destroy,
@@ -65,9 +71,16 @@ bool ProbeAdapter(PFN_vkGetInstanceProcAddr get_proc, VkInstance* instance, PFN_
   std::vector<vulkan::DeviceCandidate> candidates;
   for (std::uint32_t index = 0; index < count; ++index) {
     candidates.push_back(vulkan::DescribeDevice(devices[index], queries));
+    if (queries.properties != nullptr && adapter->listed < kListedCards) {
+      VkPhysicalDeviceProperties listed{};
+      queries.properties(devices[index], &listed);
+      adapter->listed_vendor[adapter->listed] = listed.vendorID;
+      adapter->listed_device[adapter->listed] = listed.deviceID;
+      ++adapter->listed;
+    }
   }
   const VkPhysicalDevice physical_device =
-      devices[vulkan::PreferredDevice(vulkan::CachedDeviceOrderPolicy(), candidates)];
+      devices[vulkan::PreferredDevice(vulkan::CachedDeviceOrderPolicy(), candidates, vulkan::CurrentCardChoice())];
 
   VkPhysicalDeviceProperties2 device{};
   device.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
@@ -110,22 +123,71 @@ bool ProbeAdapterGuarded(PFN_vkGetInstanceProcAddr get_proc, VulkanAdapter* adap
   return found;
 }
 
+std::string NarrowName(const wchar_t* text, std::size_t size) {
+  std::string name;
+  for (std::size_t index = 0; index < size && text[index] != L'\0'; ++index) {
+    name.push_back(text[index] >= 32 && text[index] < 127 ? static_cast<char>(text[index]) : '?');
+  }
+  return name;
 }
 
-std::optional<VulkanGpuMemory> DetectVulkanGpuMemory() {
+std::vector<WindowsGraphicsCard> WindowsGraphicsCards(IDXGIFactory4* factory) {
+  std::vector<WindowsGraphicsCard> cards;
+  for (UINT index = 0; index < 32; ++index) {
+    Microsoft::WRL::ComPtr<IDXGIAdapter1> adapter;
+    if (factory->EnumAdapters1(index, &adapter) == DXGI_ERROR_NOT_FOUND) break;
+    DXGI_ADAPTER_DESC1 desc{};
+    if (adapter == nullptr || FAILED(adapter->GetDesc1(&desc))) continue;
+    cards.push_back({NarrowName(desc.Description, std::size(desc.Description)), desc.VendorId, desc.DeviceId,
+                     (desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) != 0});
+  }
+  return cards;
+}
+
+}
+
+std::vector<std::string> GraphicsCardsVulkanDoesNotList(const std::vector<WindowsGraphicsCard>& windows,
+                                                        const std::vector<VulkanGraphicsCard>& vulkan) {
+  std::vector<std::string> missing;
+  for (const WindowsGraphicsCard& card : windows) {
+    if (card.software || card.name.empty() ||
+        std::find(std::begin(kCardMakers), std::end(kCardMakers), card.vendor) == std::end(kCardMakers)) {
+      continue;
+    }
+    const bool listed = std::any_of(vulkan.begin(), vulkan.end(), [&card](const VulkanGraphicsCard& other) {
+      return other.vendor == card.vendor && other.device == card.device;
+    });
+    if (!listed && std::find(missing.begin(), missing.end(), card.name) == missing.end()) {
+      missing.push_back(card.name);
+    }
+  }
+  return missing;
+}
+
+std::optional<VulkanGpuMemory> DetectVulkanGpuMemory(std::vector<std::string>* not_listed) {
   if (!vulkan::InitializeHostVulkan()) return std::nullopt;
   const auto get_proc = reinterpret_cast<PFN_vkGetInstanceProcAddr>(
       vulkan::CurrentHostEntryPoint("vkGetInstanceProcAddr"));
   VulkanAdapter physical_adapter{};
-  if (get_proc == nullptr || !ProbeAdapterGuarded(get_proc, &physical_adapter)) return std::nullopt;
+  if (get_proc == nullptr) return std::nullopt;
+  const bool probed = ProbeAdapterGuarded(get_proc, &physical_adapter);
+
+  Microsoft::WRL::ComPtr<IDXGIFactory4> factory;
+  if (FAILED(CreateDXGIFactory1(IID_PPV_ARGS(&factory)))) return std::nullopt;
+  if (not_listed != nullptr) {
+    std::vector<VulkanGraphicsCard> listed;
+    for (std::uint32_t index = 0; index < physical_adapter.listed; ++index) {
+      listed.push_back({physical_adapter.listed_vendor[index], physical_adapter.listed_device[index]});
+    }
+    *not_listed = GraphicsCardsVulkanDoesNotList(WindowsGraphicsCards(factory.Get()), listed);
+  }
+  if (!probed) return std::nullopt;
 
   LUID luid{};
   static_assert(sizeof(luid) == VK_LUID_SIZE);
   std::memcpy(&luid, physical_adapter.identity.deviceLUID, sizeof(luid));
-  Microsoft::WRL::ComPtr<IDXGIFactory4> factory;
   Microsoft::WRL::ComPtr<IDXGIAdapter1> adapter;
-  if (FAILED(CreateDXGIFactory1(IID_PPV_ARGS(&factory))) ||
-      FAILED(factory->EnumAdapterByLuid(luid, IID_PPV_ARGS(&adapter)))) return std::nullopt;
+  if (FAILED(factory->EnumAdapterByLuid(luid, IID_PPV_ARGS(&adapter)))) return std::nullopt;
 
   DXGI_ADAPTER_DESC1 desc{};
   if (FAILED(adapter->GetDesc1(&desc)) || (desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) != 0 ||

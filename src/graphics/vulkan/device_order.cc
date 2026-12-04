@@ -6,6 +6,7 @@
 #include <array>
 #include <atomic>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <iterator>
 
@@ -19,6 +20,27 @@ constexpr long kPowerSaving = 1;
 constexpr long kHighPerformance = 2;
 
 std::atomic<const DeviceOrderPolicy*> g_test_policy{nullptr};
+std::atomic<std::uint64_t> g_card_choice{0};
+constexpr std::uint64_t kCardChoiceSet = 1ull << 32;
+
+bool HexNumber(std::string_view text, std::uint32_t* number) {
+  std::uint32_t value = 0;
+  for (const char c : text) {
+    std::uint32_t digit = 0;
+    if (c >= '0' && c <= '9') {
+      digit = static_cast<std::uint32_t>(c - '0');
+    } else if (c >= 'a' && c <= 'f') {
+      digit = static_cast<std::uint32_t>(c - 'a') + 10;
+    } else if (c >= 'A' && c <= 'F') {
+      digit = static_cast<std::uint32_t>(c - 'A') + 10;
+    } else {
+      return false;
+    }
+    value = value * 16 + digit;
+  }
+  *number = value;
+  return true;
+}
 
 std::string EnvironmentValue(const char* name) {
   const char* value = std::getenv(name);
@@ -82,7 +104,49 @@ const char* PhysicalDeviceTypeName(VkPhysicalDeviceType type) {
   }
 }
 
-std::size_t PreferredDevice(DeviceOrderPolicy policy, const std::vector<DeviceCandidate>& devices) {
+bool ParseCardChoice(std::string_view text, CardChoice* choice) {
+  CardChoice parsed;
+  if (text.size() != 9 || text[4] != ':' || !HexNumber(text.substr(0, 4), &parsed.vendor) ||
+      !HexNumber(text.substr(5), &parsed.device)) {
+    return false;
+  }
+  parsed.set = true;
+  if (choice != nullptr) *choice = parsed;
+  return true;
+}
+
+std::string CardChoiceText(const CardChoice& choice) {
+  char text[16];
+  std::snprintf(text, sizeof(text), "%04x:%04x", choice.vendor & 0xFFFFu, choice.device & 0xFFFFu);
+  return text;
+}
+
+void SetCardChoice(const CardChoice& choice) {
+  const std::uint64_t value =
+      choice.set ? kCardChoiceSet | (static_cast<std::uint64_t>(choice.vendor & 0xFFFFu) << 16) |
+                       (choice.device & 0xFFFFu)
+                 : 0;
+  g_card_choice.store(value, std::memory_order_release);
+}
+
+CardChoice CurrentCardChoice() {
+  const std::uint64_t value = g_card_choice.load(std::memory_order_acquire);
+  CardChoice choice;
+  choice.set = (value & kCardChoiceSet) != 0;
+  choice.vendor = static_cast<std::uint32_t>((value >> 16) & 0xFFFFu);
+  choice.device = static_cast<std::uint32_t>(value & 0xFFFFu);
+  return choice;
+}
+
+bool IsChosenCard(const CardChoice& choice, const DeviceCandidate& device) {
+  return choice.set && device.can_present && device.vendor == choice.vendor && device.device == choice.device;
+}
+
+std::size_t PreferredDevice(DeviceOrderPolicy policy, const std::vector<DeviceCandidate>& devices,
+                            const CardChoice& choice) {
+  for (std::size_t index = 0; index < devices.size(); ++index) {
+    if (IsChosenCard(choice, devices[index])) return index;
+  }
   if (policy == DeviceOrderPolicy::kLoader || devices.size() < 2) return 0;
   const VkPhysicalDeviceType wanted = policy == DeviceOrderPolicy::kPreferDiscrete
                                           ? VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU
@@ -99,6 +163,8 @@ DeviceCandidate DescribeDevice(VkPhysicalDevice device, const DeviceQueries& que
     VkPhysicalDeviceProperties properties{};
     queries.properties(device, &properties);
     candidate.type = properties.deviceType;
+    candidate.vendor = properties.vendorID;
+    candidate.device = properties.deviceID;
     if (name != nullptr) {
       const char* begin = properties.deviceName;
       name->assign(begin, std::find(begin, begin + sizeof(properties.deviceName), '\0'));
