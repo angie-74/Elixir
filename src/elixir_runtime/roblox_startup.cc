@@ -11,6 +11,7 @@
 #include <jni.h>
 #include <mcpelauncher/linker.h>
 
+#include <cwchar>
 #include <filesystem>
 #include <memory>
 #include <string_view>
@@ -26,6 +27,7 @@
 #include "elixir_runtime/process_tuning.h"
 #include "elixir_runtime/text.h"
 #include "jnivm/jnivm.h"
+#include "platform/windows/crash_reporter.h"
 #include "platform/windows/guest_tls.h"
 #include "runtime/device_memory_profile.h"
 #include "graphics/render_scale.h"
@@ -490,8 +492,27 @@ struct Shared {
   const std::atomic<bool>* stop = nullptr;
   bool main_thread_pumps = false;
   std::atomic<const char*> current{"thread start"};
+  std::atomic<ULONGLONG> step_started{0};
   RobloxStartupResult result;
 };
+
+constexpr ULONGLONG kSlowStepMs = 20000;
+constexpr ULONGLONG kStopGraceMs = 1500;
+
+ULONGLONG SlowStepMs() {
+  wchar_t text[16];
+  const DWORD length = GetEnvironmentVariableW(L"ELIXIR_TEST_SLOW_START_MS", text, 16);
+  if (length == 0 || length >= 16) return kSlowStepMs;
+  const unsigned long value = std::wcstoul(text, nullptr, 10);
+  return value == 0 ? kSlowStepMs : value;
+}
+
+void LogStartupSnapshot(const char* why, const char* step, ULONGLONG in_step_ms, HANDLE thread) {
+  Log(std::string("Roblox's start-up ") + why + ": it has been in " + step + " for " +
+      std::to_string(in_step_ms / 1000) + " s. Where each thread is, the start-up thread first:\n" +
+      platform::FormatProcessSnapshot(thread));
+  FlushHostLog();
+}
 
 class Sequence {
  public:
@@ -626,6 +647,7 @@ class Sequence {
       return false;
     }
     shared_->current.store(name);
+    shared_->step_started.store(GetTickCount64());
     Log(std::string("Roblox start-up: ") + name);
     const ULONGLONG start = GetTickCount64();
     body();
@@ -942,18 +964,37 @@ RobloxStartupResult RunRobloxStartup(void* roblox, jnivm::VM* vm, const RobloxSt
     return result;
   }
   DWORD wait = WAIT_TIMEOUT;
+  bool snapshot_logged = false;
   if (!pump) {
     wait = WaitForSingleObject(thread, timeout_ms);
   } else {
+    ULONGLONG stop_seen = 0;
+    const ULONGLONG slow_ms = SlowStepMs();
     for (;;) {
       wait = WaitForSingleObject(thread, 10);
       if (wait != WAIT_TIMEOUT) break;
       pump();
       RunPendingMainThreadWork();
-      if (GetTickCount64() - start >= timeout_ms) break;
+      const ULONGLONG now = GetTickCount64();
+      if (now - start >= timeout_ms) break;
+      if (snapshot_logged) continue;
+      const ULONGLONG step_started = shared->step_started.load();
+      const ULONGLONG in_step = step_started != 0 && now > step_started ? now - step_started : 0;
+      if (stop.load() && stop_seen == 0) stop_seen = now;
+      const bool held = stop_seen != 0 && now - stop_seen >= kStopGraceMs;
+      if (held || in_step >= slow_ms) {
+        snapshot_logged = true;
+        LogStartupSnapshot(held ? "does not end though it was asked to stop" : "is slow", shared->current.load(),
+                           in_step, thread);
+      }
     }
   }
   if (wait != WAIT_OBJECT_0) {
+    if (!snapshot_logged) {
+      const ULONGLONG step_started = shared->step_started.load();
+      LogStartupSnapshot("did not finish", shared->current.load(),
+                         step_started != 0 ? GetTickCount64() - step_started : 0, thread);
+    }
     result.timed_out = true;
     result.step = shared->current.load();
     result.error = "Roblox's start-up did not finish within " + std::to_string(timeout_ms / 1000) + " s; it is still in " +

@@ -58,6 +58,7 @@ class SessionLog final {
 #if defined(_WIN32)
   void Finish() { Stop(); }
   struct WindowsTee;
+  bool Drain(unsigned timeout_ms) const;
 #endif
 
  private:
@@ -78,6 +79,10 @@ class SessionLog final {
   std::string error_;
   std::string warning_;
 };
+
+#if defined(_WIN32)
+bool DrainActiveSessionLog(unsigned timeout_ms);
+#endif
 
 }
 }

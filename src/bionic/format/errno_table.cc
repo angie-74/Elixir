@@ -211,6 +211,7 @@ const char* ErrnoMessage(int guest_errno) noexcept { return text::ErrorMessage(g
 
 [[noreturn]] void FatalError(const char* message) noexcept {
   HostLog(kLogFatal, "libc", message);
+  HostLogFlush();
   AbortProcess();
 }
 

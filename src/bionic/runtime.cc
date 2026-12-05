@@ -240,4 +240,16 @@ void HostLog(int priority, const char* tag, const char* message) noexcept {
   std::fprintf(stderr, "%c/%s: %s\n", level, tag != nullptr ? tag : "", message != nullptr ? message : "");
 }
 
+void HostLogFlush() noexcept {
+  std::fflush(nullptr);
+  if (g_options.log_flush != nullptr) g_options.log_flush();
+}
+
+void DescribeCode(std::uintptr_t address, char* text, std::size_t size) noexcept {
+  if (text == nullptr || size == 0) return;
+  text[0] = '\0';
+  if (g_options.describe_code != nullptr) g_options.describe_code(address, text, size);
+  if (text[0] == '\0') std::snprintf(text, size, "%p", reinterpret_cast<void*>(address));
+}
+
 }

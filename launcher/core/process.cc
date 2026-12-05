@@ -517,7 +517,7 @@ RuntimeLaunch StartRuntime(const LauncherConfig& config, const LauncherPaths& pa
   STARTUPINFOW startup{};
   startup.cb = sizeof(startup);
   PROCESS_INFORMATION process{};
-  DWORD flags = CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT;
+  DWORD flags = CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT | CREATE_DEFAULT_ERROR_MODE;
   if (config.performance.high_priority) flags |= HIGH_PRIORITY_CLASS;
   if (!CreateProcessW(paths.runtime_exe.c_str(), mutable_command.data(), nullptr, nullptr, FALSE, flags, nullptr,
                       paths.exe_dir.c_str(), &startup, &process)) {

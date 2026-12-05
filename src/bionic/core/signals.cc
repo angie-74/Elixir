@@ -928,6 +928,25 @@ bool CompleteSigreturn(CONTEXT* context) noexcept {
   return true;
 }
 
+constexpr int kGuestFaultNotes = 4;
+std::atomic<int> g_guest_fault_notes{0};
+
+void NoteFaultForGuestHandler(int sig, EXCEPTION_POINTERS* pointers) noexcept {
+  const int earlier = g_guest_fault_notes.fetch_add(1, std::memory_order_relaxed);
+  if (earlier >= kGuestFaultNotes) return;
+  char where[192];
+  DescribeCode(static_cast<std::uintptr_t>(pointers->ContextRecord->Rip), where, sizeof(where));
+  char message[352];
+  std::snprintf(message, sizeof(message),
+                "a fault (signal %d, SIG%s) at %s is handed to the app's own signal handler; what the app does next "
+                "is its own",
+                sig, sig >= 1 && sig <= guest::kSIGSYS && kSignalNames[sig] != nullptr ? kSignalNames[sig] : "RT",
+                where);
+  HostLog(5, "libc", message);
+  if (earlier == 0 && Options().report_fault != nullptr) Options().report_fault(pointers, message);
+  HostLogFlush();
+}
+
 LONG CALLBACK SignalVectoredHandler(EXCEPTION_POINTERS* pointers) {
   EXCEPTION_RECORD* record = pointers->ExceptionRecord;
   CONTEXT* context = pointers->ContextRecord;
@@ -955,6 +974,7 @@ LONG CALLBACK SignalVectoredHandler(EXCEPTION_POINTERS* pointers) {
     ReleaseSRWLockShared(&g_state_lock);
   }
   if (action.handler == kSigDfl || action.handler == kSigIgn) return EXCEPTION_CONTINUE_SEARCH;
+  NoteFaultForGuestHandler(fault.sig, pointers);
   return StageFaultFrame(self, context, fault, action) ? EXCEPTION_CONTINUE_EXECUTION : EXCEPTION_CONTINUE_SEARCH;
 }
 
@@ -1005,7 +1025,17 @@ int SetAction(int sig, const guest::Sigaction* new_action, guest::Sigaction* old
   }
   if (installs_handler) {
     EnsureRestorerPage();
-    if (IsFaultSignal(sig)) InstallFaultHandling();
+    if (IsFaultSignal(sig)) {
+      InstallFaultHandling();
+      static std::atomic<std::uint64_t> said{0};
+      if ((said.fetch_or(SignalBit(sig), std::memory_order_relaxed) & SignalBit(sig)) == 0) {
+        char message[160];
+        std::snprintf(message, sizeof(message),
+                      "the app installs its own handler for signal %d (SIG%s): a fault of that kind goes to it first",
+                      sig, kSignalNames[sig] != nullptr ? kSignalNames[sig] : "?");
+        HostLog(4, "libc", message);
+      }
+    }
   }
   Action previous;
   bool now_ignored = false;
@@ -1123,7 +1153,7 @@ void ResetSignalToDefault(int sig) noexcept {
                 sig >= 1 && sig <= guest::kSIGSYS && kSignalNames[sig] != nullptr ? kSignalNames[sig] : "RT",
                 DescribeSignal(sig, buffer, sizeof(buffer)));
   HostLog(7, "libc", message);
-  std::fflush(nullptr);
+  HostLogFlush();
   if (DefaultDumpsCore(sig)) RaiseFailFastException(nullptr, nullptr, 0);
   TerminateProcess(GetCurrentProcess(), static_cast<UINT>(128 + sig));
   ExitProcess(static_cast<UINT>(128 + sig));

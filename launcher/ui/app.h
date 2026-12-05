@@ -149,6 +149,7 @@ inline constexpr UINT_PTR kLaunchProgressTimer = 6;
 inline constexpr UINT_PTR kUpdateWaitTimer = 7;
 inline constexpr UINT kUpdateWaitMs = 3000;
 inline constexpr UINT kLaunchProgressMaxMs = 90000;
+inline constexpr UINT kWindowsFaultRecordWaitMs = 1200;
 inline constexpr UINT kCacheMeasureIntervalMs = 5000;
 
 inline constexpr DWORD kStoppedByLauncherExitCode = 0xE1C50001;
@@ -225,6 +226,16 @@ class App final : public AccessibilityHost {
     runtime_.running = running;
     Invalidate();
   }
+  void StartRuntimeForTest() {
+    runtime_ = RuntimeProcess{};
+    runtime_.running = true;
+    runtime_.started_tick = GetTickCount64();
+    GetSystemTimeAsFileTime(&runtime_.started_time);
+  }
+  void EndRuntimeForTest(DWORD exit_code, bool window_shown) {
+    runtime_.window_shown = window_shown;
+    OnRuntimeExited(exit_code);
+  }
   const InstallerOutcome& installer_outcome() const { return installer_outcome_; }
   const PromptResult& prompt_result() const { return prompt_result_; }
   int installer_step() const { return installer_.step; }
@@ -288,7 +299,12 @@ class App final : public AccessibilityHost {
     HANDLE ipc_pipe = nullptr;
     bool connected = false;
     bool in_game = false;
+    ULONGLONG started_tick = 0;
+    FILETIME started_time{};
+    bool window_shown = false;
+    bool slow_start_noted = false;
   };
+  void NoteRuntimeEnding(const RuntimeEnding& ending, const FILETIME& started, bool append_to_log, bool report);
   struct PendingJoin {
     std::string request;
     ULONGLONG received = 0;

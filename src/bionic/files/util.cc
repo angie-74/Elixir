@@ -15,6 +15,7 @@ void FortifyFatal(const char* function, const char* what) noexcept {
   std::snprintf(message, sizeof(message), "FORTIFY: %s: %s", function != nullptr ? function : "?",
                 what != nullptr ? what : "prevented buffer overflow");
   HostLog(7 , "libc", message);
+  HostLogFlush();
   RaiseFailFastException(nullptr, nullptr, 0);
   for (;;) TerminateProcess(GetCurrentProcess(), 134);
 }

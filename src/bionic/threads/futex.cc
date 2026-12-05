@@ -385,6 +385,7 @@ void LockRelease(GuestLock* lock) noexcept {
 
 void FatalError(const char* message) noexcept {
   HostLog(kAndroidLogFatal, "libc", message);
+  HostLogFlush();
   TerminateProcess(GetCurrentProcess(), 128 + guest::kSIGABRT);
   __fastfail(FAST_FAIL_FATAL_APP_EXIT);
 }

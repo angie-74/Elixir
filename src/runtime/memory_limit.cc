@@ -1,6 +1,8 @@
 // Modified by Elixir.
 #include "runtime/memory_limit.h"
 
+#include "runtime/session_log.h"
+
 #if defined(_WIN32)
 #include <windows.h>
 #include <psapi.h>
@@ -223,6 +225,7 @@ void MemoryLimitWatchdog::Run() {
                    static_cast<unsigned long long>(usage.committed_bytes() / kBytesPerMebibyte),
                    static_cast<unsigned long long>(limit_bytes_ / kBytesPerMebibyte));
       std::fflush(stderr);
+      DrainActiveSessionLog(400);
       std::_Exit(137);
     }
     WaitForSingleObject(stop_event_, kWatchdogPollMilliseconds);

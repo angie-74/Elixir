@@ -11,6 +11,9 @@ namespace elixir::runtime {
 void Log(std::string_view message) noexcept;
 void LogError(std::string_view message) noexcept;
 
+void SetHostLogFlush(void (*flush)()) noexcept;
+void FlushHostLog() noexcept;
+
 void GuestLogSink(int priority, const char* tag, const char* message) noexcept;
 void ResetConnectionDiagnostics() noexcept;
 void LoaderLogSink(int priority, const char* tag, const char* message) noexcept;

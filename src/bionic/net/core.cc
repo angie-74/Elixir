@@ -162,6 +162,7 @@ std::string WideToUtf8(const wchar_t* text) {
   char message[256];
   std::snprintf(message, sizeof(message), "FORTIFY: %s: %s", function, what);
   HostLog(7 , "libc", message);
+  HostLogFlush();
   TerminateProcess(GetCurrentProcess(), 128 + guest::kSIGABRT);
   __fastfail(FAST_FAIL_FATAL_APP_EXIT);
 }

@@ -492,6 +492,7 @@ int RunElixirRuntime(const std::vector<std::string>& arguments) {
   if (run_mode && options.session_log) {
     const CommandLineEnvironment environment(options);
     session = mr::SessionLog::Start(environment, paths);
+    SetHostLogFlush([] { mr::DrainActiveSessionLog(400); });
     if (session.active()) {
       std::fputs(session.Header(environment, paths, config.config.graphics_backend_name()).c_str(), stderr);
     } else if (session.attempted()) {
@@ -540,6 +541,7 @@ int RunElixirRuntime(const std::vector<std::string>& arguments) {
     crash.guest_symbolizer = [](std::uintptr_t address, platform::SymbolInfo* info) {
       return SymbolizeGuestAddress(address, info);
     };
+    crash.flush_log = &FlushHostLog;
     platform::InstallCrashReporter(crash);
   }
   mr::MemoryLimitWatchdog memory_watchdog;

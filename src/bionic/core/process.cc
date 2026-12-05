@@ -145,6 +145,7 @@ ELIXIR_BIONIC_FN(int*, __errno)() noexcept { return GuestErrnoLocation(); }
 ELIXIR_BIONIC_FN(void, __stack_chk_fail)() noexcept {
   HostLog(kLogFatal, "libc", "stack corruption detected (-fstack-protector)");
   SetAbortMessage("stack corruption detected (-fstack-protector)");
+  HostLogFlush();
   RaiseFailFastException(nullptr, nullptr, 0);
   TerminateProcess(GetCurrentProcess(), 128 + guest::kSIGABRT);
   for (;;) Sleep(INFINITE);
@@ -211,14 +212,37 @@ ELIXIR_BIONIC_FN(int, at_quick_exit)(abi::SysvFn<void()> function) noexcept {
   return 0;
 }
 
-ELIXIR_BIONIC_FN(void, _exit)(int status) noexcept {
+namespace {
+
+void NoteOwnEnding(const char* function, int status, void* caller) noexcept {
+  char where[192];
+  DescribeCode(reinterpret_cast<std::uintptr_t>(caller), where, sizeof(where));
+  char message[320];
+  std::snprintf(message, sizeof(message), "the app ends its own process: %s(%d), called from %s", function, status,
+                where);
+  HostLog(5, "libc", message);
+}
+
+[[noreturn]] void EndAtOnce(int status) noexcept {
+  HostLogFlush();
   TerminateProcess(GetCurrentProcess(), static_cast<UINT>(status) & 0xff);
   ExitProcess(static_cast<UINT>(status) & 0xff);
 }
 
-ELIXIR_BIONIC_FN(void, _Exit)(int status) noexcept { elixir_bionic__exit(status); }
+}
+
+ELIXIR_BIONIC_FN(void, _exit)(int status) noexcept {
+  NoteOwnEnding("_exit", status, __builtin_return_address(0));
+  EndAtOnce(status);
+}
+
+ELIXIR_BIONIC_FN(void, _Exit)(int status) noexcept {
+  NoteOwnEnding("_Exit", status, __builtin_return_address(0));
+  EndAtOnce(status);
+}
 
 ELIXIR_BIONIC_FN(void, quick_exit)(int status) noexcept {
+  NoteOwnEnding("quick_exit", status, __builtin_return_address(0));
   ExitState& state = State();
   EnterCriticalSection(&state.lock);
   while (!state.quick_handlers.empty()) {
@@ -229,10 +253,11 @@ ELIXIR_BIONIC_FN(void, quick_exit)(int status) noexcept {
     EnterCriticalSection(&state.lock);
   }
   LeaveCriticalSection(&state.lock);
-  elixir_bionic__exit(status);
+  EndAtOnce(status);
 }
 
 ELIXIR_BIONIC_FN(void, exit)(int status) noexcept {
+  NoteOwnEnding("exit", status, __builtin_return_address(0));
   ExitState& state = State();
   EnterCriticalSection(&state.exit_lock);
   RunFinalizers(nullptr);
@@ -246,7 +271,7 @@ ELIXIR_BIONIC_FN(void, exit)(int status) noexcept {
     }
     hook();
   }
-  std::fflush(nullptr);
+  HostLogFlush();
   ExitProcess(static_cast<UINT>(status) & 0xff);
 }
 

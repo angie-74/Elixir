@@ -235,6 +235,17 @@ void ObserveConnectionLog(std::string_view tag, std::string_view message) noexce
 
 void Log(std::string_view message) noexcept { Emit("[elixir-runtime] ", message); }
 
+namespace {
+std::atomic<void (*)()> g_flush{nullptr};
+}
+
+void SetHostLogFlush(void (*flush)()) noexcept { g_flush.store(flush, std::memory_order_release); }
+
+void FlushHostLog() noexcept {
+  std::fflush(nullptr);
+  if (void (*flush)() = g_flush.load(std::memory_order_acquire)) flush();
+}
+
 void LogError(std::string_view message) noexcept { Emit("[elixir-runtime] error: ", message); }
 
 void ResetConnectionDiagnostics() noexcept {

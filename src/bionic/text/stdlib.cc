@@ -297,6 +297,7 @@ void PoolRandom(void* out, std::size_t size) noexcept {
   if (pool.available < size) {
     if (!FillRandom(pool.bytes, sizeof(pool.bytes))) {
       elixir::bionic::HostLog(7, "libc", "arc4random: BCryptGenRandom failed");
+      elixir::bionic::HostLogFlush();
       RaiseFailFastException(nullptr, nullptr, 0);
     }
     pool.available = sizeof(pool.bytes);
@@ -508,6 +509,7 @@ ELIXIR_BIONIC_FN(void, arc4random_buf)(void* buffer, g_size size) noexcept {
   }
   if (!FillRandom(buffer, size)) {
     elixir::bionic::HostLog(7, "libc", "arc4random_buf: BCryptGenRandom failed");
+    elixir::bionic::HostLogFlush();
     RaiseFailFastException(nullptr, nullptr, 0);
   }
 }

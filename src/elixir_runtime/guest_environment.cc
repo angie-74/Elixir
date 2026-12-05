@@ -16,6 +16,7 @@
 #include "elixir_runtime/cli.h"
 #include "elixir_runtime/host_log.h"
 #include "elixir_runtime/text.h"
+#include "platform/windows/crash_reporter.h"
 #include "platform/windows/guest_tls.h"
 
 #if defined(ELIXIR_RUNTIME_HAS_VULKAN)
@@ -60,6 +61,14 @@ std::string SearchPath(const std::vector<std::filesystem::path>& directories, st
   return search;
 }
 
+void DescribeGuestCode(std::uintptr_t address, char* text, std::size_t size) {
+  std::snprintf(text, size, "%s", platform::DescribeAddress(address).c_str());
+}
+
+void ReportGuestHandledFault(void* exception_pointers, const char* reason) {
+  platform::ReportFatalException(exception_pointers, reason);
+}
+
 GuestEnvironmentStatus Initialize(const GuestEnvironmentOptions& options) {
   GuestEnvironmentStatus status;
   const auto fail = [&status](int code, std::string message) {
@@ -72,6 +81,9 @@ GuestEnvironmentStatus Initialize(const GuestEnvironmentOptions& options) {
   bionic::RuntimeOptions runtime;
   runtime.package_name = options.package_name;
   runtime.log_sink = &GuestLogSink;
+  runtime.log_flush = &FlushHostLog;
+  runtime.describe_code = &DescribeGuestCode;
+  runtime.report_fault = &ReportGuestHandledFault;
   elixir_loader_set_log_sink(&LoaderLogSink);
   if (!bionic::InitializeGuestLibc(runtime, &g_table)) {
     return fail(kExitGuestRuntime,

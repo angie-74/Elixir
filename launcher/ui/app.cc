@@ -613,6 +613,13 @@ LRESULT App::HandleMessage(UINT message, WPARAM wparam, LPARAM lparam) {
         SaveConfigNow();
       } else if (wparam == kLaunchProgressTimer) {
         CloseLaunchProgress();
+        if (runtime_.running && !runtime_.stopping && !runtime_.window_shown && !runtime_.slow_start_noted) {
+          runtime_.slow_start_noted = true;
+          RuntimeEnding ending;
+          ending.kind = RuntimeEnding::Kind::kStillStarting;
+          ending.seconds = static_cast<unsigned>((GetTickCount64() - runtime_.started_tick) / 1000);
+          NoteRuntimeEnding(ending, runtime_.started_time, false, true);
+        }
       } else if (wparam == kUpdateWaitTimer) {
         KillTimer(hwnd_, kUpdateWaitTimer);
         if (update_.play_when_checked) {
@@ -2122,6 +2129,8 @@ void App::LaunchRuntimeNow() {
   runtime_.ipc_pipe = launch.ipc_pipe;
   runtime_.pid = launch.pid;
   runtime_.running = true;
+  runtime_.started_tick = GetTickCount64();
+  GetSystemTimeAsFileTime(&runtime_.started_time);
   if (play_from_menu_) ShowWindow(hwnd_, SW_HIDE);
   AllowSetForegroundWindow(launch.pid);
   ShowLaunchProgress(T(L"Starting Roblox…"), true);
@@ -2187,8 +2196,15 @@ void App::OnRuntimeEvent(const RuntimeEvent& event) {
   } else if (event.event == "join") {
     OnJoinEvent(event.detail);
   } else if (event.event == "first-frame") {
+    runtime_.window_shown = true;
     CloseLaunchProgress();
   }
+}
+
+void App::NoteRuntimeEnding(const RuntimeEnding& ending, const FILETIME& started, bool append_to_log, bool report) {
+  const std::wstring sessions = JoinPath(paths_.logs_dir, L"sessions");
+  if (append_to_log) AppendRuntimeEndingToSessionLog(sessions, started, ending);
+  if (report && WriteRuntimeEndReport(paths_.crashes_dir, sessions, started, ending, nullptr)) RefreshCrashLogs();
 }
 
 void App::ShowLaunchProgress(const std::wstring& message, bool can_cancel) {
@@ -2236,6 +2252,22 @@ void App::OnRuntimeExited(DWORD exit_code) {
   }
   CollectSharedSettings(paths_);
   RefreshCrashLogs();
+  {
+    RuntimeEnding ending;
+    const unsigned seconds =
+        runtime_.started_tick != 0 ? static_cast<unsigned>((GetTickCount64() - runtime_.started_tick) / 1000) : 0;
+    if (runtime_.started_tick != 0 &&
+        RuntimeEndingIsWorthNoting(exit_code, stopped, exit_code == kRuntimeRestartExitCode, runtime_.window_shown,
+                                   seconds, &ending)) {
+      const bool no_report = crash_.entries.size() <= crash_reports_before;
+      if (no_report && ending.kind == RuntimeEnding::Kind::kExitCode && exit_code != 0) {
+        ending.fault = FindWindowsFaultRecord(runtime_.pid, runtime_.started_time,
+                                              exit_code >= 0x40000000u ? kWindowsFaultRecordWaitMs : 0);
+      }
+      NoteRuntimeEnding(ending, runtime_.started_time, true, no_report);
+    }
+    runtime_.started_tick = 0;
+  }
   PrefetchAccountPictures();
   if (page_ == Page::kGlobalSettings) RefreshGlobalSettings();
   if (page_ == Page::kSettings) MeasureCaches();

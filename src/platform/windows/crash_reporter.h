@@ -23,6 +23,7 @@ struct CrashReporterOptions {
   bool write_minidump = true;
   Symbolizer guest_symbolizer;
   std::string product_version;
+  void (*flush_log)() = nullptr;
 };
 
 bool InstallCrashReporter(const CrashReporterOptions& options);
@@ -30,6 +31,12 @@ bool InstallCrashReporter(const CrashReporterOptions& options);
 std::wstring DefaultCrashDirectory();
 
 std::string FormatCrashReport(const void* exception_pointers);
+
+std::string DescribeAddress(std::uintptr_t address);
+
+std::string FormatThreadSnapshot(void* thread_handle, int most_entries);
+
+std::string FormatProcessSnapshot(void* first_thread_handle);
 
 void ReportFatalException(const void* exception_pointers, const char* reason) noexcept;
 

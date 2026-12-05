@@ -72,12 +72,17 @@ struct RuntimeOptions {
   std::string package_name = "com.elixir.guest";
   int sdk_version = 35;
   void (*log_sink)(int priority, const char* tag, const char* message) = nullptr;
+  void (*log_flush)() = nullptr;
+  void (*describe_code)(std::uintptr_t address, char* text, std::size_t size) = nullptr;
+  void (*report_fault)(void* exception_pointers, const char* reason) = nullptr;
 };
 
 bool InitializeRuntime(const RuntimeOptions& options);
 const RuntimeOptions& Options();
 
 void HostLog(int priority, const char* tag, const char* message) noexcept;
+void HostLogFlush() noexcept;
+void DescribeCode(std::uintptr_t address, char* text, std::size_t size) noexcept;
 
 std::string FutexStatisticsReport();
 

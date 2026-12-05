@@ -54,6 +54,7 @@ constexpr g_size kSsizeMax = static_cast<g_size>(INT64_MAX);
   std::vsnprintf(message + prefix, sizeof(message) - static_cast<std::size_t>(prefix), format, args);
   va_end(args);
   elixir::bionic::HostLog(kAndroidLogFatal, "libc", message);
+  elixir::bionic::HostLogFlush();
   RaiseFailFastException(nullptr, nullptr, 0);
   TerminateProcess(GetCurrentProcess(), 134);
   __builtin_unreachable();

@@ -58,6 +58,7 @@ struct SessionLog::WindowsTee {
     HANDLE read_event = nullptr;
     HANDLE thread = nullptr;
     WindowsTee* owner = nullptr;
+    std::atomic<bool> waiting{false};
   };
   std::array<Stream, 2> streams;
 };
@@ -311,10 +312,40 @@ bool ReadPipe(SessionLog::WindowsTee::Stream* stream, char* buffer, DWORD size, 
   if (ReadFile(stream->read_end, buffer, size, read, &overlapped)) return *read != 0;
   if (GetLastError() != ERROR_IO_PENDING) return false;
   const HANDLE waits[2] = {stream->read_event, stream->owner->stop_event};
-  if (WaitForMultipleObjects(2, waits, FALSE, INFINITE) != WAIT_OBJECT_0) {
-    CancelIoEx(stream->read_end, &overlapped);
-  }
+  stream->waiting.store(true, std::memory_order_release);
+  const DWORD woke = WaitForMultipleObjects(2, waits, FALSE, INFINITE);
+  stream->waiting.store(false, std::memory_order_release);
+  if (woke != WAIT_OBJECT_0) CancelIoEx(stream->read_end, &overlapped);
   return GetOverlappedResult(stream->read_end, &overlapped, read, TRUE) && *read != 0;
+}
+
+SRWLOCK g_active_lock = SRWLOCK_INIT;
+SessionLog::WindowsTee* g_active_tee = nullptr;
+
+bool StreamIsDrained(SessionLog::WindowsTee::Stream& stream) {
+  if (stream.thread == nullptr || stream.read_end == nullptr) return true;
+  if (WaitForSingleObject(stream.thread, 0) == WAIT_OBJECT_0) return true;
+  DWORD available = 0;
+  if (PeekNamedPipe(stream.read_end, nullptr, 0, nullptr, &available, nullptr) && available != 0) return false;
+  if (!stream.waiting.load(std::memory_order_acquire)) return false;
+  return WaitForSingleObject(stream.read_event, 0) != WAIT_OBJECT_0;
+}
+
+bool DrainTee(SessionLog::WindowsTee* tee, unsigned timeout_ms) {
+  const DWORD self = GetCurrentThreadId();
+  for (SessionLog::WindowsTee::Stream& stream : tee->streams) {
+    if (stream.thread != nullptr && GetThreadId(stream.thread) == self) return false;
+  }
+  const ULONGLONG deadline = GetTickCount64() + timeout_ms;
+  for (;;) {
+    bool drained = true;
+    for (SessionLog::WindowsTee::Stream& stream : tee->streams) {
+      if (!StreamIsDrained(stream)) drained = false;
+    }
+    if (drained) return true;
+    if (GetTickCount64() >= deadline) return false;
+    Sleep(1);
+  }
 }
 
 DWORD WINAPI ReaderThread(void* context) {
@@ -535,7 +566,24 @@ SessionLog SessionLog::Start(const Environment& environment, const RuntimePaths&
   (void)std::setvbuf(stdout, nullptr, _IONBF, 0);
   (void)std::setvbuf(stderr, nullptr, _IONBF, 0);
   (void)UpdateLatestLink(result.latest_path_, result.path_, &result.warning_);
+  AcquireSRWLockExclusive(&g_active_lock);
+  g_active_tee = tee;
+  ReleaseSRWLockExclusive(&g_active_lock);
   return result;
+}
+
+bool SessionLog::Drain(unsigned timeout_ms) const {
+  if (!active_ || tee_ == nullptr) return true;
+  (void)std::fflush(nullptr);
+  return DrainTee(tee_, timeout_ms);
+}
+
+bool DrainActiveSessionLog(unsigned timeout_ms) {
+  (void)std::fflush(nullptr);
+  if (!TryAcquireSRWLockShared(&g_active_lock)) return false;
+  const bool drained = g_active_tee == nullptr || DrainTee(g_active_tee, timeout_ms);
+  ReleaseSRWLockShared(&g_active_lock);
+  return drained;
 }
 
 std::string SessionLog::Header(const Environment& environment, const RuntimePaths& paths,
@@ -574,6 +622,9 @@ void SessionLog::Stop() {
   std::cerr.flush();
   (void)std::fflush(nullptr);
   WindowsTee* tee = tee_;
+  AcquireSRWLockExclusive(&g_active_lock);
+  if (g_active_tee == tee) g_active_tee = nullptr;
+  ReleaseSRWLockExclusive(&g_active_lock);
   {
     QuietCrtValidation quiet;
     for (WindowsTee::Stream& stream : tee->streams) {

@@ -5,14 +5,18 @@
 
 #include <windows.h>
 #include <dbghelp.h>
+#include <tlhelp32.h>
 
+#include <algorithm>
 #include <atomic>
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <exception>
 #include <mutex>
 #include <string>
+#include <vector>
 
 namespace elixir::platform {
 namespace {
@@ -124,6 +128,7 @@ void WriteReport(EXCEPTION_POINTERS* pointers, const std::string& reason) {
     if (!reason.empty()) report = "reason: " + reason + "\n" + report;
     std::fputs(report.c_str(), stderr);
     std::fflush(stderr);
+    if (options.flush_log != nullptr) options.flush_log();
     return;
   }
   const std::wstring base = options.directory + L"\\crash-" + Timestamp();
@@ -152,6 +157,7 @@ void WriteReport(EXCEPTION_POINTERS* pointers, const std::string& reason) {
   }
   std::fputs(report.c_str(), stderr);
   std::fflush(stderr);
+  if (options.flush_log != nullptr) options.flush_log();
 }
 
 LONG WINAPI UnhandledFilter(EXCEPTION_POINTERS* pointers) {
@@ -299,6 +305,103 @@ std::string FormatCrashReport(const void* exception_pointers) {
     ++found;
   }
   if (found == 0) Append(out, "  (none found)\n");
+  return out;
+}
+
+std::string DescribeAddress(std::uintptr_t address) {
+  Symbolizer symbolizer;
+  {
+    std::lock_guard<std::mutex> guard(g_lock);
+    symbolizer = g_options.guest_symbolizer;
+  }
+  return Describe(address, symbolizer);
+}
+
+std::string FormatThreadSnapshot(void* thread_handle, int most_entries) {
+  const HANDLE thread = static_cast<HANDLE>(thread_handle);
+  constexpr std::size_t kWords = 6 * 1024;
+  std::vector<std::uintptr_t> stack(kWords);
+  Symbolizer symbolizer;
+  {
+    std::lock_guard<std::mutex> guard(g_lock);
+    symbolizer = g_options.guest_symbolizer;
+  }
+  CONTEXT context{};
+  context.ContextFlags = CONTEXT_CONTROL | CONTEXT_INTEGER;
+  std::size_t words = 0;
+  if (SuspendThread(thread) == static_cast<DWORD>(-1)) return "    (this thread could not be looked at)\n";
+  const bool have_context = GetThreadContext(thread, &context) != FALSE;
+  if (have_context) {
+    const std::uintptr_t from = static_cast<std::uintptr_t>(context.Rsp) & ~static_cast<std::uintptr_t>(7);
+    MEMORY_BASIC_INFORMATION info{};
+    if (VirtualQuery(reinterpret_cast<void*>(from), &info, sizeof(info)) != 0 && info.State == MEM_COMMIT &&
+        (info.Protect & (PAGE_GUARD | PAGE_NOACCESS)) == 0) {
+      const std::uintptr_t end = reinterpret_cast<std::uintptr_t>(info.BaseAddress) + info.RegionSize;
+      words = std::min<std::size_t>(kWords, (end - from) / sizeof(std::uintptr_t));
+      std::memcpy(stack.data(), reinterpret_cast<const void*>(from), words * sizeof(std::uintptr_t));
+    }
+  }
+  ResumeThread(thread);
+  if (!have_context) return "    (this thread's state could not be read)\n";
+  std::string out;
+  Append(out, "    at %s\n", Describe(static_cast<std::uintptr_t>(context.Rip), symbolizer).c_str());
+  int found = 0;
+  for (std::size_t i = 0; i < words && found < most_entries; ++i) {
+    if (!IsExecutable(stack[i])) continue;
+    Append(out, "    [rsp+0x%05llx] %s\n", static_cast<unsigned long long>(i * sizeof(std::uintptr_t)),
+           Describe(stack[i], symbolizer).c_str());
+    ++found;
+  }
+  return out;
+}
+
+namespace {
+
+std::string ThreadLabel(HANDLE thread) {
+  using GetThreadDescriptionFn = HRESULT(WINAPI*)(HANDLE, PWSTR*);
+  static const auto get_description = reinterpret_cast<GetThreadDescriptionFn>(
+      reinterpret_cast<void*>(GetProcAddress(GetModuleHandleW(L"kernelbase.dll"), "GetThreadDescription")));
+  if (get_description == nullptr) return {};
+  PWSTR wide = nullptr;
+  if (FAILED(get_description(thread, &wide)) || wide == nullptr) return {};
+  char narrow[192] = {};
+  if (wide[0] != L'\0') WideCharToMultiByte(CP_UTF8, 0, wide, -1, narrow, sizeof(narrow) - 1, nullptr, nullptr);
+  LocalFree(wide);
+  return narrow[0] != '\0' ? std::string(" \"") + narrow + "\"" : std::string();
+}
+
+}
+
+std::string FormatProcessSnapshot(void* first_thread_handle) {
+  std::string out;
+  const DWORD self = GetCurrentThreadId();
+  const HANDLE first_handle = static_cast<HANDLE>(first_thread_handle);
+  const DWORD first = first_handle != nullptr ? GetThreadId(first_handle) : 0;
+  if (first != 0 && first != self) {
+    Append(out, "  thread %lu%s:\n", first, ThreadLabel(first_handle).c_str());
+    out += FormatThreadSnapshot(first_handle, 32);
+  }
+  const HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
+  if (snapshot == INVALID_HANDLE_VALUE) return out;
+  THREADENTRY32 entry{};
+  entry.dwSize = sizeof(entry);
+  const DWORD process = GetCurrentProcessId();
+  int listed = 0;
+  for (BOOL more = Thread32First(snapshot, &entry); more; more = Thread32Next(snapshot, &entry)) {
+    if (entry.th32OwnerProcessID != process || entry.th32ThreadID == self || entry.th32ThreadID == first) continue;
+    if (listed >= 64) {
+      out += "  (more threads are not listed)\n";
+      break;
+    }
+    const HANDLE thread = OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_QUERY_LIMITED_INFORMATION,
+                                     FALSE, entry.th32ThreadID);
+    if (thread == nullptr) continue;
+    Append(out, "  thread %lu%s:\n", entry.th32ThreadID, ThreadLabel(thread).c_str());
+    out += FormatThreadSnapshot(thread, 10);
+    CloseHandle(thread);
+    ++listed;
+  }
+  CloseHandle(snapshot);
   return out;
 }
 
