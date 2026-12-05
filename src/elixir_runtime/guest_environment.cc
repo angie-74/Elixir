@@ -66,7 +66,7 @@ void DescribeGuestCode(std::uintptr_t address, char* text, std::size_t size) {
 }
 
 void ReportGuestHandledFault(void* exception_pointers, const char* reason) {
-  platform::ReportFatalException(exception_pointers, reason);
+  platform::ReportHandledException(exception_pointers, reason);
 }
 
 GuestEnvironmentStatus Initialize(const GuestEnvironmentOptions& options) {

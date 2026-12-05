@@ -6,6 +6,7 @@
 #include "elixir_runtime/game_session.h"
 
 #include <windows.h>
+#include <psapi.h>
 
 #include <jni.h>
 #include <mcpelauncher/linker.h>
@@ -57,6 +58,37 @@
 
 namespace elixir::runtime {
 namespace {
+
+struct ProcessUse {
+  std::uint64_t user = 0;
+  std::uint64_t kernel = 0;
+  std::uint32_t page_faults = 0;
+};
+
+ProcessUse ReadProcessUse() {
+  ProcessUse use;
+  FILETIME created, ended, kernel, user;
+  if (GetProcessTimes(GetCurrentProcess(), &created, &ended, &kernel, &user)) {
+    use.user = (static_cast<std::uint64_t>(user.dwHighDateTime) << 32) | user.dwLowDateTime;
+    use.kernel = (static_cast<std::uint64_t>(kernel.dwHighDateTime) << 32) | kernel.dwLowDateTime;
+  }
+  PROCESS_MEMORY_COUNTERS counters{};
+  counters.cb = sizeof(counters);
+  if (GetProcessMemoryInfo(GetCurrentProcess(), &counters, sizeof(counters))) use.page_faults = counters.PageFaultCount;
+  return use;
+}
+
+std::string ProcessUseReport(const ProcessUse& before, const ProcessUse& now, std::uint64_t elapsed_ms) {
+  const double user_ms = static_cast<double>(now.user - before.user) / 10000.0;
+  const double kernel_ms = static_cast<double>(now.kernel - before.kernel) / 10000.0;
+  char text[224];
+  std::snprintf(text, sizeof(text),
+                "processor time: %.0f ms in Roblox's and Elixir's code and %.0f ms inside Windows (%.2f processors "
+                "busy); %u page faults",
+                user_ms, kernel_ms, (user_ms + kernel_ms) / static_cast<double>(elapsed_ms == 0 ? 1 : elapsed_ms),
+                static_cast<unsigned>(now.page_faults - before.page_faults));
+  return text;
+}
 
 std::int64_t NowMicroseconds() {
   LARGE_INTEGER frequency{}, counter{};
@@ -429,6 +461,7 @@ GameSessionEnd GameSession::Run(const std::atomic<bool>& stop, std::uint64_t tim
   ULONGLONG last_report = start;
   ULONGLONG last_display_check = start;
   std::uint64_t frames_at_report = PresentedFrames();
+  ProcessUse use_at_report = ReadProcessUse();
   GameSessionEnd end = GameSessionEnd::kStopped;
   for (;;) {
     if (stop.load()) {
@@ -472,6 +505,9 @@ GameSessionEnd GameSession::Run(const std::atomic<bool>& stop, std::uint64_t tim
           std::to_string((now - last_report) / 1000) + " s (" + std::to_string(frames) + " in total)" +
           PacingReport(start_us) + "; " + ReferenceReport());
       for (const std::string& line : profiler.Report()) Log(line);
+      const ProcessUse use = ReadProcessUse();
+      Log("session: " + ProcessUseReport(use_at_report, use, now - last_report));
+      use_at_report = use;
       const std::string futex = bionic::FutexStatisticsReport();
       if (!futex.empty()) Log("session: " + futex);
       const std::string mapping = bionic::MmStatisticsReport();

@@ -9,6 +9,7 @@
 #include <immintrin.h>
 #include <intrin.h>
 
+#include <algorithm>
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
@@ -171,6 +172,122 @@ LONG CALLBACK FsRestoreHandler(EXCEPTION_POINTERS* info) {
   return EXCEPTION_CONTINUE_EXECUTION;
 }
 
+constexpr std::uint32_t kTebStackBase = 0x8;
+constexpr std::uint32_t kTebStackLimit = 0x10;
+constexpr std::size_t kTebStackReserveStart = 0x1478;
+constexpr std::uint32_t kTebFirstSlot = 0x1480;
+constexpr DWORD kDirectSlots = 64;
+constexpr DWORD kTrapFlag = 0x100;
+constexpr std::uint8_t kStoreRax[] = {0x48, 0x89, 0x04, 0x25};
+constexpr std::uint8_t kLoadRax[] = {0x48, 0x8B, 0x04, 0x25};
+constexpr std::uint8_t kJumpThrough[] = {0xFF, 0x24, 0x25};
+constexpr int kOwnBaseSlot = 0;
+constexpr int kOwnLimitSlot = 1;
+constexpr int kResumeAtSlot = 2;
+constexpr int kKeptRaxSlot = 3;
+
+struct OwnStack {
+  std::uintptr_t base = 0;
+  std::uintptr_t limit = 0;
+};
+thread_local OwnStack t_own_stack;
+std::atomic<std::uint64_t> g_stack_changes{0};
+DWORD g_resume_slots[4] = {TLS_OUT_OF_INDEXES, TLS_OUT_OF_INDEXES, TLS_OUT_OF_INDEXES, TLS_OUT_OF_INDEXES};
+void* g_resume_code = nullptr;
+
+std::uintptr_t StackReserveStart() noexcept {
+  std::uintptr_t start = 0;
+  std::memcpy(&start, reinterpret_cast<const char*>(NtCurrentTeb()) + kTebStackReserveStart, sizeof(start));
+  return start;
+}
+
+template <std::size_t N>
+void AppendThreadBlockAccess(std::vector<std::uint8_t>* code, const std::uint8_t (&opcode)[N], std::uint32_t offset) {
+  code->push_back(0x65);
+  code->insert(code->end(), opcode, opcode + N);
+  for (int shift = 0; shift < 32; shift += 8) code->push_back(static_cast<std::uint8_t>(offset >> shift));
+}
+
+bool BuildResumeCode() {
+  for (DWORD& slot : g_resume_slots) {
+    slot = TlsAlloc();
+    if (slot == TLS_OUT_OF_INDEXES || slot >= kDirectSlots) return false;
+  }
+  const auto slot_at = [](int which) { return kTebFirstSlot + 8 * static_cast<std::uint32_t>(g_resume_slots[which]); };
+  std::vector<std::uint8_t> code;
+  AppendThreadBlockAccess(&code, kStoreRax, slot_at(kKeptRaxSlot));
+  AppendThreadBlockAccess(&code, kLoadRax, slot_at(kOwnBaseSlot));
+  AppendThreadBlockAccess(&code, kStoreRax, kTebStackBase);
+  AppendThreadBlockAccess(&code, kLoadRax, slot_at(kOwnLimitSlot));
+  AppendThreadBlockAccess(&code, kStoreRax, kTebStackLimit);
+  AppendThreadBlockAccess(&code, kLoadRax, slot_at(kKeptRaxSlot));
+  AppendThreadBlockAccess(&code, kJumpThrough, slot_at(kResumeAtSlot));
+  void* memory = VirtualAlloc(nullptr, 4096, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+  if (memory == nullptr) return false;
+  std::memcpy(memory, code.data(), code.size());
+  DWORD before = 0;
+  if (!VirtualProtect(memory, 4096, PAGE_EXECUTE_READ, &before)) {
+    VirtualFree(memory, 0, MEM_RELEASE);
+    return false;
+  }
+  FlushInstructionCache(GetCurrentProcess(), memory, code.size());
+  g_resume_code = memory;
+  return true;
+}
+
+bool StackIsAway(const NT_TIB* block, const OwnStack& own) noexcept {
+  return own.base != 0 && reinterpret_cast<std::uintptr_t>(block->StackBase) != own.base;
+}
+
+void ReturnToOwnStack() noexcept {
+  auto* block = reinterpret_cast<NT_TIB*>(NtCurrentTeb());
+  const OwnStack& own = t_own_stack;
+  if (!StackIsAway(block, own)) return;
+  block->StackBase = reinterpret_cast<void*>(own.base);
+  block->StackLimit = reinterpret_cast<void*>(own.limit);
+}
+
+LONG CALLBACK StackLimitsHandler(EXCEPTION_POINTERS*) {
+  ReturnToOwnStack();
+  return EXCEPTION_CONTINUE_SEARCH;
+}
+
+LONG CALLBACK StackLimitsContinueHandler(EXCEPTION_POINTERS* info) {
+  CONTEXT* context = info->ContextRecord;
+  auto* block = reinterpret_cast<NT_TIB*>(NtCurrentTeb());
+  const auto limit = reinterpret_cast<std::uintptr_t>(block->StackLimit);
+  const auto base = reinterpret_cast<std::uintptr_t>(block->StackBase);
+  const auto stack_pointer = static_cast<std::uintptr_t>(context->Rsp);
+  if (stack_pointer >= limit && stack_pointer <= base) return EXCEPTION_CONTINUE_SEARCH;
+  OwnStack& own = t_own_stack;
+  if (!StackIsAway(block, own)) {
+    own.base = base;
+    own.limit = limit;
+  }
+  MEMORY_BASIC_INFORMATION memory{};
+  if (VirtualQuery(reinterpret_cast<void*>(stack_pointer), &memory, sizeof(memory)) == 0 ||
+      memory.State != MEM_COMMIT) {
+    return EXCEPTION_CONTINUE_SEARCH;
+  }
+  const auto region = reinterpret_cast<std::uintptr_t>(memory.BaseAddress);
+  if (stack_pointer >= StackReserveStart() && stack_pointer <= own.base) {
+    own.limit = std::min(own.limit, region);
+    block->StackBase = reinterpret_cast<void*>(own.base);
+    block->StackLimit = reinterpret_cast<void*>(own.limit);
+    return EXCEPTION_CONTINUE_SEARCH;
+  }
+  block->StackLimit = reinterpret_cast<void*>(region);
+  block->StackBase = reinterpret_cast<void*>(region + memory.RegionSize);
+  g_stack_changes.fetch_add(1, std::memory_order_relaxed);
+  if (g_resume_code != nullptr && (context->EFlags & kTrapFlag) == 0) {
+    TlsSetValue(g_resume_slots[kOwnBaseSlot], reinterpret_cast<void*>(own.base));
+    TlsSetValue(g_resume_slots[kOwnLimitSlot], reinterpret_cast<void*>(own.limit));
+    TlsSetValue(g_resume_slots[kResumeAtSlot], reinterpret_cast<void*>(context->Rip));
+    context->Rip = reinterpret_cast<DWORD64>(g_resume_code);
+  }
+  return EXCEPTION_CONTINUE_SEARCH;
+}
+
 }
 
 GuestThreadState* CreateGuestThreadState() {
@@ -256,6 +373,9 @@ bool InitializeGuestTls(std::size_t static_tls_capacity) {
   if (g_fls_index == FLS_OUT_OF_INDEXES) return false;
   g_veh_handle = AddVectoredExceptionHandler(1, FsRestoreHandler);
   if (g_veh_handle == nullptr) return false;
+  if (AddVectoredExceptionHandler(1, StackLimitsHandler) == nullptr) return false;
+  if (AddVectoredContinueHandler(0, StackLimitsContinueHandler) == nullptr) return false;
+  BuildResumeCode();
   g_available = true;
   return true;
 }
@@ -263,6 +383,7 @@ bool InitializeGuestTls(std::size_t static_tls_capacity) {
 bool GuestTlsAvailable() noexcept { return g_available; }
 std::uintptr_t GuestStackGuard() noexcept { return g_stack_guard; }
 std::uint64_t FsRestoreCount() noexcept { return g_restores.load(std::memory_order_relaxed); }
+std::uint64_t StackChangeCount() noexcept { return g_stack_changes.load(std::memory_order_relaxed); }
 GuestThreadState* CurrentGuestThread() noexcept { return t_current; }
 
 __declspec(noinline) void CommitAdoptedThreadStack() noexcept {
@@ -314,6 +435,7 @@ void SetGuestThreadExitHook(GuestThreadExitHook hook) noexcept {
 }
 
 void ReleaseCurrentGuestThread() noexcept {
+  ReturnToOwnStack();
   GuestThreadState* state = t_current;
   if (state == nullptr) return;
   if (g_on_destruction.load(std::memory_order_acquire) != nullptr) {

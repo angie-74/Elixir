@@ -26,7 +26,7 @@ target_compile_definitions(elixir_compile_options INTERFACE
   _CRT_SECURE_NO_WARNINGS _WIN32_WINNT=0x0A00
   ELIXIR_VERSION="${ELIXIR_VERSION}")
 target_compile_options(elixir_compile_options INTERFACE
-  /W4 /permissive- /Zc:__cplusplus /EHsc /utf-8
+  /W4 /permissive- /Zc:__cplusplus /Zc:tlsGuards- /EHsc /utf-8
   /clang:-mno-red-zone
   -Wno-unused-parameter -Wno-missing-field-initializers
   -Wno-gnu-zero-variadic-macro-arguments

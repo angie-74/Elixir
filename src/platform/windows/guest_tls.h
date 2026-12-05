@@ -106,6 +106,7 @@ using GuestThreadExitHook = void (*)(GuestThreadState* state);
 void SetGuestThreadExitHook(GuestThreadExitHook hook) noexcept;
 
 std::uint64_t FsRestoreCount() noexcept;
+std::uint64_t StackChangeCount() noexcept;
 
 }
 

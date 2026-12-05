@@ -349,11 +349,11 @@ Status StoreWindowState(const std::filesystem::path& path,
     if (!file.valid()) {
       return PlatformError("cannot create temporary window state");
     }
-    stored = WriteAll(file.get(), bytes) && FlushFileBuffers(file.get());
+    stored = WriteAll(file.get(), bytes);
   }
   if (!stored ||
       !MoveFileExW(temporary.c_str(), path.c_str(),
-                   MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+                   MOVEFILE_REPLACE_EXISTING)) {
     (void)DeleteFileW(temporary.c_str());
     return PlatformError("cannot atomically store window state");
   }

@@ -116,7 +116,31 @@ bool EnsureDirectory(const std::wstring& directory) {
   return GetFileAttributesW(directory.c_str()) != INVALID_FILE_ATTRIBUTES;
 }
 
-void WriteReport(EXCEPTION_POINTERS* pointers, const std::string& reason) {
+std::atomic<DWORD> g_report_writer{0};
+std::atomic<bool> g_fatal_reported{false};
+constexpr int kReportTurnWaitMs = 10000;
+
+struct ReportTurn {
+  bool fatal;
+  ~ReportTurn() {
+    if (fatal) g_fatal_reported.store(true, std::memory_order_release);
+    g_report_writer.store(0, std::memory_order_release);
+  }
+};
+
+void WriteReport(EXCEPTION_POINTERS* pointers, const std::string& reason, bool fatal) {
+  const DWORD self = GetCurrentThreadId();
+  DWORD writer = 0;
+  for (int waited_ms = 0; !g_report_writer.compare_exchange_strong(writer, self); waited_ms += 10) {
+    if (writer == self || waited_ms >= kReportTurnWaitMs) return;
+    Sleep(10);
+    writer = 0;
+  }
+  if (g_fatal_reported.load(std::memory_order_acquire)) {
+    g_report_writer.store(0, std::memory_order_release);
+    return;
+  }
+  const ReportTurn turn{fatal};
   CrashReporterOptions options;
   {
     std::lock_guard<std::mutex> guard(g_lock);
@@ -161,7 +185,7 @@ void WriteReport(EXCEPTION_POINTERS* pointers, const std::string& reason) {
 }
 
 LONG WINAPI UnhandledFilter(EXCEPTION_POINTERS* pointers) {
-  WriteReport(pointers, {});
+  WriteReport(pointers, {}, true);
   if (g_previous_filter != nullptr) return g_previous_filter(pointers);
   return EXCEPTION_EXECUTE_HANDLER;
 }
@@ -177,7 +201,7 @@ constexpr DWORD kElixirSoftwareFailure = 0xE0E11A01;
     record.ExceptionCode = kElixirSoftwareFailure;
     record.ExceptionAddress = reinterpret_cast<void*>(context.Rip);
     EXCEPTION_POINTERS pointers{&record, &context};
-    WriteReport(&pointers, reason);
+    WriteReport(&pointers, reason, true);
   }
   TerminateProcess(GetCurrentProcess(), 3);
   for (;;) Sleep(INFINITE);
@@ -210,7 +234,16 @@ void OnInvalidParameter(const wchar_t*, const wchar_t*, const wchar_t*, unsigned
 
 void ReportFatalException(const void* exception_pointers, const char* reason) noexcept {
   try {
-    WriteReport(static_cast<EXCEPTION_POINTERS*>(const_cast<void*>(exception_pointers)), reason != nullptr ? reason : "");
+    WriteReport(static_cast<EXCEPTION_POINTERS*>(const_cast<void*>(exception_pointers)), reason != nullptr ? reason : "",
+                true);
+  } catch (...) {
+  }
+}
+
+void ReportHandledException(const void* exception_pointers, const char* reason) noexcept {
+  try {
+    WriteReport(static_cast<EXCEPTION_POINTERS*>(const_cast<void*>(exception_pointers)), reason != nullptr ? reason : "",
+                false);
   } catch (...) {
   }
 }
@@ -403,6 +436,52 @@ std::string FormatProcessSnapshot(void* first_thread_handle) {
   }
   CloseHandle(snapshot);
   return out;
+}
+
+namespace {
+
+HANDLE g_trace_file = INVALID_HANDLE_VALUE;
+
+void TraceException(const char* kind, EXCEPTION_POINTERS* pointers) {
+  const EXCEPTION_RECORD* record = pointers->ExceptionRecord;
+  const CONTEXT* context = pointers->ContextRecord;
+  const auto* block = reinterpret_cast<const NT_TIB*>(NtCurrentTeb());
+  const auto limit = reinterpret_cast<std::uintptr_t>(block->StackLimit);
+  const auto base = reinterpret_cast<std::uintptr_t>(block->StackBase);
+  std::uintptr_t reserve = 0;
+  std::memcpy(&reserve, reinterpret_cast<const char*>(NtCurrentTeb()) + 0x1478, sizeof(reserve));
+  const bool inside = context->Rsp >= limit && context->Rsp <= base;
+  char line[640];
+  const int length = std::snprintf(
+      line, sizeof(line), "%s thread %lu code 0x%08lx at %s rsp=%llx stack=%llx..%llx reserved from %llx%s\n", kind,
+      GetCurrentThreadId(), record->ExceptionCode, DescribeAddress(static_cast<std::uintptr_t>(context->Rip)).c_str(),
+      static_cast<unsigned long long>(context->Rsp), static_cast<unsigned long long>(limit),
+      static_cast<unsigned long long>(base), static_cast<unsigned long long>(reserve),
+      inside ? "" : " RSP IS OUTSIDE THE STACK WINDOWS KNOWS");
+  DWORD written = 0;
+  if (length > 0) WriteFile(g_trace_file, line, static_cast<DWORD>(length), &written, nullptr);
+}
+
+LONG WINAPI TraceFirstChance(EXCEPTION_POINTERS* pointers) {
+  TraceException("exception", pointers);
+  return EXCEPTION_CONTINUE_SEARCH;
+}
+
+LONG WINAPI TraceContinue(EXCEPTION_POINTERS* pointers) {
+  TraceException("continued", pointers);
+  return EXCEPTION_CONTINUE_SEARCH;
+}
+
+}
+
+bool InstallExceptionTrace(const std::wstring& path) {
+  if (g_trace_file != INVALID_HANDLE_VALUE) return true;
+  g_trace_file = CreateFileW(path.c_str(), FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_ALWAYS,
+                             FILE_ATTRIBUTE_NORMAL, nullptr);
+  if (g_trace_file == INVALID_HANDLE_VALUE) return false;
+  AddVectoredExceptionHandler(1, TraceFirstChance);
+  AddVectoredContinueHandler(1, TraceContinue);
+  return true;
 }
 
 bool InstallCrashReporter(const CrashReporterOptions& options) {

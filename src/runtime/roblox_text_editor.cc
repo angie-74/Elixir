@@ -331,7 +331,7 @@ RobloxTextEditResult RobloxTextEditor::HandleTextEditing(
 
 RobloxTextEditResult RobloxTextEditor::HandleKey(
     const platform::KeyEvent& event) {
-  std::lock_guard<std::mutex> lock(mutex_);
+  std::unique_lock<std::mutex> lock(mutex_);
   if (!snapshot_.focused) {
     return Result(false, false, false);
   }
@@ -377,7 +377,20 @@ RobloxTextEditResult RobloxTextEditor::HandleKey(
     return CopySelectionLocked(false);
   }
   if (shortcut_bit == kShortcutPaste) {
-    return PasteLocked();
+    if (clipboard_ == nullptr) {
+      return Result(true, false, false);
+    }
+    const uint64_t generation = session_.generation;
+    lock.unlock();
+    std::string clipboard_text;
+    const Status clipboard_status = clipboard_->ReadText(&clipboard_text);
+    lock.lock();
+    if (!snapshot_.focused || session_.generation != generation ||
+        composition_active_) {
+      SecureClear(&clipboard_text);
+      return Result(true, false, false);
+    }
+    return PasteLocked(clipboard_status, &clipboard_text);
   }
   if (shortcut_bit == kShortcutCut) {
     return CopySelectionLocked(true);
@@ -612,24 +625,20 @@ RobloxTextEditResult RobloxTextEditor::CopySelectionLocked(bool cut) {
   return ReplaceLocked(begin, end, "");
 }
 
-RobloxTextEditResult RobloxTextEditor::PasteLocked() {
-  if (clipboard_ == nullptr) {
-    return Result(true, false, false);
-  }
-  std::string clipboard_text;
-  const Status clipboard_status = clipboard_->ReadText(&clipboard_text);
+RobloxTextEditResult RobloxTextEditor::PasteLocked(
+    const Status& clipboard_status, std::string* clipboard_text) {
   const std::size_t begin = SelectionBeginLocked();
   const std::size_t end = SelectionEndLocked();
-  const bool valid = clipboard_status.ok() && !clipboard_text.empty() &&
-                     clipboard_text.size() <=
+  const bool valid = clipboard_status.ok() && !clipboard_text->empty() &&
+                     clipboard_text->size() <=
                          kMaximumTextBytes - (text_.size() - (end - begin)) &&
-                     Layout(clipboard_text).valid;
+                     Layout(*clipboard_text).valid;
   if (!valid) {
-    SecureClear(&clipboard_text);
+    SecureClear(clipboard_text);
     return Result(true, false, false);
   }
-  RobloxTextEditResult result = ReplaceLocked(begin, end, clipboard_text);
-  SecureClear(&clipboard_text);
+  RobloxTextEditResult result = ReplaceLocked(begin, end, *clipboard_text);
+  SecureClear(clipboard_text);
   return result;
 }
 

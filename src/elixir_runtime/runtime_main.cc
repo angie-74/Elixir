@@ -543,6 +543,9 @@ int RunElixirRuntime(const std::vector<std::string>& arguments) {
     };
     crash.flush_log = &FlushHostLog;
     platform::InstallCrashReporter(crash);
+    wchar_t trace[MAX_PATH] = {};
+    const DWORD trace_length = GetEnvironmentVariableW(L"ELIXIR_TRACE_EXCEPTIONS", trace, MAX_PATH);
+    if (trace_length > 1 && trace_length < MAX_PATH) platform::InstallExceptionTrace(trace);
   }
   mr::MemoryLimitWatchdog memory_watchdog;
   struct JoinedThread {
@@ -559,6 +562,10 @@ int RunElixirRuntime(const std::vector<std::string>& arguments) {
     if (run_mode) mr::LogProcessDiagnostics(mr::ProcessDiagnosticStage::kShutdown);
     if (run_mode) {
       Log("guest thread pointer: " + std::to_string(platform::FsRestoreCount()) + " lazy FS restore(s) this session");
+      if (const std::uint64_t stack_changes = platform::StackChangeCount()) {
+        Log("stacks: Roblox ran code on stacks of its own; Windows was told " + std::to_string(stack_changes) +
+            " time(s) which stack a thread was on before the thread went on after a fault");
+      }
       const ::elixir::platform::RawSyscallStats raw = ::elixir::platform::GetRawSyscallStats();
       std::string direct = ::elixir::bionic::RawSyscallSummary();
       if (raw.known_functions != 0 || !direct.empty()) {

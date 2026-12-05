@@ -196,6 +196,25 @@ void PreciseSleep(std::int64_t nanoseconds) noexcept {
 }
 
 ELIXIR_BIONIC_FN(int, clock_gettime)(std::int32_t clock_id, guest::Timespec* ts) noexcept {
+  if (__builtin_expect(ts != nullptr, 1)) {
+    if (clock_id == guest::kCLOCK_MONOTONIC) {
+      LARGE_INTEGER counter;
+      QueryPerformanceCounter(&counter);
+      const auto nanoseconds =
+          static_cast<std::uint64_t>(core::CounterToNanoseconds(counter.QuadPart, core::QpcFrequency()));
+      ts->tv_sec = static_cast<decltype(ts->tv_sec)>(nanoseconds / 1000000000u);
+      ts->tv_nsec = static_cast<decltype(ts->tv_nsec)>(nanoseconds % 1000000000u);
+      return 0;
+    }
+    if (clock_id == guest::kCLOCK_REALTIME) {
+      FILETIME now;
+      GetSystemTimePreciseAsFileTime(&now);
+      const std::uint64_t nanoseconds = (core::FiletimeTicks(now) - core::kUnixEpochFiletime) * 100;
+      ts->tv_sec = static_cast<decltype(ts->tv_sec)>(nanoseconds / 1000000000u);
+      ts->tv_nsec = static_cast<decltype(ts->tv_nsec)>(nanoseconds % 1000000000u);
+      return 0;
+    }
+  }
   guest::Timespec value;
   const int error = core::ReadClock(clock_id, &value);
   if (error != 0) return FailWith(error, -1);

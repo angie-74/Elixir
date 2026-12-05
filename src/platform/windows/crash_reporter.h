@@ -38,7 +38,10 @@ std::string FormatThreadSnapshot(void* thread_handle, int most_entries);
 
 std::string FormatProcessSnapshot(void* first_thread_handle);
 
+bool InstallExceptionTrace(const std::wstring& path);
+
 void ReportFatalException(const void* exception_pointers, const char* reason) noexcept;
+void ReportHandledException(const void* exception_pointers, const char* reason) noexcept;
 
 }
 

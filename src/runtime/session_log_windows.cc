@@ -16,6 +16,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
+#include <deque>
 #include <iostream>
 #include <sstream>
 #include <string>
@@ -60,7 +61,16 @@ struct SessionLog::WindowsTee {
     WindowsTee* owner = nullptr;
     std::atomic<bool> waiting{false};
   };
+  struct Echo {
+    CRITICAL_SECTION lock;
+    CONDITION_VARIABLE ready;
+    std::deque<std::pair<HANDLE, std::string>> chunks;
+    std::size_t bytes = 0;
+    bool stop = false;
+    HANDLE thread = nullptr;
+  };
   std::array<Stream, 2> streams;
+  Echo* echo = nullptr;
 };
 
 namespace {
@@ -272,6 +282,41 @@ bool WriteAllHandle(HANDLE handle, const char* bytes, DWORD size) {
 }
 
 constexpr std::size_t kMaximumPendingLine = 64 * 1024;
+constexpr std::size_t kMaximumEchoBytes = 1024 * 1024;
+
+void QueueEcho(SessionLog::WindowsTee* tee, HANDLE handle, const char* bytes, std::size_t size) {
+  SessionLog::WindowsTee::Echo* echo = tee->echo;
+  if (echo == nullptr || handle == nullptr || size == 0) return;
+  EnterCriticalSection(&echo->lock);
+  if (echo->bytes + size <= kMaximumEchoBytes) {
+    echo->chunks.emplace_back(handle, std::string(bytes, size));
+    echo->bytes += size;
+  }
+  LeaveCriticalSection(&echo->lock);
+  WakeConditionVariable(&echo->ready);
+}
+
+DWORD WINAPI EchoThread(void* context) {
+  auto* echo = static_cast<SessionLog::WindowsTee::Echo*>(context);
+  HANDLE failed[2] = {nullptr, nullptr};
+  for (;;) {
+    EnterCriticalSection(&echo->lock);
+    while (echo->chunks.empty() && !echo->stop) SleepConditionVariableCS(&echo->ready, &echo->lock, INFINITE);
+    if (echo->chunks.empty()) {
+      LeaveCriticalSection(&echo->lock);
+      break;
+    }
+    std::pair<HANDLE, std::string> chunk = std::move(echo->chunks.front());
+    echo->chunks.pop_front();
+    echo->bytes -= chunk.second.size();
+    LeaveCriticalSection(&echo->lock);
+    if (chunk.first == failed[0] || chunk.first == failed[1]) continue;
+    if (!WriteAllHandle(chunk.first, chunk.second.data(), static_cast<DWORD>(chunk.second.size()))) {
+      failed[failed[0] == nullptr ? 0 : 1] = chunk.first;
+    }
+  }
+  return 0;
+}
 
 void AppendToLog(SessionLog::WindowsTee* tee, const char* bytes, std::size_t size) {
   if (size == 0) return;
@@ -353,11 +398,10 @@ DWORD WINAPI ReaderThread(void* context) {
   SessionLog::WindowsTee* tee = stream->owner;
   std::array<char, 8192> buffer{};
   std::string pending;
-  bool echo_ok = stream->echo != nullptr;
   while (!tee->abandon.load()) {
     DWORD read = 0;
     if (!ReadPipe(stream, buffer.data(), static_cast<DWORD>(buffer.size()), &read)) break;
-    if (echo_ok) echo_ok = WriteAllHandle(stream->echo, buffer.data(), read);
+    QueueEcho(tee, stream->echo, buffer.data(), read);
     pending.append(buffer.data(), read);
     const std::size_t last_newline = pending.rfind('\n');
     if (last_newline != std::string::npos) {
@@ -531,6 +575,18 @@ SessionLog SessionLog::Start(const Environment& environment, const RuntimePaths&
                            " could not be bound to its descriptor and is not captured";
       }
     }
+    if (tee->streams[0].echo != nullptr || tee->streams[1].echo != nullptr) {
+      auto* echo = new WindowsTee::Echo();
+      InitializeCriticalSection(&echo->lock);
+      InitializeConditionVariable(&echo->ready);
+      echo->thread = CreateThread(nullptr, 64 * 1024, &EchoThread, echo, 0, nullptr);
+      if (echo->thread != nullptr) {
+        tee->echo = echo;
+      } else {
+        DeleteCriticalSection(&echo->lock);
+        delete echo;
+      }
+    }
     for (int index = 0; index < 2 && ok; ++index) {
       WindowsTee::Stream& stream = tee->streams[static_cast<std::size_t>(index)];
       stream.saved_fd = DescriptorHandle(stream.crt_fd) != nullptr ? DuplicateAboveStandard(stream.crt_fd) : -1;
@@ -657,10 +713,29 @@ void SessionLog::Stop() {
     CloseHandle(stream.thread);
     stream.thread = nullptr;
   }
+  bool echo_ended = true;
+  if (tee->echo != nullptr) {
+    WindowsTee::Echo* echo = tee->echo;
+    tee->echo = nullptr;
+    EnterCriticalSection(&echo->lock);
+    echo->stop = true;
+    LeaveCriticalSection(&echo->lock);
+    WakeAllConditionVariable(&echo->ready);
+    echo_ended = WaitForSingleObject(echo->thread, 2000) == WAIT_OBJECT_0;
+    if (!echo_ended) {
+      CancelSynchronousIo(echo->thread);
+      echo_ended = WaitForSingleObject(echo->thread, 1000) == WAIT_OBJECT_0;
+    }
+    CloseHandle(echo->thread);
+    if (echo_ended) {
+      DeleteCriticalSection(&echo->lock);
+      delete echo;
+    }
+  }
   for (WindowsTee::Stream& stream : tee->streams) {
     if (stream.read_end != nullptr) CloseHandle(stream.read_end);
     if (stream.read_event != nullptr) CloseHandle(stream.read_event);
-    if (stream.echo != nullptr) CloseHandle(stream.echo);
+    if (stream.echo != nullptr && echo_ended) CloseHandle(stream.echo);
   }
   if (tee->stop_event != nullptr) CloseHandle(tee->stop_event);
   if (tee->log_file != INVALID_HANDLE_VALUE) {
