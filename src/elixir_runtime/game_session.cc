@@ -28,8 +28,10 @@
 #include "bionic/runtime.h"
 #include "elixir_runtime/background_window.h"
 #include "elixir_runtime/frame_times.h"
+#include "elixir_runtime/graphics_share.h"
 #include "elixir_runtime/text.h"
 #include "elixir_runtime/host_log.h"
+#include "elixir_runtime/process_tuning.h"
 #include "elixir_runtime/roblox_startup.h"
 #include "elixir_runtime/stall_profiler.h"
 #include "jnivm/jnivm.h"
@@ -58,6 +60,8 @@
 
 namespace elixir::runtime {
 namespace {
+
+constexpr ULONGLONG kFrontCheckMs = 200;
 
 struct ProcessUse {
   std::uint64_t user = 0;
@@ -153,6 +157,7 @@ void OnVulkanPresent(VkResult result) {
   if (result == VK_SUCCESS || result == VK_SUBOPTIMAL_KHR) {
     mocktail::window::NoteVulkanPresent();
     NotePresentPacing();
+    FollowWindowInGamesClass();
     PaceBackgroundFrame();
   } else if (result == VK_ERROR_OUT_OF_DATE_KHR) {
     mocktail::window::NoteVulkanSurfaceOutOfDate();
@@ -458,8 +463,14 @@ GameSessionEnd GameSession::Run(const std::atomic<bool>& stop, std::uint64_t tim
   static_cast<void>(PacingReport(start_us));
   StallProfiler profiler(&g_pacing.last_us, &g_pacing.average_us, &g_present_thread, &NowMicroseconds);
   profiler.Start();
+  GraphicsShareMeter graphics;
+  graphics.Start();
   ULONGLONG last_report = start;
   ULONGLONG last_display_check = start;
+  ULONGLONG last_front_check = 0;
+  wchar_t held_in_front[4] = {};
+  const bool always_in_front =
+      GetEnvironmentVariableW(L"ELIXIR_TEST_WINDOW_IN_FRONT", held_in_front, 4) == 1 && held_in_front[0] == L'1';
   std::uint64_t frames_at_report = PresentedFrames();
   ProcessUse use_at_report = ReadProcessUse();
   GameSessionEnd end = GameSessionEnd::kStopped;
@@ -499,6 +510,12 @@ GameSessionEnd GameSession::Run(const std::atomic<bool>& stop, std::uint64_t tim
       last_display_check = now;
       CheckDisplayRefresh();
     }
+    if (now - last_front_check >= kFrontCheckMs) {
+      last_front_check = now;
+      SetWindowInFront(always_in_front || !AnotherProgramIsInFront(!WindowInFront()));
+      const std::string note = TakeGamesClassNote();
+      if (!note.empty()) Log(note);
+    }
     if (now - last_report >= 10000) {
       const std::uint64_t frames = PresentedFrames();
       Log("session: " + std::to_string(frames - frames_at_report) + " frames in the last " +
@@ -508,6 +525,8 @@ GameSessionEnd GameSession::Run(const std::atomic<bool>& stop, std::uint64_t tim
       const ProcessUse use = ReadProcessUse();
       Log("session: " + ProcessUseReport(use_at_report, use, now - last_report));
       use_at_report = use;
+      const std::string card = graphics.TakeReport();
+      if (!card.empty()) Log("session: " + card);
       const std::string futex = bionic::FutexStatisticsReport();
       if (!futex.empty()) Log("session: " + futex);
       const std::string mapping = bionic::MmStatisticsReport();
@@ -524,6 +543,8 @@ GameSessionEnd GameSession::Run(const std::atomic<bool>& stop, std::uint64_t tim
     window_->PaceInputPump();
   }
   profiler.Stop();
+  graphics.Stop();
+  SetWindowInFront(false);
   Log("session: " + ReferenceReport());
   return end;
 }

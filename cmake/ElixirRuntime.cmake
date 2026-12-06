@@ -53,6 +53,7 @@ add_library(elixir_runtime_core STATIC
   src/elixir_runtime/background_window.cc
   src/elixir_runtime/cli.cc
   src/elixir_runtime/elf_dynamic.cc
+  src/elixir_runtime/graphics_share.cc
   src/elixir_runtime/guest_environment.cc
   src/elixir_runtime/guest_symbolizer.cc
   src/elixir_runtime/host_log.cc
@@ -157,6 +158,7 @@ elixir_gtest(elixir_runtime_test
   "${ELIXIR_RUNTIME_TESTS}/background_window_test.cc"
   "${ELIXIR_RUNTIME_TESTS}/cli_test.cc"
   "${ELIXIR_RUNTIME_TESTS}/config_test.cc"
+  "${ELIXIR_RUNTIME_TESTS}/graphics_share_test.cc"
   "${ELIXIR_RUNTIME_TESTS}/network_trace_test.cc"
   "${ELIXIR_RUNTIME_TESTS}/policy_flags_test.cc"
   "${ELIXIR_RUNTIME_TESTS}/process_tuning_test.cc"

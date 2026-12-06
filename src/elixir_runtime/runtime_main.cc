@@ -528,7 +528,7 @@ int RunElixirRuntime(const std::vector<std::string>& arguments) {
     Log(spin_ns > 0 ? "waits: a thread watches for its wake for up to " + std::to_string(spin_ns / 1000) +
                           " us before it sleeps, while that keeps paying off"
                     : "waits: a thread sleeps at once");
-    Log(std::string("MMCSS for render/audio threads: ") + (MmcssEnabled() ? "on" : "off"));
+    Log(DescribeMmcssUse());
     if (options.memory_limit_mb > 0) Log(ApplyMemoryLimit(options.memory_limit_mb).detail);
   }
 

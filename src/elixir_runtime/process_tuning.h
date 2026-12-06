@@ -74,6 +74,13 @@ class MmcssThreadRegistration {
 
 MmcssThreadRegistration RegisterCurrentThreadWithMmcss(MmcssTask task);
 
+void SetWindowInFront(bool in_front);
+bool WindowInFront();
+void FollowWindowInGamesClass();
+std::uint64_t GamesClassJoins();
+std::string TakeGamesClassNote();
+std::string DescribeMmcssUse();
+
 TuningOutcome EnsureThreadStackGuarantee(unsigned long bytes, unsigned long* effective = nullptr);
 
 TuningOutcome ApplyMemoryLimit(int megabytes);

@@ -7,6 +7,7 @@
 #include <timeapi.h>
 
 #include <atomic>
+#include <mutex>
 #include <utility>
 
 namespace elixir::runtime {
@@ -14,6 +15,12 @@ namespace {
 
 std::atomic<int> g_timer_requests{0};
 std::atomic<bool> g_mmcss_enabled{true};
+std::atomic<bool> g_window_in_front{false};
+std::atomic<std::uint64_t> g_games_joins{0};
+std::mutex g_games_note_mutex;
+std::string g_games_note;
+bool g_games_joined_said = false;
+bool g_games_refused_said = false;
 
 constexpr ULONG kIgnoreTimerResolution = 0x4;
 constexpr unsigned long kOneMillisecond = 10000;
@@ -210,6 +217,53 @@ MmcssThreadRegistration RegisterCurrentThreadWithMmcss(MmcssTask task) {
   registration.thread_id_ = GetCurrentThreadId();
   registration.detail_ = task == MmcssTask::kGames ? "MMCSS Games" : "MMCSS Pro Audio";
   return registration;
+}
+
+void SetWindowInFront(bool in_front) { g_window_in_front.store(in_front, std::memory_order_relaxed); }
+bool WindowInFront() { return g_window_in_front.load(std::memory_order_relaxed); }
+
+void FollowWindowInGamesClass() {
+  thread_local HANDLE joined = nullptr;
+  thread_local bool refused = false;
+  const bool wanted = g_window_in_front.load(std::memory_order_relaxed) && MmcssEnabled();
+  if (wanted == (joined != nullptr) || (wanted && refused)) return;
+  if (!wanted) {
+    AvRevertMmThreadCharacteristics(joined);
+    joined = nullptr;
+    return;
+  }
+  DWORD index = 0;
+  joined = AvSetMmThreadCharacteristicsW(MmcssTaskName(MmcssTask::kGames), &index);
+  const DWORD error = joined == nullptr ? GetLastError() : 0;
+  if (joined != nullptr) {
+    g_games_joins.fetch_add(1, std::memory_order_relaxed);
+  } else {
+    refused = true;
+  }
+  std::lock_guard<std::mutex> lock(g_games_note_mutex);
+  bool& said = joined != nullptr ? g_games_joined_said : g_games_refused_said;
+  if (said) return;
+  said = true;
+  g_games_note = joined != nullptr
+                     ? "render thread: in Windows' scheduling class for games while this window is in front; the rest "
+                       "of this program and other programs keep their priority"
+                     : "render thread: Windows did not take it into its scheduling class for games (" +
+                           WindowsError(error) + "); it runs as before";
+}
+
+std::uint64_t GamesClassJoins() { return g_games_joins.load(std::memory_order_relaxed); }
+
+std::string TakeGamesClassNote() {
+  std::lock_guard<std::mutex> lock(g_games_note_mutex);
+  std::string note;
+  note.swap(g_games_note);
+  return note;
+}
+
+std::string DescribeMmcssUse() {
+  return MmcssEnabled() ? "Windows' multimedia scheduling: the sound thread always, the render thread while this "
+                          "window is in front"
+                        : "Windows' multimedia scheduling: off (--mmcss off)";
 }
 
 TuningOutcome EnsureThreadStackGuarantee(unsigned long bytes, unsigned long* effective) {
