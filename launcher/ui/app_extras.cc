@@ -23,8 +23,6 @@ namespace elixir::launcher::ui {
 using Microsoft::WRL::ComPtr;
 
 void App::RefreshMods() {
-  if (assets_.tab == 1) RefreshAssets(false);
-  if (assets_.tab == 2) RefreshPacks(false);
   if (mods_.scanning) return;
   mods_.scanning = true;
   const std::wstring directory = ModsDirectory(paths_);

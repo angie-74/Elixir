@@ -439,6 +439,7 @@ int FdClose(void* handle, std::uint8_t kind, int* guest_errno) noexcept {
     if (fd_kind == vfs::FdKind::kSocket) {
       const auto s = reinterpret_cast<SOCKET>(handle);
       SocketPtr state = TakeSocket(s);
+      UnixDatagramClose(state);
       if (closesocket(s) != 0) {
         const int error = WSAGetLastError();
         if (guest_errno != nullptr) *guest_errno = error == WSAENOTSOCK ? guest::kEBADF : ErrnoFromWinsock(error);

@@ -33,6 +33,7 @@ struct LauncherPaths {
   std::wstring bundle_dir;
   std::wstring accounts_dir;
   std::wstring activity_dir;
+  bool mac_client = false;
 };
 
 void UseBuiltInPrograms(const std::wstring& program);
@@ -51,6 +52,10 @@ bool EnsureLauncherDirectories(const LauncherPaths& paths, std::wstring* error);
 inline constexpr char kRobloxPackage[] = "com.roblox.client";
 
 std::wstring AndroidAppDataDirectory(const LauncherPaths& paths, std::string_view package);
+
+inline constexpr wchar_t kMacUserName[] = L"u0_a100";
+
+std::wstring MacUserLibraryDirectory(const LauncherPaths& paths);
 
 }
 

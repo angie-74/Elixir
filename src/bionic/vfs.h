@@ -23,6 +23,10 @@ bool ResolveToHost(std::string_view guest_path, std::string* host_path, int* gue
 std::string HostToGuest(std::string_view host_path);
 std::uint64_t OverlayLookupCount() noexcept;
 
+enum class MarkerLinks : std::uint8_t { kOff, kWhenWindowsRefuses, kAlways };
+void SetMarkerLinks(MarkerLinks mode) noexcept;
+void SetUnixModes(bool enabled) noexcept;
+
 enum class FdKind : std::uint8_t { kFile, kDirectory, kPipe, kSocket, kConsole, kNull, kEvent };
 int InstallHandle(void* handle, FdKind kind, int open_flags);
 void* HandleOf(int fd, FdKind* kind = nullptr);

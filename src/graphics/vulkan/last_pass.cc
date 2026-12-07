@@ -20,6 +20,8 @@ using namespace spirv;
 enum : std::uint32_t { kFAbs = 4, kSqrt = 31, kFMax = 40, kFMin = 37, kFClamp = 43, kFMix = 46, kSmoothStep = 49, kLength = 66 };
 
 constexpr std::uint32_t kModelFragment = 4;
+constexpr std::uint32_t kStorageBuffer = 12;
+constexpr std::uint32_t kSampledImage = 86;
 constexpr std::uint32_t kCapabilityDerivativeControl = 51;
 constexpr std::uint32_t kFirstTypeOp = 19;
 constexpr std::uint32_t kLastTypeOp = 39;
@@ -88,6 +90,7 @@ struct Parsed {
   std::uint32_t coordinate_load = 0;
   int coordinate_loads = 0;
   std::size_t sample_at = 0;
+  std::size_t sample_words = 5;
   bool fine_derivatives = false;
 };
 
@@ -96,7 +99,7 @@ bool Fail(std::string* why, const char* reason) {
   return false;
 }
 
-bool Read(const std::uint32_t* words, std::size_t count, Parsed* out, std::string* why) {
+bool Read(const std::uint32_t* words, std::size_t count, bool translated, Parsed* out, std::string* why) {
   if (words == nullptr || count < 6 || words[0] != kMagic) return Fail(why, "it is not SPIR-V");
   Parsed parsed;
   parsed.version = words[1];
@@ -107,6 +110,8 @@ bool Read(const std::uint32_t* words, std::size_t count, Parsed* out, std::strin
   std::unordered_map<std::uint32_t, Variable> variables;
   std::unordered_map<std::uint32_t, Vector> vectors;
   std::unordered_map<std::uint32_t, std::vector<std::uint32_t>> structs;
+  std::unordered_map<std::uint32_t, std::uint32_t> elements;
+  std::unordered_map<std::uint32_t, std::pair<std::uint32_t, std::uint32_t>> sampled;
   std::unordered_map<std::uint32_t, std::uint32_t> loads;
   std::vector<std::pair<std::size_t, std::uint32_t>> modes;
   std::vector<std::uint32_t> listed;
@@ -143,14 +148,22 @@ bool Read(const std::uint32_t* words, std::size_t count, Parsed* out, std::strin
           parsed.colour = id;
         }
       }
+      const std::uint32_t block_storage = translated ? kStorageBuffer : kStorageUniform;
+      const std::int64_t block_binding = translated ? kTranslatedFirstBinding + 1 : 1;
       for (const auto& variable : variables) {
-        if (variable.second.storage != kStorageUniform) continue;
+        if (variable.second.storage != block_storage) continue;
         const Decor where = decor[variable.first];
-        if (where.set != 0 || where.binding != 1) continue;
+        if (where.set != 0 || where.binding != block_binding) continue;
         const auto pointer = pointers.find(variable.second.pointer);
         if (pointer == pointers.end()) continue;
-        const auto outer = structs.find(pointer->second.pointee);
+        auto outer = structs.find(pointer->second.pointee);
         if (outer == structs.end() || outer->second.empty()) continue;
+        if (translated) {
+          const auto element = elements.find(outer->second[0]);
+          if (element == elements.end()) continue;
+          outer = structs.find(element->second);
+          if (outer == structs.end() || outer->second.empty()) continue;
+        }
         const auto inner = structs.find(outer->second[0]);
         if (inner == structs.end() || inner->second.size() < 2 || parsed.vec[4] == 0 ||
             inner->second[1] != parsed.vec[4]) {
@@ -159,7 +172,7 @@ bool Read(const std::uint32_t* words, std::size_t count, Parsed* out, std::strin
         parsed.block = variable.first;
       }
       for (const auto& pointer : pointers) {
-        if (pointer.second.storage == kStorageUniform && parsed.vec[4] != 0 && pointer.second.pointee == parsed.vec[4]) {
+        if (pointer.second.storage == block_storage && parsed.vec[4] != 0 && pointer.second.pointee == parsed.vec[4]) {
           parsed.uniform_vec4_pointer = pointer.first;
         }
       }
@@ -207,6 +220,12 @@ bool Read(const std::uint32_t* words, std::size_t count, Parsed* out, std::strin
       case kTypeStruct:
         if (n >= 1) structs[a[0]] = std::vector<std::uint32_t>(a + 1, a + n);
         break;
+      case kTypeRuntimeArray:
+        if (n >= 2) elements[a[0]] = a[1];
+        break;
+      case kSampledImage:
+        if (n >= 4) sampled[a[1]] = std::make_pair(a[0], a[2]);
+        break;
       case kTypePointer:
         if (n >= 3) pointers[a[0]] = Pointer{a[1], a[2]};
         break;
@@ -225,15 +244,29 @@ bool Read(const std::uint32_t* words, std::size_t count, Parsed* out, std::strin
         }
         break;
       case kImageSampleImplicitLod: {
-        if (parsed.sample_at != 0 || n != 4 || parsed.coordinate_load == 0 || a[3] != parsed.coordinate_load ||
+        const bool plain = n == 4 || (n == 5 && a[4] == 0);
+        if (parsed.sample_at != 0 || !plain || parsed.coordinate_load == 0 || a[3] != parsed.coordinate_load ||
             a[0] != parsed.vec[4]) {
           break;
         }
-        const auto loaded = loads.find(a[2]);
+        std::uint32_t picture = a[2];
+        std::uint32_t joined_type = 0;
+        if (translated) {
+          const auto made = sampled.find(a[2]);
+          if (made == sampled.end()) break;
+          joined_type = made->second.first;
+          picture = made->second.second;
+        }
+        const auto loaded = loads.find(picture);
         if (loaded == loads.end()) break;
         const Decor where = decor[loaded->second];
-        if (where.set != 1 || where.binding != 0) break;
+        if (where.set != 1 || where.binding != (translated ? kTranslatedFirstBinding : 0)) break;
         parsed.sample_at = at;
+        parsed.sample_words = length;
+        if (translated) {
+          parsed.picture_type = joined_type;
+          break;
+        }
         const auto variable = variables.find(loaded->second);
         if (variable == variables.end()) break;
         const auto pointer = pointers.find(variable->second.pointer);
@@ -372,11 +405,13 @@ bool EditLastPass(const std::uint32_t* words, std::size_t count, const ShaderLoo
   const bool wants_weather = join.Weather();
   if (!look.Plain() && !wants_history && !wants_bloom && !wants_weather) return Fail(why, "no shader is switched on");
   Parsed parsed;
-  if (!Read(words, count, &parsed, why)) return false;
+  if (!Read(words, count, shape.translated, &parsed, why)) return false;
 
   const bool reads_once = parsed.sample_at != 0 && parsed.coordinate_loads == 1 && parsed.ext != 0;
+  const bool lists_globals = parsed.version >= kListsEveryGlobal;
   const bool joins = reads_once && parsed.first_type != 0 && parsed.first_type < parsed.first_function &&
-                     parsed.picture_pointer != 0 && parsed.picture_type != 0 && parsed.version < kListsEveryGlobal;
+                     (parsed.picture_pointer != 0 || shape.translated) && parsed.picture_type != 0 &&
+                     (!lists_globals || shape.translated);
   LastPassDone made;
   made.sharpen = look.sharpen > 0.0f && reads_once && parsed.vec[2] != 0;
   made.colour = look.Colour() && parsed.colour != 0 && parsed.ext != 0;
@@ -402,9 +437,26 @@ bool EditLastPass(const std::uint32_t* words, std::size_t count, const ShaderLoo
   const std::uint32_t one = globals.Float(1.0f);
   const std::uint32_t luma = globals.Vec(vec3, {kLuma[0], kLuma[1], kLuma[2]});
 
+  const auto block_values = [&globals, &parsed, &shape, vec4](Writer& body) {
+    const std::uint32_t int_type = parsed.int_type != 0 ? parsed.int_type : globals.Type(kTypeInt, {32, 1});
+    const std::uint32_t pointer =
+        parsed.uniform_vec4_pointer != 0
+            ? parsed.uniform_vec4_pointer
+            : globals.Type(kTypePointer, {shape.translated ? kStorageBuffer : kStorageUniform, vec4});
+    const std::uint32_t first = globals.Whole(int_type, 0);
+    const std::uint32_t second = globals.Whole(int_type, 1);
+    const std::uint32_t place = shape.translated
+                                    ? body.Value(kAccessChain, pointer, {parsed.block, first, first, first, second})
+                                    : body.Value(kAccessChain, pointer, {parsed.block, first, second});
+    return body.Value(kLoad, vec4, {place});
+  };
+
   std::vector<std::uint32_t> decorations;
   const auto picture = [&globals, &decorations, &parsed, &join](std::uint32_t binding) {
-    const std::uint32_t id = globals.Picture(parsed.picture_pointer);
+    const std::uint32_t pointer = parsed.picture_pointer != 0
+                                      ? parsed.picture_pointer
+                                      : globals.Type(kTypePointer, {kStoragePictures, parsed.picture_type});
+    const std::uint32_t id = globals.Picture(pointer);
     const std::uint32_t placed[2][4] = {{(4u << 16) | kDecorate, id, kDecorationSet, join.set},
                                         {(4u << 16) | kDecorate, id, kDecorationBinding, binding}};
     for (const auto& line : placed) decorations.insert(decorations.end(), std::begin(line), std::end(line));
@@ -463,15 +515,8 @@ bool EditLastPass(const std::uint32_t* words, std::size_t count, const ShaderLoo
       current = body.Value(kCompositeConstruct, vec4, {r, g, b, a});
     }
     if (made.weather) {
-      const std::uint32_t int_type = parsed.int_type != 0 ? parsed.int_type : globals.Type(kTypeInt, {32, 1});
-      const std::uint32_t pointer = parsed.uniform_vec4_pointer != 0
-                                        ? parsed.uniform_vec4_pointer
-                                        : globals.Type(kTypePointer, {kStorageUniform, vec4});
-      const std::uint32_t first = globals.Whole(int_type, 0);
-      const std::uint32_t second = globals.Whole(int_type, 1);
       const std::uint32_t least2 = globals.Vec(vec2, {0.0001f, 0.0001f});
-      const std::uint32_t place = body.Value(kAccessChain, pointer, {parsed.block, first, second});
-      const std::uint32_t values = body.Value(kLoad, vec4, {place});
+      const std::uint32_t values = block_values(body);
       const std::uint32_t scale =
           body.Ext(vec2, parsed.ext, kFMax, {body.Value(kVectorShuffle, vec2, {values, values, 0, 1}), least2});
       const std::uint32_t screen = body.Value(kFDiv, vec2, {at, scale});
@@ -533,12 +578,6 @@ bool EditLastPass(const std::uint32_t* words, std::size_t count, const ShaderLoo
       rgb = body.Value(kFMul, vec3, {rgb, globals.Vec(vec3, {gains[0], gains[1], gains[2]})});
     }
     if (made.vignette) {
-      const std::uint32_t int_type = parsed.int_type != 0 ? parsed.int_type : globals.Type(kTypeInt, {32, 1});
-      const std::uint32_t pointer = parsed.uniform_vec4_pointer != 0
-                                        ? parsed.uniform_vec4_pointer
-                                        : globals.Type(kTypePointer, {kStorageUniform, vec4});
-      const std::uint32_t first = globals.Whole(int_type, 0);
-      const std::uint32_t second = globals.Whole(int_type, 1);
       const std::uint32_t least2 = globals.Vec(vec2, {0.0001f, 0.0001f});
       const std::uint32_t half2 = globals.Vec(vec2, {0.5f, 0.5f});
       const std::uint32_t two = globals.Float(2.0f);
@@ -546,8 +585,7 @@ bool EditLastPass(const std::uint32_t* words, std::size_t count, const ShaderLoo
       const std::uint32_t end = globals.Float(kVignetteEnd);
       const std::uint32_t depth = globals.Float(VignetteDepth(look));
       const std::uint32_t at = body.Value(kLoad, vec2, {parsed.coordinate});
-      const std::uint32_t place = body.Value(kAccessChain, pointer, {parsed.block, first, second});
-      const std::uint32_t values = body.Value(kLoad, vec4, {place});
+      const std::uint32_t values = block_values(body);
       const std::uint32_t scale = body.Ext(vec2, ext, kFMax, {body.Value(kVectorShuffle, vec2, {values, values, 0, 1}), least2});
       const std::uint32_t screen = body.Value(kFDiv, vec2, {at, scale});
       const std::uint32_t centred = body.Value(kVectorTimesScalar, vec2, {body.Value(kFSub, vec2, {screen, half2}), two});
@@ -582,7 +620,7 @@ bool EditLastPass(const std::uint32_t* words, std::size_t count, const ShaderLoo
   }
   out.insert(out.end(), globals.words().begin(), globals.words().end());
   if (original != 0) {
-    const std::size_t after = parsed.sample_at + 5;
+    const std::size_t after = parsed.sample_at + parsed.sample_words;
     const std::size_t copied = out.size() + (parsed.sample_at - parsed.first_function);
     out.insert(out.end(), words + parsed.first_function, words + after);
     out[copied + 2] = original;
@@ -595,6 +633,21 @@ bool EditLastPass(const std::uint32_t* words, std::size_t count, const ShaderLoo
   out.insert(out.end(), weather.functions.begin(), weather.functions.end());
   if (next > kLargestBound) return Fail(why, "its id bound is out of range");
   out[3] = next;
+  if (lists_globals) {
+    std::vector<std::uint32_t> added;
+    const std::vector<std::uint32_t>& fresh = globals.words();
+    for (std::size_t at = 0; at < fresh.size();) {
+      const std::uint32_t length = fresh[at] >> 16;
+      if (length == 0) break;
+      if ((fresh[at] & 0xFFFFu) == kVariable && length >= 4) added.push_back(fresh[at + 2]);
+      at += length;
+    }
+    const std::uint32_t length = out[parsed.entry_at] >> 16;
+    if (!added.empty() && length + added.size() <= 0xFFFFu) {
+      out[parsed.entry_at] = (static_cast<std::uint32_t>(length + added.size()) << 16) | kEntryPoint;
+      out.insert(out.begin() + static_cast<std::ptrdiff_t>(parsed.entry_at + length), added.begin(), added.end());
+    }
+  }
   if (weather.fine_derivatives && !parsed.fine_derivatives) {
     const std::uint32_t capability[2] = {(2u << 16) | kCapability, kCapabilityDerivativeControl};
     out.insert(out.begin() + 5, std::begin(capability), std::end(capability));

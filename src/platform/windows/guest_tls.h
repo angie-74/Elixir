@@ -48,6 +48,7 @@ std::uintptr_t GuestStackGuard() noexcept;
 
 TlsModuleRegistration RegisterTlsModule(const TlsSegmentImage& image, bool want_static);
 void UnregisterTlsModule(std::size_t module_id);
+void RefreshStaticTlsModule(std::size_t module_id);
 
 void* GetTlsBlock(std::size_t module_id);
 void* FindTlsBlock(std::size_t module_id) noexcept;
@@ -73,6 +74,7 @@ class GuestThreadState {
   friend void* FindTlsBlock(std::size_t) noexcept;
   friend TlsModuleRegistration RegisterTlsModule(const TlsSegmentImage&, bool);
   friend void UnregisterTlsModule(std::size_t);
+  friend void RefreshStaticTlsModule(std::size_t);
   friend bool EnsureDtvCapacityLocked(GuestThreadState*, std::size_t);
   friend bool StaticTlsBounds(void**, void**) noexcept;
   friend bool ForEachDynamicTlsBlock(std::uint32_t, DynamicTlsVisitor, void*);

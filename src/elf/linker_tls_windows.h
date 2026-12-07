@@ -12,6 +12,7 @@ struct soinfo;
 
 bool elixir_register_soinfo_tls(soinfo* si);
 void elixir_unregister_soinfo_tls(soinfo* si);
+void elixir_refresh_soinfo_tls(soinfo* si);
 void* elixir_tls_symbol_address(soinfo* si, const ElfW(Sym)* sym);
 void* elixir_tls_block_if_allocated(size_t module_id);
 

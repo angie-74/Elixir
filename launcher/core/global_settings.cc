@@ -341,6 +341,9 @@ constexpr wchar_t kInUse[] = ELIXIR_TR(L"Close Roblox in this profile before cha
 }
 
 std::wstring GlobalSettingsFile(const LauncherPaths& paths) {
+  if (paths.mac_client) {
+    return JoinPath(JoinPath(MacUserLibraryDirectory(paths), L"Roblox"), L"GlobalBasicSettings_13.xml");
+  }
   return JoinPath(JoinPath(AndroidAppDataDirectory(paths, kRobloxPackage), L"files\\appData"),
                   L"GlobalBasicSettings_13.xml");
 }

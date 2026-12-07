@@ -26,6 +26,9 @@ int FdBytesAvailable(void* handle, std::uint8_t kind, int* available, int* guest
 
 void RegisterNetExports(ExportTable& table);
 
+void SetUnixDatagramSockets(bool enabled) noexcept;
+bool UnixDatagramSocketsEnabled() noexcept;
+
 }
 
 #endif

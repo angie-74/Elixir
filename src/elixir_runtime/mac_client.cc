@@ -1,0 +1,319 @@
+// Copyright 2026 Elixir Project Authors
+// Licensed under the Apache License, Version 2.0
+#include "elixir_runtime/mac_client.h"
+
+#include <windows.h>
+
+#include <atomic>
+#include <cstdio>
+#include <string_view>
+#include <system_error>
+#include <thread>
+
+#include "bionic/core/core.h"
+#include "elixir_runtime/host_log.h"
+#include "elixir_runtime/mac_presence.h"
+#include "elixir_runtime/text.h"
+#include "graphics/vulkan/guest_vulkan.h"
+#include "mac/engine_host.h"
+#include "mac/process_audio.h"
+#include "mac/sdl_bridge.h"
+#include "platform/windows/crash_reporter.h"
+
+namespace elixir::runtime {
+namespace {
+
+std::atomic<bool> g_first_frame{false};
+std::atomic<ULONGLONG> g_started_ms{0};
+
+void OnPresent(VkResult result) {
+  PaceBackgroundFrame();
+  if (result != VK_SUCCESS && result != VK_SUBOPTIMAL_KHR) return;
+  if (g_first_frame.exchange(true)) return;
+  const ULONGLONG elapsed = GetTickCount64() - g_started_ms.load();
+  Log("first frame presented " + std::to_string(elapsed) + " ms after the Mac engine was started");
+  EmitEvent(1, "first-frame", std::to_string(elapsed) + " ms");
+}
+
+void DescribeCode(std::uintptr_t address, char* text, std::size_t size) {
+  std::snprintf(text, size, "%s", platform::DescribeAddress(address).c_str());
+}
+
+void ReportHandledFault(void* pointers, const char* reason) { platform::ReportHandledException(pointers, reason); }
+
+void Stage(const char* name, const std::string& detail) {
+  Log(std::string("mac: ") + name + ": " + detail);
+  EmitEvent(1, name, detail);
+}
+
+void Note(const std::string& line) { Log("mac: " + line); }
+
+void OnGuestExit() {
+  Log(std::string("mac: Roblox's Mac client ended its own process; ") +
+      std::to_string(vulkan::PresentedFrameCount()) + " frame(s) were presented");
+  EmitEvent(3, "ended", "the Mac client quit");
+  FlushHostLog();
+}
+
+constexpr std::size_t kLongestLogLine = 64 * 1024;
+
+class OutputReader {
+ public:
+  using LineSink = void (*)(void* context, std::string_view line);
+
+  bool Start(LineSink sink, void* context) {
+    if (!CreatePipe(&read_, &write_, nullptr, 1 << 20)) return false;
+    previous_ = GetStdHandle(STD_OUTPUT_HANDLE);
+    if (!SetStdHandle(STD_OUTPUT_HANDLE, write_)) {
+      CloseHandle(read_);
+      CloseHandle(write_);
+      read_ = write_ = nullptr;
+      return false;
+    }
+    sink_ = sink;
+    context_ = context;
+    thread_ = std::thread([this] { Run(); });
+    return true;
+  }
+
+  void Stop() {
+    if (write_ == nullptr) return;
+    SetStdHandle(STD_OUTPUT_HANDLE, previous_);
+    CloseHandle(write_);
+    write_ = nullptr;
+    stopping_.store(true);
+    if (thread_.joinable()) {
+      CancelSynchronousIo(thread_.native_handle());
+      thread_.join();
+    }
+    CloseHandle(read_);
+    read_ = nullptr;
+  }
+
+ private:
+  void Emit(std::string_view line) {
+    if (!line.empty() && line.back() == '\r') line.remove_suffix(1);
+    if (!line.empty() && sink_ != nullptr) sink_(context_, line);
+  }
+
+  void Run() {
+    std::string pending;
+    char buffer[8192];
+    DWORD read = 0;
+    while (!stopping_.load() && ReadFile(read_, buffer, sizeof(buffer), &read, nullptr) && read != 0) {
+      pending.append(buffer, read);
+      std::size_t start = 0;
+      for (;;) {
+        const std::size_t end = pending.find('\n', start);
+        if (end == std::string::npos) break;
+        Emit(std::string_view(pending).substr(start, end - start));
+        start = end + 1;
+      }
+      pending.erase(0, start);
+      if (pending.size() > kLongestLogLine) {
+        Emit(pending);
+        pending.clear();
+      }
+    }
+    Emit(pending);
+  }
+
+  HANDLE read_ = nullptr;
+  HANDLE write_ = nullptr;
+  HANDLE previous_ = nullptr;
+  std::atomic<bool> stopping_{false};
+  LineSink sink_ = nullptr;
+  void* context_ = nullptr;
+  std::thread thread_;
+};
+
+namespace mr = mocktail::runtime;
+
+struct PresenceTap {
+  mr::RobloxExperiencePresenceObserver next;
+  void (*in_game_changed)(bool in_game) = nullptr;
+};
+
+void OnPresence(void* context, mr::RobloxExperiencePresencePhase phase,
+                const mr::RobloxExperienceLaunchRequest* request) {
+  auto* tap = static_cast<PresenceTap*>(context);
+  EmitEvent(3, "join",
+            phase == mr::RobloxExperiencePresencePhase::kJoining   ? "joining"
+            : phase == mr::RobloxExperiencePresencePhase::kPlaying ? "in-game"
+                                                                    : "left");
+  if (tap->in_game_changed != nullptr) tap->in_game_changed(phase != mr::RobloxExperiencePresencePhase::kBrowsing);
+  if (tap->next.valid()) tap->next.notify(tap->next.context, phase, request);
+}
+
+void OnClientLine(void* context, std::string_view line) {
+  const bool game_status = line.find("[BloxstrapRPC]") != std::string_view::npos;
+  const std::string text = game_status ? std::string(line) : MacLineForLog(line);
+  GuestLogSink(4, "Roblox", text.c_str());
+  static_cast<MacPresence*>(context)->OnLine(line);
+}
+
+}
+
+MacClientLayout MacClientLayoutIn(const std::filesystem::path& shared_root, const std::filesystem::path& home) {
+  MacClientLayout layout;
+  layout.prefix = home.parent_path() / L"prefix";
+  layout.system_files_cache = shared_root / L"system-files";
+  layout.scratch = home.parent_path() / L"scratch";
+  return layout;
+}
+
+std::string MacJoinLink(const mocktail::runtime::RobloxExperienceLaunchRequest& request) {
+  if (request.place_id <= 0) return {};
+  std::string link = "roblox://experiences/start?placeId=" + std::to_string(request.place_id);
+  const auto number = [&link](const char* name, long long value) {
+    if (value > 0) link += std::string("&") + name + "=" + std::to_string(value);
+  };
+  const auto text = [&link](const char* name, const std::string& value) {
+    if (value.empty()) return;
+    link += std::string("&") + name + "=";
+    static const char kHex[] = "0123456789ABCDEF";
+    for (const unsigned char c : value) {
+      const bool plain = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' ||
+                         c == '.' || c == '_' || c == '~';
+      if (plain) {
+        link.push_back(static_cast<char>(c));
+      } else {
+        link.push_back('%');
+        link.push_back(kHex[c >> 4]);
+        link.push_back(kHex[c & 15]);
+      }
+    }
+  };
+  number("userId", request.user_id);
+  number("conversationId", request.conversation_id);
+  number("referredByPlayerId", request.referred_by_player_id);
+  text("gameInstanceId", request.game_instance_id);
+  text("reservedServerAccessCode", request.reserved_server_access_code);
+  text("callId", request.call_id);
+  text("referralPage", request.referral_page);
+  text("accessCode", request.access_code);
+  text("linkCode", request.link_code);
+  text("launchData", request.launch_data);
+  text("eventId", request.event_id);
+  text("gameJoinContext", request.game_join_context);
+  text("joinAttemptId", request.join_attempt_id);
+  text("joinAttemptOrigin", request.join_attempt_origin);
+  text("isoContext", request.iso_context);
+  return link;
+}
+
+std::filesystem::path MacClientFlagsFile(const std::filesystem::path& app_dir) {
+  return app_dir / kMacBundleName / L"Contents" / L"MacOS" / L"ClientSettings" / L"ClientAppSettings.json";
+}
+
+bool WriteMacClientFlags(const std::filesystem::path& app_dir, const fflags::FlagSet& flags, std::string* error) {
+  const std::filesystem::path file = MacClientFlagsFile(app_dir);
+  std::error_code code;
+  if (flags.flags().empty()) {
+    std::filesystem::remove(file, code);
+    std::filesystem::remove(file.parent_path(), code);
+    return true;
+  }
+  std::filesystem::create_directories(file.parent_path(), code);
+  if (code) {
+    if (error != nullptr) *error = "cannot make " + NativeUtf8(file.parent_path()) + ": " + code.message();
+    return false;
+  }
+  return fflags::SaveFlagsFile(file, flags, error);
+}
+
+std::string CheckMacClientRequest(const MacClientRequest& request) {
+  std::error_code error;
+  if (request.engine.empty() || !std::filesystem::is_regular_file(request.engine, error)) {
+    return "the Mac engine is not installed (" + NativeUtf8(request.engine) + ")";
+  }
+  if (request.app_dir.empty() ||
+      !std::filesystem::is_directory(request.app_dir / kMacBundleName / L"Contents" / L"MacOS", error)) {
+    return "Roblox's Mac client is not installed (" + NativeUtf8(request.app_dir / kMacBundleName) + ")";
+  }
+  if (request.shared_root.empty() || request.home.empty()) return "no folder was named for the Mac client's files";
+  return {};
+}
+
+int RunMacClient(const MacClientRequest& request, std::string* error) {
+  const std::string problem = CheckMacClientRequest(request);
+  if (!problem.empty()) {
+    if (error != nullptr) *error = problem;
+    return mac::kEngineExitMissing;
+  }
+  const MacClientLayout layout = MacClientLayoutIn(request.shared_root, request.home);
+  std::error_code ignored;
+  std::filesystem::remove_all(layout.scratch / L"tmp", ignored);
+  for (const std::filesystem::path& folder :
+       {layout.prefix, layout.system_files_cache, layout.scratch, request.home}) {
+    std::filesystem::create_directories(folder, ignored);
+  }
+
+  mac::EngineHost host;
+  host.engine = request.engine;
+  host.guest_runtime = request.guest_runtime;
+  host.scratch = layout.scratch;
+  host.park_windows = request.park_windows;
+  host.mounts = {
+      {"/roblox", request.app_dir.generic_string(), true},
+      {"/prefix", layout.prefix.generic_string(), false},
+      {"/home", request.home.generic_string(), false},
+      {"/system-files", layout.system_files_cache.generic_string(), false},
+  };
+  host.environment = {
+      {"HOME", "/home"},
+      {"ROSEMARY_PREFIX", "/prefix"},
+      {"ROSEMARY_PREFIX_SETUP", "fail"},
+      {"ROSEMARY_ROOTFS_CACHE", "/system-files"},
+      {"ROSEMARY_SERVER", "off"},
+      {"ROSEMARY_DECORATIONS", "server"},
+      {"ROSEMARY_MENU", "none"},
+      {"ROSEMARY_COMMAND_KEY", "super+ctrl:edit"},
+      {"ROSEMARY_STDOUT_BY_LINE", "1"},
+      {"XDG_CACHE_HOME", "/home/.cache"},
+      {"XDG_DATA_HOME", "/home/.local/share"},
+  };
+  if (request.shader_origins) host.environment.emplace_back("ROSEMARY_SHADER_ORIGIN", "1");
+  host.arguments = {"run", "--native", std::string("/roblox/") + kMacBundleName};
+  host.arguments.insert(host.arguments.end(), request.client_arguments.begin(), request.client_arguments.end());
+  host.log_sink = &GuestLogSink;
+  host.log_flush = &FlushHostLog;
+  host.describe_code = &DescribeCode;
+  host.report_fault = &ReportHandledFault;
+  host.stage = &Stage;
+  host.note = &Note;
+
+  Log("mac: Roblox's Mac client in " + NativeUtf8(request.app_dir) + ", engine " + NativeUtf8(request.engine) +
+      ", home " + NativeUtf8(request.home));
+  PresenceTap tap;
+  tap.next = request.presence;
+  tap.in_game_changed = request.in_game_changed;
+  MacPresence presence(mr::RobloxExperiencePresenceObserver{&tap, &OnPresence}, request.user.get());
+  OutputReader reader;
+  if (!reader.Start(&OnClientLine, &presence)) {
+    Log("mac: the client's own log lines are not read (Windows error " + std::to_string(GetLastError()) +
+        "), so Activity and Discord will not see what is played");
+  }
+  {
+    const std::string output = mac::AudioEndpointName(request.audio_output);
+    const std::string input = mac::AudioEndpointName(request.audio_input);
+    const bool microphone = request.audio_input != "disabled";
+    mac::SetPreferredAudioDevices(output, input, microphone);
+    Log("mac: sound: output " + (output.empty() ? std::string("Windows' default") : output) + ", microphone " +
+        (!microphone ? std::string("off") : input.empty() ? std::string("Windows' default") : input));
+  }
+  if (request.background.Any()) {
+    Log(DescribeBackgroundOptions(request.background));
+    StartBackgroundWatch(request.background, &mac::SetProcessAudioMuted);
+  }
+  g_started_ms.store(GetTickCount64());
+  vulkan::SetPresentHook(&OnPresent);
+  bionic::core::AddExitHook(&OnGuestExit);
+  const int result = mac::RunEngineOnItsOwnThread(host, error);
+  vulkan::SetPresentHook(nullptr);
+  if (request.background.Any()) StopBackgroundWatch();
+  reader.Stop();
+  return result;
+}
+
+}

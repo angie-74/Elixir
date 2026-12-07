@@ -16,6 +16,10 @@ namespace elixir::runtime {
 
 inline constexpr wchar_t kActivityJournalFileName[] = L"journal.jsonl";
 inline constexpr std::uint64_t kActivityJournalQuietBytes = 8ull * 1024 * 1024;
+inline constexpr char kJoinSeenInClientLog[] = "client-log";
+inline constexpr char kPublicJoinSeenInClientLog[] = "client-log-public";
+inline constexpr char kPrivateJoinSeenInClientLog[] = "client-log-private";
+inline constexpr char kReservedJoinSeenInClientLog[] = "client-log-reserved";
 
 struct ActivityJournalOptions {
   std::filesystem::path folder;

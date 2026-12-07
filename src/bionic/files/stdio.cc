@@ -332,7 +332,7 @@ std::int64_t GetDelim(char** line, abi::g_size* capacity, int delimiter, Stream*
     if (needed <= *capacity) return true;
     std::size_t next = std::max<std::size_t>(*capacity * 2, 120);
     while (next < needed) next *= 2;
-    char* grown = static_cast<char*>(GuestRealloc(*line, next));
+    char* grown = static_cast<char*>(GuestOwnedRealloc(*line, next));
     if (grown == nullptr) {
       s->error = true;
       SetGuestErrno(guest::kENOMEM);

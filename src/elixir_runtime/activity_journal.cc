@@ -160,7 +160,11 @@ class ActivityJournal::Impl {
     if (request != nullptr) {
       asked_.place = request->place_id;
       asked_.job = IsServerId(request->game_instance_id) ? Lower(request->game_instance_id) : std::string();
-      asked_.kind = !request->reserved_server_access_code.empty()                     ? "reserved"
+      asked_.kind = request->join_attempt_origin == kJoinSeenInClientLog              ? "unknown"
+                    : request->join_attempt_origin == kPublicJoinSeenInClientLog      ? "public"
+                    : request->join_attempt_origin == kPrivateJoinSeenInClientLog     ? "private"
+                    : request->join_attempt_origin == kReservedJoinSeenInClientLog    ? "reserved"
+                    : !request->reserved_server_access_code.empty()                   ? "reserved"
                     : !request->access_code.empty() || !request->link_code.empty() ? "private"
                     : request->user_id != 0                                         ? "unknown"
                                                                                     : "public";

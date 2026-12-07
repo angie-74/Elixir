@@ -54,8 +54,10 @@ vfs::FdKind KindOfHandle(HANDLE handle, bool directory) {
 
 DescriptionPtr OpenHostDirectory(const Resolved& r, int flags, int* err) {
   const DWORD extra = (flags & guest::kO_NOFOLLOW) != 0 ? FILE_FLAG_OPEN_REPARSE_POINT : 0;
-  HANDLE handle = CreateFileW(r.host.c_str(), FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES | FILE_TRAVERSE | SYNCHRONIZE,
-                              kShareAll, nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | extra, nullptr);
+  const DWORD stored = UnixModesEnabled() ? FILE_READ_EA : 0;
+  HANDLE handle =
+      CreateFileW(r.host.c_str(), FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES | FILE_TRAVERSE | SYNCHRONIZE | stored,
+                  kShareAll, nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | extra, nullptr);
   if (handle == INVALID_HANDLE_VALUE && GetLastError() == ERROR_ACCESS_DENIED) {
     handle = CreateFileW(r.host.c_str(), FILE_READ_ATTRIBUTES | SYNCHRONIZE, kShareAll, nullptr, OPEN_EXISTING,
                          FILE_FLAG_BACKUP_SEMANTICS | extra, nullptr);
@@ -187,6 +189,7 @@ DescriptionPtr OpenHost(const Resolved& r, int flags, std::uint32_t mode, int* e
     if (access != guest::kO_WRONLY) desired |= GENERIC_READ;
     if (write) desired |= GENERIC_WRITE;
     desired |= FILE_READ_ATTRIBUTES;
+    if (create && UnixModesEnabled()) desired |= FILE_WRITE_EA;
   }
   const bool try_execute = !path_only && access != guest::kO_WRONLY;
   DWORD disposition = OPEN_EXISTING;
@@ -196,10 +199,11 @@ DescriptionPtr OpenHost(const Resolved& r, int flags, std::uint32_t mode, int* e
   DWORD file_flags = FILE_FLAG_BACKUP_SEMANTICS;
   if ((flags & guest::kO_NOFOLLOW) != 0) file_flags |= FILE_FLAG_OPEN_REPARSE_POINT;
   if ((flags & (guest::kO_SYNC | guest::kO_DSYNC)) != 0) file_flags |= FILE_FLAG_WRITE_THROUGH;
-  HANDLE handle = CreateFileW(r.host.c_str(), desired | (try_execute ? FILE_EXECUTE : 0), kShareAll, nullptr,
-                              disposition, file_attributes | file_flags, nullptr);
+  const DWORD optional = (try_execute ? FILE_EXECUTE : 0) | (UnixModesEnabled() ? FILE_READ_EA : 0);
+  HANDLE handle = CreateFileW(r.host.c_str(), desired | optional, kShareAll, nullptr, disposition,
+                              file_attributes | file_flags, nullptr);
   DWORD error = GetLastError();
-  if (handle == INVALID_HANDLE_VALUE && try_execute && error == ERROR_ACCESS_DENIED) {
+  if (handle == INVALID_HANDLE_VALUE && optional != 0 && error == ERROR_ACCESS_DENIED) {
     handle = CreateFileW(r.host.c_str(), desired, kShareAll, nullptr, disposition, file_attributes | file_flags,
                          nullptr);
     error = GetLastError();
@@ -220,6 +224,7 @@ DescriptionPtr OpenHost(const Resolved& r, int flags, std::uint32_t mode, int* e
     return nullptr;
   }
   const bool created = disposition == CREATE_NEW || (disposition == OPEN_ALWAYS && error != ERROR_ALREADY_EXISTS);
+  if (created && UnixModesEnabled()) WriteStoredMode(handle, mode & ~CurrentUmask() & 07777, StoredType::kFile);
   FILE_STANDARD_INFO standard{};
   const bool is_directory = GetFileType(handle) == FILE_TYPE_DISK &&
                             GetFileInformationByHandleEx(handle, FileStandardInfo, &standard, sizeof(standard)) &&
@@ -274,6 +279,11 @@ int OpenAt(int dirfd, const char* path, int flags, std::uint32_t mode) {
     return fail(err);
   }
   const bool cloexec = (flags & guest::kO_CLOEXEC) != 0;
+  constexpr int kNewOnly = guest::kO_CREAT | guest::kO_EXCL;
+  if (r.kind == NodeKind::kHost && MarkerLinksEnabled() && (flags & guest::kO_NOFOLLOW) == 0 &&
+      (flags & kNewOnly) != kNewOnly && !FollowFinalMarkerLink(&r, &err)) {
+    return fail(err);
+  }
   SynthNode node;
   if (r.kind == NodeKind::kSynthetic) {
     if (!SynthLookup(r.guest, &node)) return fail(guest::kENOENT);

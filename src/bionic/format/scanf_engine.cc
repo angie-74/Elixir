@@ -522,7 +522,7 @@ int ScanNarrow(Source& source, const char* format, abi::SysvVaList* list) {
   void* allocation = nullptr;
 
   auto input_failure = [&]() {
-    GuestFree(allocation);
+    GuestOwnedFree(allocation);
     allocation = nullptr;
     return nassigned == 0 ? -1 : nassigned;
   };
@@ -755,7 +755,7 @@ int ScanNarrow(Source& source, const char* format, abi::SysvVaList* list) {
         if (flags & kLong) {
           g_wchar* wcp = nullptr;
           if (flags & kAllocate) {
-            allocation = GuestMalloc(width * sizeof(g_wchar));
+            allocation = GuestOwnedMalloc(width * sizeof(g_wchar));
             if (allocation == nullptr) return input_failure();
             wcp = static_cast<g_wchar*>(allocation);
           } else if (!(flags & kSuppress)) {
@@ -799,7 +799,7 @@ int ScanNarrow(Source& source, const char* format, abi::SysvVaList* list) {
         } else {
           char* p;
           if (flags & kAllocate) {
-            allocation = GuestMalloc(width);
+            allocation = GuestOwnedMalloc(width);
             if (allocation == nullptr) return input_failure();
             p = static_cast<char*>(allocation);
           } else {
@@ -831,7 +831,7 @@ int ScanNarrow(Source& source, const char* format, abi::SysvVaList* list) {
           std::size_t capacity = 0;
           if (flags & kAllocate) {
             capacity = width < 32 ? width : 32;
-            allocation = GuestMalloc(sizeof(g_wchar) * capacity);
+            allocation = GuestOwnedMalloc(sizeof(g_wchar) * capacity);
             if (allocation == nullptr) return input_failure();
             wcp = static_cast<g_wchar*>(allocation);
           } else if (!(flags & kSuppress)) {
@@ -857,7 +857,7 @@ int ScanNarrow(Source& source, const char* format, abi::SysvVaList* list) {
               ++n;
               if (allocation != nullptr && n == capacity) {
                 capacity *= 2;
-                void* grown = GuestRealloc(allocation, sizeof(g_wchar) * capacity);
+                void* grown = GuestOwnedRealloc(allocation, sizeof(g_wchar) * capacity);
                 if (grown == nullptr) return input_failure();
                 allocation = grown;
                 wcp = static_cast<g_wchar*>(grown);
@@ -889,7 +889,7 @@ int ScanNarrow(Source& source, const char* format, abi::SysvVaList* list) {
           std::size_t capacity = 0;
           if (flags & kAllocate) {
             capacity = width < 32 ? width : 32;
-            allocation = GuestMalloc(capacity);
+            allocation = GuestOwnedMalloc(capacity);
             if (allocation == nullptr) return input_failure();
             p = static_cast<char*>(allocation);
           } else {
@@ -902,7 +902,7 @@ int ScanNarrow(Source& source, const char* format, abi::SysvVaList* list) {
             p[n++] = static_cast<char>(next);
             if (allocation != nullptr && n == capacity) {
               capacity *= 2;
-              void* grown = GuestRealloc(allocation, capacity);
+              void* grown = GuestOwnedRealloc(allocation, capacity);
               if (grown == nullptr) return input_failure();
               allocation = grown;
               p = static_cast<char*>(grown);

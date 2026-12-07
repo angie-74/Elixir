@@ -13,6 +13,7 @@
 #include <mutex>
 #include <set>
 #include <string>
+#include <unordered_map>
 
 #include "bionic/files/files.h"
 #include "bionic/files/files_internal.h"
@@ -46,6 +47,48 @@ VfsState& State() {
   static VfsState* state = new VfsState();
   return *state;
 }
+
+std::atomic<std::uint8_t> g_marker_links{static_cast<std::uint8_t>(vfs::MarkerLinks::kOff)};
+std::atomic<bool> g_unix_modes{false};
+std::atomic<std::uint64_t> g_link_generation{1};
+constexpr ULONGLONG kPlainDirectoryMs = 2000;
+constexpr std::size_t kPlainDirectoryEntries = 4096;
+
+struct PlainDirectory {
+  std::uint64_t generation = 0;
+  ULONGLONG tick = 0;
+};
+
+struct PlainDirectories {
+  SRWLOCK lock = SRWLOCK_INIT;
+  std::unordered_map<std::wstring, PlainDirectory> seen;
+};
+
+PlainDirectories& KnownPlainDirectories() {
+  static PlainDirectories* directories = new PlainDirectories();
+  return *directories;
+}
+
+bool IsKnownPlainDirectory(const std::wstring& host) {
+  PlainDirectories& known = KnownPlainDirectories();
+  AcquireSRWLockShared(&known.lock);
+  const auto found = known.seen.find(host);
+  const bool fresh = found != known.seen.end() &&
+                     found->second.generation == g_link_generation.load(std::memory_order_acquire) &&
+                     GetTickCount64() - found->second.tick < kPlainDirectoryMs;
+  ReleaseSRWLockShared(&known.lock);
+  return fresh;
+}
+
+void RememberPlainDirectory(const std::wstring& host) {
+  PlainDirectories& known = KnownPlainDirectories();
+  AcquireSRWLockExclusive(&known.lock);
+  if (known.seen.size() >= kPlainDirectoryEntries) known.seen.clear();
+  known.seen[host] = PlainDirectory{g_link_generation.load(std::memory_order_acquire), GetTickCount64()};
+  ReleaseSRWLockExclusive(&known.lock);
+}
+
+thread_local int t_link_hops = 0;
 
 constexpr const char* kSyntheticRoots[] = {"proc", "sys", "dev"};
 
@@ -308,6 +351,7 @@ bool ResolveComponents(std::vector<std::string> components, bool trailing, bool 
   bool have_mount = false;
   std::size_t mount_depth = 0;
   std::wstring host;
+  std::wstring mount_root;
   std::wstring overlay;
   bool read_only = false;
   bool virtual_dir = false;
@@ -319,6 +363,7 @@ bool ResolveComponents(std::vector<std::string> components, bool trailing, bool 
       have_mount = true;
       mount_depth = mount->components.size();
       host = BuildHostPath(mount->host_root, components, mount_depth);
+      mount_root = mount->host_root;
       read_only = mount->read_only;
       if (!mount->overlay_root.empty() && components.size() > mount_depth) {
         std::string relative;
@@ -330,6 +375,48 @@ bool ResolveComponents(std::vector<std::string> components, bool trailing, bool 
       }
     } else {
       virtual_dir = HasMountBelowLocked(state, components);
+    }
+  }
+  if (have_mount && components.size() > mount_depth + 1 && MarkerLinksEnabled()) {
+    std::wstring prefix = WithLongPrefix(mount_root);
+    for (std::size_t i = mount_depth; i + 1 < components.size(); ++i) {
+      if (prefix.back() != L'\\') prefix.push_back(L'\\');
+      AppendEscapedComponent(&prefix, components[i]);
+      if (IsKnownPlainDirectory(prefix)) continue;
+      const DWORD attributes = GetFileAttributesW(prefix.c_str());
+      if (attributes == INVALID_FILE_ATTRIBUTES) break;
+      if ((attributes & FILE_ATTRIBUTE_DIRECTORY) != 0) {
+        RememberPlainDirectory(prefix);
+        continue;
+      }
+      std::string target;
+      if ((attributes & FILE_ATTRIBUTE_REPARSE_POINT) == 0 || !ReadMarkerLink(prefix, &target)) break;
+      if (t_link_hops >= kMaxLinkHops) {
+        *err = guest::kELOOP;
+        return false;
+      }
+      std::vector<std::string> expanded;
+      if (target.empty() || target[0] != '/') {
+        expanded.assign(components.begin(), components.begin() + static_cast<std::ptrdiff_t>(i));
+      }
+      std::size_t at = 0;
+      while (at < target.size()) {
+        while (at < target.size() && target[at] == '/') ++at;
+        std::size_t end = at;
+        while (end < target.size() && target[end] != '/') ++end;
+        const std::string_view part = std::string_view(target).substr(at, end - at);
+        if (part == "..") {
+          if (!expanded.empty()) expanded.pop_back();
+        } else if (!part.empty() && part != ".") {
+          expanded.emplace_back(part);
+        }
+        at = end;
+      }
+      expanded.insert(expanded.end(), components.begin() + static_cast<std::ptrdiff_t>(i) + 1, components.end());
+      ++t_link_hops;
+      const bool resolved = ResolveComponents(std::move(expanded), trailing, last_dot, out, err);
+      --t_link_hops;
+      return resolved;
     }
   }
   if (!overlay.empty()) {
@@ -667,6 +754,14 @@ void RecordProcReadResult(const Description& description, bool positional, std::
   }
 }
 
+vfs::MarkerLinks MarkerLinksMode() noexcept {
+  return static_cast<vfs::MarkerLinks>(g_marker_links.load(std::memory_order_acquire));
+}
+
+void NoteLinkChange() noexcept { g_link_generation.fetch_add(1, std::memory_order_acq_rel); }
+
+bool UnixModesEnabled() noexcept { return g_unix_modes.load(std::memory_order_acquire); }
+
 bool Resolve(std::string_view path, Resolved* out, int* err) {
   return ResolveWithBase(GuestCwd(), path, out, err);
 }
@@ -822,6 +917,7 @@ bool ResolveToHost(std::string_view guest_path, std::string* host_path, int* gue
   bool ok = false;
   try {
     ok = files::Resolve(guest_path, &resolved, &error);
+    if (ok && files::MarkerLinksEnabled()) ok = files::FollowFinalMarkerLink(&resolved, &error);
     if (ok && resolved.kind != files::NodeKind::kHost) {
       ok = false;
       error = guest::kENOENT;
@@ -843,6 +939,13 @@ bool ResolveToHost(std::string_view guest_path, std::string* host_path, int* gue
 std::uint64_t OverlayLookupCount() noexcept {
   return files::g_overlay_lookups.load(std::memory_order_relaxed);
 }
+
+void SetMarkerLinks(MarkerLinks mode) noexcept {
+  files::g_marker_links.store(static_cast<std::uint8_t>(mode), std::memory_order_release);
+  files::NoteLinkChange();
+}
+
+void SetUnixModes(bool enabled) noexcept { files::g_unix_modes.store(enabled, std::memory_order_release); }
 
 std::string HostToGuest(std::string_view host_path) {
   const std::wstring plain = files::StripLongPrefix(files::Utf8ToWide(host_path));

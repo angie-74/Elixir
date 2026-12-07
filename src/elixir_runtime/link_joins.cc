@@ -140,6 +140,17 @@ void ResetLinkJoinsForTest() {
   DropWaiting(state);
 }
 
+bool TakeWaitingLinkJoin(mr::RobloxExperienceLaunchRequest* request) {
+  LinkJoins& state = State();
+  std::lock_guard<std::mutex> lock(state.mutex);
+  if (state.waiting.empty()) return false;
+  *request = std::move(state.waiting.front());
+  state.waiting.pop_front();
+  return true;
+}
+
+void WipeLinkJoin(mr::RobloxExperienceLaunchRequest* request) { WipeRequest(request); }
+
 #else
 
 int SubmitLinkJoin(std::string_view) { return ELIXIR_LAUNCH_UNAVAILABLE; }
@@ -147,6 +158,8 @@ void AttachLinkJoinBroker(std::shared_ptr<mocktail::runtime::ExternalLaunchBroke
 void DetachLinkJoinBroker() {}
 std::size_t RefuseLinkJoins() { return 0; }
 void ResetLinkJoinsForTest() {}
+bool TakeWaitingLinkJoin(mocktail::runtime::RobloxExperienceLaunchRequest*) { return false; }
+void WipeLinkJoin(mocktail::runtime::RobloxExperienceLaunchRequest*) {}
 
 #endif
 

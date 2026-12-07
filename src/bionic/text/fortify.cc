@@ -55,9 +55,7 @@ constexpr g_size kSsizeMax = static_cast<g_size>(INT64_MAX);
   va_end(args);
   elixir::bionic::HostLog(kAndroidLogFatal, "libc", message);
   elixir::bionic::HostLogFlush();
-  RaiseFailFastException(nullptr, nullptr, 0);
-  TerminateProcess(GetCurrentProcess(), 134);
-  __builtin_unreachable();
+  elixir::bionic::HostFailFast(134);
 }
 
 void CheckCount(const char* fn, const char* identifier, g_size value) noexcept {

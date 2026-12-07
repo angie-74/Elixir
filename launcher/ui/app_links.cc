@@ -4,6 +4,7 @@
 
 #include <algorithm>
 
+#include "core/asset_put_back.h"
 #include "core/instances.h"
 #include "core/process.h"
 #include "core/roblox_links.h"
@@ -76,15 +77,30 @@ void App::OnLinkRequest(std::string launch_request) {
       ShowOverlay(std::move(overlay));
       return;
     }
+    if (config_.platform == kPlatformMac) {
+      RestartForPendingJoin();
+      return;
+    }
     SendPendingJoin();
     return;
   }
   Play();
 }
 
+void App::RestartForPendingJoin() {
+  if (!pending_join_ || !runtime_.running) return;
+  join_after_restart_ = std::move(pending_join_);
+  pending_join_.reset();
+  StopRuntime();
+}
+
 bool App::OnLinkOverlayAction(const std::wstring& id) {
   if (id != L"join.confirm") return false;
-  SendPendingJoin();
+  if (config_.platform == kPlatformMac) {
+    RestartForPendingJoin();
+  } else {
+    SendPendingJoin();
+  }
   CloseOverlay();
   return true;
 }
@@ -142,6 +158,10 @@ int App::FreeWindowNumber() {
 
 void App::RefreshInstanceAccounts() {
   instance_accounts_.clear();
+  if (config_.platform == kPlatformMac) {
+    if (account_picker_.open()) account_picker_.Close();
+    return;
+  }
   for (SavedAccount& account : ListSavedAccounts(paths_.accounts_dir)) {
     const AccountUse use = QueryAccountUse(account.id);
     instance_accounts_.push_back(InstanceAccountRow{std::move(account), use});
@@ -208,7 +228,7 @@ void App::ChooseInstanceAccount() {
 }
 
 bool App::PlayAccountChoice(int* focus) {
-  if (runtime_.running || !PathIsFile(paths_.runtime_exe) || !config_.installed.present() || switching_) return false;
+  if (runtime_.running || !PathIsFile(paths_.runtime_exe) || !RobloxReady() || switching_) return false;
   RefreshInstanceAccounts();
   const int count = static_cast<int>(instance_accounts_.size());
   const std::wstring current = SignedInAccountId(paths_.data_root);
@@ -402,8 +422,7 @@ void App::OpenAnotherWindow(InstanceAccount account) {
     std::wstring error;
     const bool prepared = PrepareInstance(config, paths, number, &error, account);
     if (prepared) {
-      const LauncherPaths window = InstancePaths(paths, number);
-      if (AssetRulesNeedApplying(paths, window)) ApplyAssetRules(paths, window);
+      PutBackReplacedAssets(InstancePaths(paths, number));
     }
     return [this, config, paths, number, prepared, error] {
       opening_window_ = false;

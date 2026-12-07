@@ -114,6 +114,20 @@ struct InstalledApp {
   bool present() const { return !package.empty(); }
 };
 
+inline constexpr char kPlatformAndroid[] = "android";
+inline constexpr char kPlatformMac[] = "mac";
+
+std::string PlatformOrDefault(std::string_view platform);
+
+struct MacInstalled {
+  std::string version;
+  std::string upload;
+  std::string install_dir;
+  std::string engine;
+  std::string installed_at;
+  bool present() const { return !upload.empty() && !install_dir.empty(); }
+};
+
 struct RobloxSourceSettings {
   bool auto_update = true;
   bool check_for_new_version = true;
@@ -133,6 +147,8 @@ struct LauncherConfig {
   WindowSettings windows;
   RobloxSourceSettings roblox;
   InstalledApp installed;
+  std::string platform = kPlatformAndroid;
+  MacInstalled mac;
   std::string last_page = "home";
   std::string language = "auto";
 };

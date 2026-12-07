@@ -22,7 +22,6 @@
 #include "core/util.h"
 #include "core/i18n.h"
 #include "elixir_runtime/host_main.h"
-#include "elixir_runtime/signed_in_assets.h"
 #include "platform/windows/app_user_model_id.h"
 #include "ui/app.h"
 #if defined(ELIXIR_HAS_WEBVIEW)
@@ -448,20 +447,6 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int show_command) {
   CleanupAfterUpdate(options.paths.exe_dir);
   if (!PathsEqual(options.paths.exe_dir, options.paths.data_root)) CleanupAfterUpdate(options.paths.data_root);
 
-  options.asset_fetch = [auth = JoinPath(options.paths.data_root, L"auth")](std::uint64_t asset, std::uint64_t place,
-                                                                             bool texture_pack) {
-    elixir::runtime::SignedInAssetRequest request;
-    request.asset = asset;
-    request.place = place;
-    request.texture_pack = texture_pack;
-    elixir::runtime::SignedInAsset answer = elixir::runtime::FetchSignedInAsset(auth, request);
-    AssetFetchResult result;
-    result.signed_in = answer.signed_in;
-    result.status = answer.status;
-    result.body = std::move(answer.body);
-    result.detail = std::move(answer.detail);
-    return result;
-  };
   int exit_code = 0;
   {
     ui::App app(options);

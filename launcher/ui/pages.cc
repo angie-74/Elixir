@@ -576,6 +576,16 @@ float App::BuildPage(Ui& ui, float x, float y, float width) {
 
 float App::BuildInstall(Ui& ui, float x, float y, float width) {
   y = PageHeader(ui, x, y, width, T(L"Installation"), L"");
+  D2D1_RECT_F platform_button{};
+  bool platform_open = false;
+  const bool offered = MacOffered();
+  if (offered) y = BuildPlatformChoice(ui, x, y, width, &platform_button, &platform_open);
+  y = config_.platform == kPlatformMac ? BuildMacInstall(ui, x, y, width) : BuildAndroidInstall(ui, x, y, width);
+  if (offered && platform_open) BuildPlatformMenu(ui, platform_button);
+  return y;
+}
+
+float App::BuildAndroidInstall(Ui& ui, float x, float y, float width) {
   const bool available = apk_.configured && apk_.found;
   const bool working =
       install_.stage == InstallFlow::Stage::kValidating || install_.stage == InstallFlow::Stage::kInstalling;
@@ -725,7 +735,8 @@ float App::BuildSettings(Ui& ui, float x, float y, float width) {
   BeginOptions();
   float cy = y;
   const float slider_value_width = std::max(56.0f, std::ceil(ui.TextWidth(T(L"Off"), TextStyle::kBody)) + 12.0f);
-  {
+  const bool android_client = config_.platform != kPlatformMac;
+  if (android_client) {
     double resolution = config_.graphics.resolution_scale;
     cy = SettingRow(ui, cx, cy, cw, T(L"Resolution scale"),
                     T(L"Lower values give more FPS in games. Menus stay sharp."),
@@ -736,7 +747,7 @@ float App::BuildSettings(Ui& ui, float x, float y, float width) {
       SaveConfig();
     }
   }
-  {
+  if (android_client) {
     double stretch = config_.graphics.stretch;
     cy = SettingRow(ui, cx, cy, cw, T(L"Stretch"),
                     T(L"Renders games narrower and stretches them to fill the window."), 300.0f, 32.0f, &control,
@@ -887,12 +898,14 @@ float App::BuildSettings(Ui& ui, float x, float y, float width) {
     }
     return ui.EndCard(card, row_y - 6.0f);
   };
-  y = audio_device_card(y, L"settings.audio", T(L"Output device"), T(L"Where Roblox plays sound."), 9001, audio_devices_,
-                        audio_error_, config_.audio.output_device_id, config_.audio.output_device_name, false) +
+  y = audio_device_card(y, L"settings.audio", T(L"Output device"), T(L"Where Roblox plays sound."), 9001,
+                        audio_devices_, audio_error_, config_.audio.output_device_id,
+                        config_.audio.output_device_name, false) +
       8.0f;
-  y = audio_device_card(y, L"settings.audio.input", T(L"Input device"), T(L"Microphone for Roblox voice chat on next launch."),
-                        9002, audio_input_devices_, audio_input_error_, config_.audio.input_device_id,
-                        config_.audio.input_device_name, true) + 24.0f;
+  y = audio_device_card(y, L"settings.audio.input", T(L"Input device"),
+                        T(L"Microphone for Roblox voice chat on next launch."), 9002, audio_input_devices_,
+                        audio_input_error_, config_.audio.input_device_id, config_.audio.input_device_name, true) +
+      24.0f;
 
   y = SectionTitle(ui, x, y, width, T(L"Storage"));
   int card = ui.BeginCard(x, y, width);

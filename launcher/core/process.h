@@ -42,7 +42,8 @@ bool IsAnsiSafe(std::wstring_view text);
 CaptureResult ExtractWithSystemTar(const std::wstring& archive, const std::wstring& destination,
                                    const std::atomic<bool>* cancel, DWORD timeout_ms);
 
-std::vector<std::wstring> BuildRuntimeArguments(const LauncherConfig& config, const LauncherPaths& paths);
+std::vector<std::wstring> BuildRuntimeArguments(const LauncherConfig& config, const LauncherPaths& paths,
+                                                const LauncherPaths* shared = nullptr);
 std::vector<std::wstring> RuntimeCommand(const LauncherPaths& paths, std::vector<std::wstring> arguments);
 
 struct RuntimeLaunch {
@@ -56,7 +57,7 @@ struct RuntimeLaunch {
   std::wstring error;
 };
 
-RuntimeLaunch LaunchRuntime(const LauncherConfig& config, const LauncherPaths& paths);
+RuntimeLaunch LaunchRuntime(const LauncherConfig& config, const LauncherPaths& paths, bool join_follows = false);
 
 RuntimeLaunch LaunchInstance(const LauncherConfig& config, const LauncherPaths& paths, int instance);
 

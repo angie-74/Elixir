@@ -69,6 +69,7 @@ add_library(elixir_platform_windows STATIC
   src/platform/windows/guest_unwind_barrier.cc
   src/platform/windows/raw_syscall_scan.cc
   src/platform/windows/raw_syscall_trap.cc
+  src/platform/windows/unix_mode.cc
 )
 elixir_target(elixir_platform_windows)
 target_link_libraries(elixir_platform_windows PUBLIC elixir_abi bcrypt dbghelp)
@@ -170,7 +171,7 @@ if(TARGET elixir_bionic_net)
 endif()
 
 add_library(elixir_bionic STATIC src/bionic/export_table.cc src/bionic/guest_ext.cc
-  src/bionic/dns_config_windows.cc src/bionic/raw_syscalls.cc)
+  src/bionic/dns_config_windows.cc src/bionic/raw_syscalls.cc src/bionic/guest_program.cc)
 target_compile_definitions(elixir_bionic PUBLIC ELIXIR_BIONIC_GUEST_EXT_LINKED=1)
 elixir_target(elixir_bionic)
 target_link_libraries(elixir_bionic PUBLIC
@@ -192,6 +193,12 @@ if(BUILD_TESTING)
     ELIXIR_GUEST_RUNTIME_DIR="${ELIXIR_GUEST_RUNTIME_DIR}")
   add_test(NAME elixir_guest_suite COMMAND elixir_guest_suite_test)
 
+  add_executable(elixir_guest_run tests/windows/guest_run.cc)
+  elixir_target(elixir_guest_run)
+  target_link_libraries(elixir_guest_run PRIVATE elixir_bionic)
+  target_compile_definitions(elixir_guest_run PRIVATE
+    ELIXIR_GUEST_RUNTIME_DIR="${ELIXIR_GUEST_RUNTIME_DIR}")
+
   elixir_gtest(elixir_dns_config_test tests/windows/dns_config_test.cc)
   target_link_libraries(elixir_dns_config_test PRIVATE elixir_bionic)
 
@@ -212,3 +219,4 @@ include(${CMAKE_SOURCE_DIR}/cmake/ElixirWindowInput.cmake)
 include(${CMAKE_SOURCE_DIR}/cmake/ElixirWebView.cmake)
 include(${CMAKE_SOURCE_DIR}/cmake/ElixirAudio.cmake)
 include(${CMAKE_SOURCE_DIR}/cmake/ElixirAndroid.cmake)
+include(${CMAKE_SOURCE_DIR}/cmake/ElixirMac.cmake)

@@ -16,6 +16,9 @@ inline constexpr char kAndroidSurfaceExtension[] = "VK_KHR_android_surface";
 inline constexpr std::uint32_t kAndroidSurfaceSpecVersion = 6;
 
 bool IsHiddenExtension(std::string_view name);
+void ShowHostSurfaceExtension(bool show) noexcept;
+void SetClassicDrawingOnly(bool classic) noexcept;
+bool ClassicDrawingOnly() noexcept;
 
 std::vector<VkExtensionProperties> GuestInstanceExtensions(
     const std::vector<VkExtensionProperties>& host, bool layer_query);

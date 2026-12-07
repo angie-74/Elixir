@@ -18,6 +18,7 @@
 #include <thread>
 
 #include "core/json.h"
+#include "core/mac_client.h"
 #include "core/mods.h"
 #include "core/util.h"
 #include "core/i18n.h"
@@ -264,14 +265,22 @@ std::vector<std::wstring> RuntimeCommand(const LauncherPaths& paths, std::vector
   return arguments;
 }
 
-std::vector<std::wstring> BuildRuntimeArguments(const LauncherConfig& config, const LauncherPaths& paths) {
+std::vector<std::wstring> BuildRuntimeArguments(const LauncherConfig& config, const LauncherPaths& paths,
+                                                const LauncherPaths* shared) {
   const auto on_off = [](bool value) { return std::wstring(value ? L"on" : L"off"); };
   wchar_t scale[32];
   std::swprintf(scale, 32, L"%.2f", ResolutionScaleOrDefault(config.graphics.resolution_scale));
   wchar_t stretch[32];
   std::swprintf(stretch, 32, L"%.2f", StretchOrDefault(config.graphics.stretch));
   std::vector<std::wstring> args;
-  if (config.installed.present()) {
+  if (config.platform == kPlatformMac) {
+    const MacPaths mac = MacPathsOf(shared != nullptr ? *shared : paths);
+    args.insert(args.end(), {L"--platform", L"mac", L"--mac-root", mac.root});
+    if (config.mac.present()) {
+      args.insert(args.end(), {L"--app-dir", Utf8ToWide(config.mac.install_dir), L"--mac-engine",
+                               MacEnginePath(mac, config.mac.engine)});
+    }
+  } else if (config.installed.present()) {
     args.insert(args.end(), {L"--package", Utf8ToWide(config.installed.package), L"--version-code",
                              std::to_wstring(config.installed.version_code), L"--app-dir",
                              Utf8ToWide(config.installed.install_dir)});
@@ -552,15 +561,17 @@ RuntimeLaunch StartRuntime(const LauncherConfig& config, const LauncherPaths& pa
 
 }
 
-RuntimeLaunch LaunchRuntime(const LauncherConfig& config, const LauncherPaths& paths) {
-  return StartRuntime(config, paths, BuildRuntimeArguments(config, paths), true);
+RuntimeLaunch LaunchRuntime(const LauncherConfig& config, const LauncherPaths& paths, bool join_follows) {
+  std::vector<std::wstring> arguments = BuildRuntimeArguments(config, paths);
+  if (join_follows && config.platform == kPlatformMac) arguments.push_back(L"--expect-join");
+  return StartRuntime(config, paths, std::move(arguments), true);
 }
 
 RuntimeLaunch LaunchInstance(const LauncherConfig& config, const LauncherPaths& paths, int instance) {
   LauncherConfig extra = config;
   extra.integrations.discord_rich_presence = false;
   const LauncherPaths instance_paths = InstancePaths(paths, instance);
-  std::vector<std::wstring> arguments = BuildRuntimeArguments(extra, instance_paths);
+  std::vector<std::wstring> arguments = BuildRuntimeArguments(extra, instance_paths, &paths);
   arguments.insert(arguments.end(), {L"--instance", std::to_wstring(instance)});
   return StartRuntime(extra, instance_paths, std::move(arguments), false);
 }

@@ -2,6 +2,7 @@
 // Licensed under the Apache License, Version 2.0
 #include <windows.h>
 
+#include <atomic>
 #include <cstdio>
 #include <cstring>
 #include <iterator>
@@ -146,9 +147,7 @@ ELIXIR_BIONIC_FN(void, __stack_chk_fail)() noexcept {
   HostLog(kLogFatal, "libc", "stack corruption detected (-fstack-protector)");
   SetAbortMessage("stack corruption detected (-fstack-protector)");
   HostLogFlush();
-  RaiseFailFastException(nullptr, nullptr, 0);
-  TerminateProcess(GetCurrentProcess(), 128 + guest::kSIGABRT);
-  for (;;) Sleep(INFINITE);
+  HostFailFast(128 + guest::kSIGABRT);
 }
 
 ELIXIR_BIONIC_FN(void, android_set_abort_message)(const char* message) noexcept { SetAbortMessage(message); }
@@ -214,6 +213,8 @@ ELIXIR_BIONIC_FN(int, at_quick_exit)(abi::SysvFn<void()> function) noexcept {
 
 namespace {
 
+std::atomic<bool> g_process_ending{false};
+
 void NoteOwnEnding(const char* function, int status, void* caller) noexcept {
   char where[192];
   DescribeCode(reinterpret_cast<std::uintptr_t>(caller), where, sizeof(where));
@@ -253,6 +254,7 @@ ELIXIR_BIONIC_FN(void, quick_exit)(int status) noexcept {
     EnterCriticalSection(&state.lock);
   }
   LeaveCriticalSection(&state.lock);
+  g_process_ending.store(true, std::memory_order_release);
   EndAtOnce(status);
 }
 
@@ -272,6 +274,7 @@ ELIXIR_BIONIC_FN(void, exit)(int status) noexcept {
     hook();
   }
   HostLogFlush();
+  g_process_ending.store(true, std::memory_order_release);
   ExitProcess(static_cast<UINT>(status) & 0xff);
 }
 
@@ -337,6 +340,8 @@ std::string GuestAuxiliaryVector() {
   }
   return std::string(reinterpret_cast<const char*>(entries), sizeof(entries));
 }
+
+bool ProcessIsEnding() noexcept { return g_process_ending.load(std::memory_order_acquire); }
 
 void AddExitHook(ExitHook hook) noexcept {
   if (hook == nullptr) return;

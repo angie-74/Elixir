@@ -85,6 +85,10 @@
 #include <linux/magic.h>
 #endif
 
+#include <atomic>
+
+std::atomic<void (*)(void*)> g_elixir_before_constructors{nullptr};
+
 static std::unordered_map<void*, size_t> g_dso_handle_counters;
 
 static bool g_anonymous_namespace_set = false;
@@ -2330,6 +2334,7 @@ void* do_dlopen(const char* name, int flags,
     LD_LOG(kLogDlopen,
            "... dlopen calling constructors: realpath=\"%s\", soname=\"%s\", handle=%p",
            si->get_realpath(), si->get_soname(), handle);
+    if (void (*observer)(void*) = g_elixir_before_constructors.load(std::memory_order_acquire)) observer(handle);
     si->call_constructors();
     if(extinfo && extinfo->flags & ANDROID_DLEXT_MCPELAUNCHER_HOOKS) {
       for(auto&& sym : si->symbols) {
@@ -3614,6 +3619,9 @@ bool soinfo::link_image(const SymbolLookupList& lookup_list, soinfo* local_group
     }
   }
 
+#if defined(_WIN32)
+  elixir_refresh_soinfo_tls(this);
+#endif
   ++g_module_load_counter;
   notify_gdb_of_load(this);
   set_image_linked();

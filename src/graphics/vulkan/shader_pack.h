@@ -25,6 +25,12 @@ std::uint64_t HashShaderCode(const void* code, std::size_t size);
 
 bool ReadShaderPack(std::string_view bytes, std::vector<ShaderPackEntry>* entries);
 
+inline constexpr std::string_view kShaderOriginPrefix = "rosemary-origin:air-";
+
+std::uint64_t HashShaderOrigin(const void* code, std::size_t size);
+bool ReadTranslatedShaderPack(std::string_view bytes, std::vector<ShaderPackEntry>* entries);
+bool ReadShaderOrigin(const std::uint32_t* words, std::size_t count, std::uint64_t* origin);
+
 bool ReadWholeFile(const std::wstring& path, std::size_t limit, std::string* bytes);
 
 struct ShaderVarying {
@@ -39,6 +45,7 @@ struct ShaderBlock {
   std::uint32_t set = 0;
   std::uint32_t binding = 0;
   std::vector<std::uint32_t> offsets;
+  bool storage = false;
 };
 
 struct ShaderTexture {
@@ -52,6 +59,7 @@ struct ShaderInterface {
   std::vector<ShaderVarying> outputs;
   std::vector<ShaderBlock> blocks;
   std::vector<ShaderTexture> textures;
+  std::vector<ShaderTexture> samplers;
   bool push_constants = false;
   bool array_textures = false;
 };

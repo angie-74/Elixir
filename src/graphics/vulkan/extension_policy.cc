@@ -3,6 +3,7 @@
 #include "graphics/vulkan/extension_policy.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cstring>
 
 #include "graphics/vulkan/generated/vk_sysv_thunks.h"
@@ -12,6 +13,9 @@ namespace elixir::vulkan {
 namespace {
 
 namespace gen = generated;
+
+std::atomic<bool> g_show_host_surface{false};
+std::atomic<bool> g_classic_drawing{false};
 
 bool HostHas(const std::vector<VkExtensionProperties>& host, const char* name) {
   return std::any_of(host.begin(), host.end(), [&](const VkExtensionProperties& e) {
@@ -25,8 +29,19 @@ void AppendUnique(std::vector<std::string>* names, std::string_view name) {
 
 }
 
+void ShowHostSurfaceExtension(bool show) noexcept { g_show_host_surface.store(show, std::memory_order_release); }
+
+void SetClassicDrawingOnly(bool classic) noexcept { g_classic_drawing.store(classic, std::memory_order_release); }
+
+bool ClassicDrawingOnly() noexcept { return g_classic_drawing.load(std::memory_order_acquire); }
+
 bool IsHiddenExtension(std::string_view name) {
   if (name == VK_LUNARG_DIRECT_DRIVER_LOADING_EXTENSION_NAME) return true;
+  if (ClassicDrawingOnly() &&
+      (name == VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME || name == VK_KHR_DYNAMIC_RENDERING_EXTENSION_NAME)) {
+    return true;
+  }
+  if (name == VK_KHR_WIN32_SURFACE_EXTENSION_NAME && g_show_host_surface.load(std::memory_order_acquire)) return false;
   return !gen::IsGuestExtension(name);
 }
 

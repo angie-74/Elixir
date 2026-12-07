@@ -128,6 +128,8 @@ struct HostFileInfo {
   std::int64_t access_time = 0;
   std::int64_t write_time = 0;
   std::int64_t change_time = 0;
+  std::uint32_t stored_mode = 0;
+  bool has_stored_mode = false;
 };
 bool QueryHandleInfo(HANDLE handle, HostFileInfo* info) noexcept;
 bool IsSymlinkTag(DWORD tag) noexcept;
@@ -195,6 +197,29 @@ bool FollowSynthetic(Resolved* r, SynthNode* node, int* err, std::string* origin
 
 int DeleteHostPath(const std::wstring& host, bool directory);
 bool ReadHostLink(const std::wstring& host, std::string* target, int* err);
+
+inline constexpr DWORD kMarkerLinkTag = 0xA000001DUL;
+inline constexpr int kMaxLinkHops = 40;
+vfs::MarkerLinks MarkerLinksMode() noexcept;
+inline bool MarkerLinksEnabled() noexcept { return MarkerLinksMode() != vfs::MarkerLinks::kOff; }
+void NoteLinkChange() noexcept;
+bool ReadMarkerLink(const std::wstring& host, std::string* target);
+bool FollowFinalMarkerLink(Resolved* r, int* err);
+
+enum class StoredType : std::uint8_t { kFromHandle, kFile, kDirectory };
+bool UnixModesEnabled() noexcept;
+bool ReadStoredMode(HANDLE handle, std::uint32_t* mode) noexcept;
+bool ReadStoredModeByName(const std::wstring& host, std::uint32_t* mode) noexcept;
+bool WriteStoredMode(HANDLE handle, std::uint32_t mode, StoredType type) noexcept;
+
+abi::g_ssize XattrGetPath(const char* path, bool follow, const char* name, void* value, abi::g_size size);
+abi::g_ssize XattrGetFd(int fd, const char* name, void* value, abi::g_size size);
+int XattrSetPath(const char* path, bool follow, const char* name, const void* value, abi::g_size size, int flags);
+int XattrSetFd(int fd, const char* name, const void* value, abi::g_size size, int flags);
+abi::g_ssize XattrListPath(const char* path, bool follow, char* list, abi::g_size size);
+abi::g_ssize XattrListFd(int fd, char* list, abi::g_size size);
+int XattrRemovePath(const char* path, bool follow, const char* name);
+int XattrRemoveFd(int fd, const char* name);
 
 int OpenAt(int dirfd, const char* path, int flags, std::uint32_t mode);
 

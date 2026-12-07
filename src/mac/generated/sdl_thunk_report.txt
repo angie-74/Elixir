@@ -1,0 +1,116 @@
+SDL 3.4.22: 1159 functions passed on, 19 written by hand, 92 left out
+
+Written by hand (src/mac/sdl_bridge.cc):
+  SDL_AddEventWatch
+  SDL_AttachVirtualJoystick
+  SDL_GL_LoadLibrary
+  SDL_GetTLS
+  SDL_OpenAudioDevice
+  SDL_OpenAudioDeviceStream
+  SDL_OpenURL
+  SDL_PutAudioStreamDataNoCopy
+  SDL_RemoveEventWatch
+  SDL_RunOnMainThread
+  SDL_SetAudioStreamGetCallback
+  SDL_SetAudioStreamPutCallback
+  SDL_SetTLS
+  SDL_SetTrayEntryCallback
+  SDL_SetWindowHitTest
+  SDL_ShowOpenFileDialog
+  SDL_ShowOpenFolderDialog
+  SDL_ShowSaveFileDialog
+  SDL_Vulkan_LoadLibrary
+
+Left out:
+  SDL_AddHintCallback: callback SDL_HintCallback
+  SDL_AddTimer: callback SDL_TimerCallback
+  SDL_AddTimerNS: callback SDL_NSTimerCallback
+  SDL_CreateThreadRuntime: callback SDL_ThreadFunction
+  SDL_CreateThreadWithPropertiesRuntime: function pointer
+  SDL_EGL_GetProcAddress: returns functions of the host's EGL, which a Linux program cannot call
+  SDL_EGL_SetAttributeCallbacks: callback SDL_EGLAttribArrayCallback, SDL_EGLIntArrayCallback
+  SDL_EnterAppMainCallbacks: callback SDL_AppEvent_func, SDL_AppInit_func, SDL_AppIterate_func, SDL_AppQuit_func
+  SDL_EnumerateDirectory: callback SDL_EnumerateDirectoryCallback
+  SDL_EnumerateProperties: callback SDL_EnumeratePropertiesCallback
+  SDL_EnumerateStorageDirectory: callback SDL_EnumerateDirectoryCallback
+  SDL_FilterEvents: callback SDL_EventFilter
+  SDL_GL_GetProcAddress: returns functions of Windows' OpenGL, which a Linux program cannot call
+  SDL_GetAssertionHandler: callback SDL_AssertionHandler
+  SDL_GetDefaultAssertionHandler: callback SDL_AssertionHandler
+  SDL_GetDefaultLogOutputFunction: callback SDL_LogOutputFunction
+  SDL_GetEventFilter: callback SDL_EventFilter
+  SDL_GetGDKDefaultUser: Windows only
+  SDL_GetGDKTaskQueue: Windows only
+  SDL_GetLogOutputFunction: callback SDL_LogOutputFunction
+  SDL_GetMemoryFunctions: callback SDL_calloc_func, SDL_free_func, SDL_malloc_func, SDL_realloc_func
+  SDL_GetOriginalMemoryFunctions: callback SDL_calloc_func, SDL_free_func, SDL_malloc_func, SDL_realloc_func
+  SDL_IOprintf: variable arguments
+  SDL_IOvprintf: variable argument list
+  SDL_LoadFunction: returns a function of a Windows library
+  SDL_LoadObject: loads a Windows library
+  SDL_Log: variable arguments
+  SDL_LogCritical: variable arguments
+  SDL_LogDebug: variable arguments
+  SDL_LogError: variable arguments
+  SDL_LogInfo: variable arguments
+  SDL_LogMessage: variable arguments
+  SDL_LogMessageV: variable argument list
+  SDL_LogTrace: variable arguments
+  SDL_LogVerbose: variable arguments
+  SDL_LogWarn: variable arguments
+  SDL_OpenIO: structure of callbacks SDL_IOStreamInterface
+  SDL_OpenStorage: structure of callbacks SDL_StorageInterface
+  SDL_RemoveHintCallback: callback SDL_HintCallback
+  SDL_RenderDebugTextFormat: variable arguments
+  SDL_RequestAndroidPermission: callback SDL_RequestAndroidPermissionCallback
+  SDL_RunApp: callback SDL_main_func
+  SDL_SetAssertionHandler: callback SDL_AssertionHandler
+  SDL_SetAudioPostmixCallback: callback SDL_AudioPostmixCallback
+  SDL_SetClipboardData: callback SDL_ClipboardCleanupCallback, SDL_ClipboardDataCallback
+  SDL_SetError: variable arguments
+  SDL_SetErrorV: variable argument list
+  SDL_SetEventFilter: callback SDL_EventFilter
+  SDL_SetLogOutputFunction: callback SDL_LogOutputFunction
+  SDL_SetMemoryFunctions: callback SDL_calloc_func, SDL_free_func, SDL_malloc_func, SDL_realloc_func
+  SDL_SetPointerPropertyWithCleanup: callback SDL_CleanupPropertyCallback
+  SDL_SetRelativeMouseTransform: callback SDL_MouseMotionTransformCallback
+  SDL_SetWindowsMessageHook: callback SDL_WindowsMessageHook
+  SDL_SetX11EventHook: callback SDL_X11EventHook
+  SDL_SetiOSAnimationCallback: callback SDL_iOSAnimationCallback
+  SDL_ShowFileDialogWithProperties: callback SDL_DialogFileCallback
+  SDL_Vulkan_GetVkGetInstanceProcAddr: returns a function of Windows' Vulkan loader
+  SDL_asprintf: variable arguments
+  SDL_bsearch: callback SDL_CompareCallback
+  SDL_bsearch_r: callback SDL_CompareCallback_r
+  SDL_hid_get_indexed_string: wchar_t has another size
+  SDL_hid_get_manufacturer_string: wchar_t has another size
+  SDL_hid_get_product_string: wchar_t has another size
+  SDL_hid_get_serial_number_string: wchar_t has another size
+  SDL_hid_open: wchar_t has another size
+  SDL_lround: long has another size
+  SDL_lroundf: long has another size
+  SDL_ltoa: long has another size
+  SDL_qsort: callback SDL_CompareCallback
+  SDL_qsort_r: callback SDL_CompareCallback_r
+  SDL_snprintf: variable arguments
+  SDL_sscanf: variable arguments
+  SDL_strtol: long has another size
+  SDL_strtoul: long has another size
+  SDL_swprintf: wchar_t has another size
+  SDL_ultoa: long has another size
+  SDL_vasprintf: variable argument list
+  SDL_vsnprintf: variable argument list
+  SDL_vsscanf: variable argument list
+  SDL_vswprintf: variable argument list
+  SDL_wcscasecmp: wchar_t has another size
+  SDL_wcscmp: wchar_t has another size
+  SDL_wcsdup: wchar_t has another size
+  SDL_wcslcat: wchar_t has another size
+  SDL_wcslcpy: wchar_t has another size
+  SDL_wcslen: wchar_t has another size
+  SDL_wcsncasecmp: wchar_t has another size
+  SDL_wcsncmp: wchar_t has another size
+  SDL_wcsnlen: wchar_t has another size
+  SDL_wcsnstr: wchar_t has another size
+  SDL_wcsstr: wchar_t has another size
+  SDL_wcstol: wchar_t has another size

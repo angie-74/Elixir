@@ -1601,6 +1601,17 @@ ELIXIR_SYSV VkResult elixir_vk_intercept_vkGetMemoryAndroidHardwareBufferANDROID
   return VK_ERROR_UNKNOWN;
 }
 
+static void HideNewerDrawing(VkPhysicalDeviceFeatures2* features) {
+  if (!vk::ClassicDrawingOnly()) return;
+  for (auto* next = static_cast<VkBaseOutStructure*>(features->pNext); next != nullptr; next = next->pNext) {
+    if (next->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES) {
+      reinterpret_cast<VkPhysicalDeviceVulkan13Features*>(next)->dynamicRendering = VK_FALSE;
+    } else if (next->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DYNAMIC_RENDERING_FEATURES) {
+      reinterpret_cast<VkPhysicalDeviceDynamicRenderingFeatures*>(next)->dynamicRendering = VK_FALSE;
+    }
+  }
+}
+
 ELIXIR_SYSV void elixir_vk_intercept_vkGetPhysicalDeviceFeatures(VkPhysicalDevice physicalDevice,
                                                                  VkPhysicalDeviceFeatures* pFeatures) {
   const auto host = ELIXIR_VK_HOST(vkGetPhysicalDeviceFeatures);
@@ -1616,6 +1627,7 @@ ELIXIR_SYSV void elixir_vk_intercept_vkGetPhysicalDeviceFeatures2(VkPhysicalDevi
   if (host == nullptr || pFeatures == nullptr) return;
   host(physicalDevice, pFeatures);
   if (vk::Etc2Advertised(physicalDevice)) pFeatures->features.textureCompressionETC2 = VK_TRUE;
+  HideNewerDrawing(pFeatures);
 }
 
 ELIXIR_SYSV void elixir_vk_intercept_vkGetPhysicalDeviceFeatures2KHR(VkPhysicalDevice physicalDevice,
@@ -1625,6 +1637,7 @@ ELIXIR_SYSV void elixir_vk_intercept_vkGetPhysicalDeviceFeatures2KHR(VkPhysicalD
   if (host == nullptr || pFeatures == nullptr) return;
   host(physicalDevice, pFeatures);
   if (vk::Etc2Advertised(physicalDevice)) pFeatures->features.textureCompressionETC2 = VK_TRUE;
+  HideNewerDrawing(pFeatures);
 }
 
 ELIXIR_SYSV void elixir_vk_intercept_vkGetPhysicalDeviceFormatProperties(VkPhysicalDevice physicalDevice,

@@ -26,6 +26,7 @@
 #include "graphics/vulkan/post_chain.h"
 #include "graphics/vulkan/present_scaling.h"
 #include "graphics/vulkan/shader_pack.h"
+#include "graphics/vulkan/shader_retarget.h"
 #include "graphics/vulkan/sky_maps.h"
 #include "graphics/vulkan/weather.h"
 #include "graphics/vulkan/window_size_pass.h"
@@ -145,6 +146,8 @@ struct SetShape {
   bool known = false;
   bool one_picture = false;
   VkShaderStageFlags picture_stages = 0;
+  bool one_sampler = false;
+  VkShaderStageFlags sampler_stages = 0;
 };
 
 struct LayoutInfo {
@@ -308,6 +311,8 @@ struct SkyPipeline {
   VkPipelineLayout layout = VK_NULL_HANDLE;
   VkDescriptorSet pictures = VK_NULL_HANDLE;
   VkShaderStageFlags picture_stages = 0;
+  VkDescriptorSet samplers = VK_NULL_HANDLE;
+  VkShaderStageFlags sampler_stages = 0;
   std::string label;
   bool scene_values = false;
   bool drawn = false;
@@ -353,6 +358,7 @@ struct DeviceInfo {
   VkSampler sampler = VK_NULL_HANDLE;
   VkDescriptorPool pool = VK_NULL_HANDLE;
   std::map<VkShaderStageFlags, OwnSet> sets;
+  std::map<VkShaderStageFlags, OwnSet> sampler_sets;
   VkBuffer staging = VK_NULL_HANDLE;
   VkDeviceMemory staging_memory = VK_NULL_HANDLE;
   VkCommandPool upload_pool = VK_NULL_HANDLE;
@@ -380,6 +386,8 @@ struct Tenure {
   VkShaderStageFlags picture_stages = 0;
   bool scene_values = false;
   bool main_view = false;
+  VkDescriptorSet samplers = VK_NULL_HANDLE;
+  VkShaderStageFlags sampler_stages = 0;
 };
 
 struct TracedImage {
@@ -414,6 +422,8 @@ struct Shaders {
   std::uint32_t map_size = kSkyMapSize;
   std::shared_future<std::shared_ptr<const SkyMaps>> maps;
   std::map<CodeKey, std::string> names;
+  bool translated = false;
+  std::unordered_map<std::uint64_t, std::string> origins;
   std::unordered_map<std::uint64_t, std::string> modules;
   std::unordered_map<std::uint64_t, SetShape> set_layouts;
   std::unordered_map<std::uint64_t, LayoutInfo> layouts;
@@ -479,6 +489,7 @@ struct Shaders {
 };
 
 std::atomic<bool> g_active{false};
+std::atomic<bool> g_translated{false};
 std::atomic<bool> g_clock_wanted{false};
 std::atomic<bool> g_upload_pending{false};
 std::atomic<bool> g_fog_wanted{false};
@@ -494,6 +505,7 @@ std::atomic<bool> g_scene_watch{false};
 std::atomic<bool> g_in_game{true};
 std::atomic<bool> g_values{false};
 std::atomic<std::uint64_t> g_scene_layouts[kSceneLayoutSlots];
+std::atomic<std::uint8_t> g_scene_offsets[kSceneLayoutSlots];
 std::atomic<std::uint64_t> g_twins{0};
 std::atomic<std::uint64_t> g_pending{0};
 std::atomic<std::uint64_t> g_awaiting{0};
@@ -517,22 +529,26 @@ std::uint64_t BloomBit(std::uint64_t key) { return 1ull << ((key * 0x9E3779B97F4
 
 std::size_t SceneLayoutSlot(std::uint64_t key) { return static_cast<std::size_t>((key * 0x9E3779B97F4A7C15ull) >> 54); }
 
-bool IsSceneLayout(std::uint64_t key) {
+bool IsSceneLayout(std::uint64_t key, std::uint32_t* offset_index = nullptr) {
   std::size_t at = SceneLayoutSlot(key);
   for (std::size_t probe = 0; probe < kSceneLayoutSlots; ++probe, at = (at + 1) % kSceneLayoutSlots) {
     const std::uint64_t held = g_scene_layouts[at].load(std::memory_order_acquire);
     if (held == 0) return false;
-    if (held == key) return true;
+    if (held == key) {
+      if (offset_index != nullptr) *offset_index = g_scene_offsets[at].load(std::memory_order_relaxed);
+      return true;
+    }
   }
   return false;
 }
 
-void NameSceneLayout(std::uint64_t key) {
-  if (key <= kSlotLeft || IsSceneLayout(key)) return;
+void NameSceneLayout(std::uint64_t key, std::uint32_t offset_index) {
+  if (key <= kSlotLeft || offset_index > 0xFFu || IsSceneLayout(key)) return;
   std::size_t at = SceneLayoutSlot(key);
   for (std::size_t probe = 0; probe < kSceneLayoutSlots; ++probe, at = (at + 1) % kSceneLayoutSlots) {
     const std::uint64_t held = g_scene_layouts[at].load(std::memory_order_relaxed);
     if (held != 0 && held != kSlotLeft) continue;
+    g_scene_offsets[at].store(static_cast<std::uint8_t>(offset_index), std::memory_order_relaxed);
     g_scene_layouts[at].store(key, std::memory_order_release);
     return;
   }
@@ -598,6 +614,23 @@ bool IsUniformBuffer(VkDescriptorType type) {
   return type == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER || type == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC;
 }
 
+bool Translated() { return g_translated.load(std::memory_order_relaxed); }
+
+std::uint32_t FirstBinding() { return Translated() ? kTranslatedFirstBinding : 0u; }
+
+bool IsBlockBuffer(VkDescriptorType type) {
+  if (!Translated()) return IsUniformBuffer(type);
+  return type == VK_DESCRIPTOR_TYPE_STORAGE_BUFFER || type == VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC;
+}
+
+bool IsMovingBlock(VkDescriptorType type) {
+  return type == (Translated() ? VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC : VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC);
+}
+
+bool IsPicture(VkDescriptorType type) {
+  return type == (Translated() ? VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE : VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER);
+}
+
 VkShaderModule OwnModuleLocked(Shaders& state, VkDevice device, const std::string& name) {
   const auto key = std::make_pair(Key(device), name);
   const auto known = state.own_modules.find(key);
@@ -609,7 +642,17 @@ VkShaderModule OwnModuleLocked(Shaders& state, VkDevice device, const std::strin
     info.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
     info.codeSize = code.bytes;
     info.pCode = code.words;
-    if (ELIXIR_VK_HOST(vkCreateShaderModule)(device, &info, nullptr, &module) != VK_SUCCESS) module = VK_NULL_HANDLE;
+    std::vector<std::uint32_t> moved;
+    std::string why;
+    if (!state.translated) {
+      if (ELIXIR_VK_HOST(vkCreateShaderModule)(device, &info, nullptr, &module) != VK_SUCCESS) module = VK_NULL_HANDLE;
+    } else if (!RetargetOwnShader(code.words, code.bytes / 4, &moved, &why)) {
+      SayOnceLocked(state, "sky: Elixir's own shader " + name + " cannot be given the Mac client's layout: " + why);
+    } else {
+      info.codeSize = moved.size() * sizeof(std::uint32_t);
+      info.pCode = moved.data();
+      if (ELIXIR_VK_HOST(vkCreateShaderModule)(device, &info, nullptr, &module) != VK_SUCCESS) module = VK_NULL_HANDLE;
+    }
   }
   state.own_modules[key] = module;
   return module;
@@ -685,12 +728,15 @@ void ReleaseUploadLocked(VkDevice device, DeviceInfo* info) {
 
 void ReleaseMapsLocked(VkDevice device, DeviceInfo* info) {
   ReleaseUploadLocked(device, info);
-  for (const auto& own : info->sets) {
-    if (own.second.layout != VK_NULL_HANDLE) {
-      ELIXIR_VK_HOST(vkDestroyDescriptorSetLayout)(device, own.second.layout, nullptr);
+  for (const auto* list : {&info->sets, &info->sampler_sets}) {
+    for (const auto& own : *list) {
+      if (own.second.layout != VK_NULL_HANDLE) {
+        ELIXIR_VK_HOST(vkDestroyDescriptorSetLayout)(device, own.second.layout, nullptr);
+      }
     }
   }
   info->sets.clear();
+  info->sampler_sets.clear();
   if (info->pool != VK_NULL_HANDLE) ELIXIR_VK_HOST(vkDestroyDescriptorPool)(device, info->pool, nullptr);
   if (info->sampler != VK_NULL_HANDLE) ELIXIR_VK_HOST(vkDestroySampler)(device, info->sampler, nullptr);
   if (info->view != VK_NULL_HANDLE) ELIXIR_VK_HOST(vkDestroyImageView)(device, info->view, nullptr);
@@ -782,11 +828,13 @@ bool MakeMapsLocked(Shaders& state, VkDevice device, DeviceInfo* info) {
   if (result != VK_SUCCESS) return refuse("a sampler for the sky's pictures", result);
 
   const VkDescriptorPoolSize pool_size{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, kMostOwnSets};
+  const VkDescriptorPoolSize apart[2] = {{VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, kMostOwnSets},
+                                         {VK_DESCRIPTOR_TYPE_SAMPLER, kMostOwnSets}};
   VkDescriptorPoolCreateInfo pool{};
   pool.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
-  pool.maxSets = kMostOwnSets;
-  pool.poolSizeCount = 1;
-  pool.pPoolSizes = &pool_size;
+  pool.maxSets = state.translated ? 2 * kMostOwnSets : kMostOwnSets;
+  pool.poolSizeCount = state.translated ? 2 : 1;
+  pool.pPoolSizes = state.translated ? apart : &pool_size;
   result = ELIXIR_VK_HOST(vkCreateDescriptorPool)(device, &pool, nullptr, &info->pool);
   if (result != VK_SUCCESS) return refuse("a place for the sky's picture sets", result);
 
@@ -841,7 +889,9 @@ VkDescriptorSet OwnSetLocked(VkDevice device, DeviceInfo* info, VkShaderStageFla
   if (known != info->sets.end()) return known->second.set;
   if (info->sets.size() >= kMostOwnSets) return VK_NULL_HANDLE;
   OwnSet own;
-  const VkDescriptorSetLayoutBinding binding{0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, stages, nullptr};
+  const bool translated = Translated();
+  const VkDescriptorType kind = translated ? VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE : VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+  const VkDescriptorSetLayoutBinding binding{FirstBinding(), kind, 1, stages, nullptr};
   VkDescriptorSetLayoutCreateInfo layout{};
   layout.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
   layout.bindingCount = 1;
@@ -858,15 +908,52 @@ VkDescriptorSet OwnSetLocked(VkDevice device, DeviceInfo* info, VkShaderStageFla
     ELIXIR_VK_HOST(vkDestroyDescriptorSetLayout)(device, own.layout, nullptr);
     return VK_NULL_HANDLE;
   }
-  const VkDescriptorImageInfo picture{info->sampler, info->view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+  const VkDescriptorImageInfo picture{translated ? VK_NULL_HANDLE : info->sampler, info->view,
+                                      VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
   VkWriteDescriptorSet write{};
   write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
   write.dstSet = own.set;
+  write.dstBinding = FirstBinding();
   write.descriptorCount = 1;
-  write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+  write.descriptorType = kind;
   write.pImageInfo = &picture;
   ELIXIR_VK_HOST(vkUpdateDescriptorSets)(device, 1, &write, 0, nullptr);
   info->sets[stages] = own;
+  return own.set;
+}
+
+VkDescriptorSet OwnSamplerSetLocked(VkDevice device, DeviceInfo* info, VkShaderStageFlags stages) {
+  const auto known = info->sampler_sets.find(stages);
+  if (known != info->sampler_sets.end()) return known->second.set;
+  if (info->sampler_sets.size() >= kMostOwnSets) return VK_NULL_HANDLE;
+  OwnSet own;
+  const VkDescriptorSetLayoutBinding binding{kTranslatedFragmentBindings, VK_DESCRIPTOR_TYPE_SAMPLER, 1, stages, nullptr};
+  VkDescriptorSetLayoutCreateInfo layout{};
+  layout.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
+  layout.bindingCount = 1;
+  layout.pBindings = &binding;
+  if (ELIXIR_VK_HOST(vkCreateDescriptorSetLayout)(device, &layout, nullptr, &own.layout) != VK_SUCCESS) {
+    return VK_NULL_HANDLE;
+  }
+  VkDescriptorSetAllocateInfo allocate{};
+  allocate.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
+  allocate.descriptorPool = info->pool;
+  allocate.descriptorSetCount = 1;
+  allocate.pSetLayouts = &own.layout;
+  if (ELIXIR_VK_HOST(vkAllocateDescriptorSets)(device, &allocate, &own.set) != VK_SUCCESS || own.set == VK_NULL_HANDLE) {
+    ELIXIR_VK_HOST(vkDestroyDescriptorSetLayout)(device, own.layout, nullptr);
+    return VK_NULL_HANDLE;
+  }
+  const VkDescriptorImageInfo sampler{info->sampler, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_UNDEFINED};
+  VkWriteDescriptorSet write{};
+  write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+  write.dstSet = own.set;
+  write.dstBinding = kTranslatedFragmentBindings;
+  write.descriptorCount = 1;
+  write.descriptorType = VK_DESCRIPTOR_TYPE_SAMPLER;
+  write.pImageInfo = &sampler;
+  ELIXIR_VK_HOST(vkUpdateDescriptorSets)(device, 1, &write, 0, nullptr);
+  info->sampler_sets[stages] = own;
   return own.set;
 }
 
@@ -1291,13 +1378,18 @@ PostDevice* PostDeviceLocked(Shaders& state, VkDevice device) {
 VkPipelineLayout JoinLayoutLocked(Shaders& state, VkDevice device, PostDevice* post, VkPipelineLayout plain,
                                   std::uint32_t* set) {
   const auto layout = state.layouts.find(Key(plain));
-  if (layout == state.layouts.end() || layout->second.set_handles.size() < 2 || layout->second.set_handles.size() > 3) {
+  if (layout == state.layouts.end()) return VK_NULL_HANDLE;
+  std::vector<VkDescriptorSetLayout> sets = layout->second.set_handles;
+  if (state.translated) {
+    const std::vector<SetShape>& shapes = layout->second.shapes;
+    if (sets.size() != 4 || shapes.size() != 4 || !shapes[3].known || !shapes[3].bindings.empty()) return VK_NULL_HANDLE;
+    sets.pop_back();
+  } else if (sets.size() < 2 || sets.size() > 3) {
     return VK_NULL_HANDLE;
   }
-  *set = static_cast<std::uint32_t>(layout->second.set_handles.size());
+  *set = static_cast<std::uint32_t>(sets.size());
   const auto known = state.join_layouts.find(Key(plain));
   if (known != state.join_layouts.end()) return known->second;
-  std::vector<VkDescriptorSetLayout> sets = layout->second.set_handles;
   sets.push_back(post->shared.join_layout);
   VkPipelineLayoutCreateInfo info{};
   info.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
@@ -1738,7 +1830,8 @@ bool PlanTwinLocked(Shaders& state, VkDevice device, const VkGraphicsPipelineCre
   join.set = set;
   join.history = post->shared.history;
   join.bloom = post->shared.bloom;
-  const LastPassShape shape = LastPassShapeFor(vertex_module->second, fragment_module->second);
+  LastPassShape shape = LastPassShapeFor(vertex_module->second, fragment_module->second);
+  shape.translated = state.translated;
   bool any = false;
   if (state.look.Joined()) {
     LastPassDone done;
@@ -1871,6 +1964,8 @@ struct Replacement {
   std::string label;
   VkDescriptorSet pictures = VK_NULL_HANDLE;
   VkShaderStageFlags picture_stages = 0;
+  VkDescriptorSet samplers = VK_NULL_HANDLE;
+  VkShaderStageFlags sampler_stages = 0;
   bool sky = false;
   bool undrawn = false;
   bool scene_values = false;
@@ -1937,9 +2032,10 @@ std::unique_ptr<Replacement> PlanReplacementLocked(Shaders& state, VkDevice devi
   if (state.look.Plain() && IsLastPassShader(fragment_name)) {
     const std::string label = vertex_name + " + " + fragment_name;
     LastPassDone done;
+    LastPassShape shape = LastPassShapeFor(vertex_name, fragment_name);
+    shape.translated = state.translated;
     const VkShaderModule edited =
-        EditedModuleLocked(state, device, info.pStages[fragment].module, LastPassShapeFor(vertex_name, fragment_name),
-                           LastPassJoin(), 0, label, &done);
+        EditedModuleLocked(state, device, info.pStages[fragment].module, shape, LastPassJoin(), 0, label, &done);
     if (edited == VK_NULL_HANDLE) return nullptr;
     auto replacement = std::make_unique<Replacement>();
     replacement->label = label;
@@ -2010,13 +2106,17 @@ std::unique_ptr<Replacement> PlanReplacementLocked(Shaders& state, VkDevice devi
   const auto layout = state.layouts.find(Key(info.layout));
   VkDescriptorSet pictures = VK_NULL_HANDLE;
   VkShaderStageFlags picture_stages = 0;
+  VkDescriptorSet samplers = VK_NULL_HANDLE;
+  VkShaderStageFlags sampler_stages = 0;
+  const std::size_t sets_needed = state.translated ? 3 : 2;
   if (!changed.empty()) {
     why = "this version of Roblox has other sky shaders than Elixir knows (" + changed + ")";
-  } else if (layout == state.layouts.end() || layout->second.shapes.size() < 2) {
+  } else if (layout == state.layouts.end() || layout->second.shapes.size() < sets_needed) {
     why = "its pipeline layout is not one Elixir has seen";
   } else if (!layout->second.clock) {
     why = "its pipeline layout has no room for the clock";
-  } else if (!layout->second.shapes[0].known || !layout->second.shapes[1].known) {
+  } else if (!layout->second.shapes[0].known || !layout->second.shapes[1].known ||
+             (state.translated && !layout->second.shapes[2].known)) {
     why = "its descriptor layouts are not ones Elixir has seen";
   } else {
     std::vector<std::uint32_t> locations;
@@ -2026,10 +2126,15 @@ std::unique_ptr<Replacement> PlanReplacementLocked(Shaders& state, VkDevice devi
       }
     }
     const SetShape& textures = layout->second.shapes[1];
-    if (SkyPlanFits(plan, layout->second.shapes[0].bindings, textures.bindings, locations, &why) && plan.maps) {
+    const SetShape* apart = state.translated ? &layout->second.shapes[2] : nullptr;
+    if (SkyPlanFits(plan, layout->second.shapes[0].bindings, textures.bindings, locations, &why,
+                    apart != nullptr ? &apart->bindings : nullptr) &&
+        plan.maps) {
       const auto known = state.devices.find(Key(device));
       if (!textures.one_picture) {
         why = "the sky's picture is not bound on its own";
+      } else if (apart != nullptr && !apart->one_sampler) {
+        why = "the sky's sampler is not bound on its own";
       } else if (known == state.devices.end()) {
         why = "its graphics device is not one Elixir has seen";
       } else if (!MakeMapsLocked(state, device, &known->second)) {
@@ -2038,6 +2143,11 @@ std::unique_ptr<Replacement> PlanReplacementLocked(Shaders& state, VkDevice devi
         picture_stages = textures.picture_stages;
         pictures = OwnSetLocked(device, &known->second, picture_stages);
         if (pictures == VK_NULL_HANDLE) why = "the graphics driver did not make a set for the sky's pictures";
+        if (pictures != VK_NULL_HANDLE && apart != nullptr) {
+          sampler_stages = apart->sampler_stages;
+          samplers = OwnSamplerSetLocked(device, &known->second, sampler_stages);
+          if (samplers == VK_NULL_HANDLE) why = "the graphics driver did not make a set for the sky's sampler";
+        }
       }
     }
   }
@@ -2083,6 +2193,8 @@ std::unique_ptr<Replacement> PlanReplacementLocked(Shaders& state, VkDevice devi
   replacement->label = pair + " as " + plan.fragment;
   replacement->pictures = pictures;
   replacement->picture_stages = picture_stages;
+  replacement->samplers = samplers;
+  replacement->sampler_stages = sampler_stages;
   replacement->scene_values = plan.globals;
   replacement->main_view = depth_test;
   replacement->stages.assign(info.pStages, info.pStages + info.stageCount);
@@ -2121,6 +2233,20 @@ VkDescriptorSet PicturesFor(VkCommandBuffer commands, VkPipelineLayout layout) {
   }
   SayOnceLocked(state, "sky: Roblox's sky picture gives way to Elixir's pictures as it is bound");
   return tenure->second.pictures;
+}
+
+VkDescriptorSet SamplersFor(VkCommandBuffer commands, VkPipelineLayout layout) {
+  Shaders& state = State();
+  std::lock_guard<std::mutex> lock(state.mutex);
+  const auto tenure = state.tenures.find(Key(commands));
+  if (tenure == state.tenures.end() || tenure->second.samplers == VK_NULL_HANDLE) return VK_NULL_HANDLE;
+  bool fits = layout == tenure->second.layout;
+  if (!fits) {
+    const auto known = state.layouts.find(Key(layout));
+    fits = known != state.layouts.end() && known->second.shapes.size() >= 3 && known->second.shapes[2].one_sampler &&
+           known->second.shapes[2].sampler_stages == tenure->second.sampler_stages;
+  }
+  return fits ? tenure->second.samplers : VK_NULL_HANDLE;
 }
 
 void NameSetBufferLocked(Shaders& state, VkDescriptorSet set, const VkDescriptorBufferInfo& info) {
@@ -2567,26 +2693,42 @@ bool PlanSkyPipeline(std::string_view sky, std::string_view vertex_shader, std::
 }
 
 bool SkyPlanFits(const SkyPlan& plan, const std::vector<SkyBinding>& buffers, const std::vector<SkyBinding>& textures,
-                 const std::vector<std::uint32_t>& vertex_locations, std::string* why) {
+                 const std::vector<std::uint32_t>& vertex_locations, std::string* why,
+                 const std::vector<SkyBinding>* translated_samplers) {
   why->clear();
-  const SkyBinding* params = FindBinding(buffers, 1);
-  const SkyBinding* globals = FindBinding(buffers, 0);
-  const SkyBinding* texture = FindBinding(textures, 0);
+  const bool translated = translated_samplers != nullptr;
+  const std::uint32_t vertex_base = translated ? kTranslatedVertexBindings : 0u;
+  const std::uint32_t fragment_base = translated ? kTranslatedFragmentBindings : 0u;
+  const SkyBinding* params = FindBinding(buffers, vertex_base + 1);
+  const SkyBinding* fragment_params = translated ? FindBinding(buffers, fragment_base + 1) : params;
+  const SkyBinding* globals = FindBinding(buffers, fragment_base);
+  const SkyBinding* texture = FindBinding(textures, fragment_base);
+  const SkyBinding* sampler = translated ? FindBinding(*translated_samplers, fragment_base) : nullptr;
+  const auto values = [translated](VkDescriptorType type) {
+    if (!translated) return IsUniformBuffer(type);
+    return type == VK_DESCRIPTOR_TYPE_STORAGE_BUFFER || type == VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC;
+  };
+  const VkDescriptorType picture =
+      translated ? VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE : VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
   const auto has_location = [&vertex_locations](std::uint32_t location) {
     return std::find(vertex_locations.begin(), vertex_locations.end(), location) != vertex_locations.end();
   };
   if (plan.family == SkyFamily::kNone) {
     *why = "it is not a sky";
-  } else if (params == nullptr || !IsUniformBuffer(params->type) || (params->stages & VK_SHADER_STAGE_VERTEX_BIT) == 0) {
+  } else if (params == nullptr || !values(params->type) || (params->stages & VK_SHADER_STAGE_VERTEX_BIT) == 0) {
     *why = "the vertex shader is not given the sky's values";
-  } else if (plan.params_in_fragment && (params->stages & VK_SHADER_STAGE_FRAGMENT_BIT) == 0) {
+  } else if (plan.params_in_fragment &&
+             (fragment_params == nullptr || !values(fragment_params->type) ||
+              (fragment_params->stages & VK_SHADER_STAGE_FRAGMENT_BIT) == 0)) {
     *why = "the pixel shader is not given the sky's values";
-  } else if (plan.globals && (globals == nullptr || !IsUniformBuffer(globals->type) ||
+  } else if (plan.globals && (globals == nullptr || !values(globals->type) ||
                               (globals->stages & VK_SHADER_STAGE_FRAGMENT_BIT) == 0)) {
     *why = "the pixel shader is not given the scene's values";
-  } else if (texture == nullptr || texture->type != VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER ||
-             (texture->stages & VK_SHADER_STAGE_FRAGMENT_BIT) == 0) {
+  } else if (texture == nullptr || texture->type != picture || (texture->stages & VK_SHADER_STAGE_FRAGMENT_BIT) == 0) {
     *why = "the pixel shader is not given the sky's picture";
+  } else if (translated && (sampler == nullptr || sampler->type != VK_DESCRIPTOR_TYPE_SAMPLER ||
+                            (sampler->stages & VK_SHADER_STAGE_FRAGMENT_BIT) == 0)) {
+    *why = "the pixel shader is not given a sampler for the sky's picture";
   } else if (!has_location(0) || !has_location(4) || (plan.family == SkyFamily::kClassic && !has_location(2))) {
     *why = "the sky's vertices are laid out differently";
   }
@@ -2602,7 +2744,7 @@ SkyPaint SkyPaintFor(const SkyPlan& plan, bool blended, VkBlendFactor source, Vk
   return covers ? SkyPaint::kSky : SkyPaint::kNothing;
 }
 
-bool SkyShaderIsKnown(std::string_view name, const ShaderInterface& shader, std::string* why) {
+bool SkyShaderIsKnown(std::string_view name, const ShaderInterface& shader, std::string* why, bool translated) {
   why->clear();
   const bool classic_vertex = name == kClassicVertex;
   const bool atmosphere_vertex = name == kAtmosphereVertex;
@@ -2621,8 +2763,9 @@ bool SkyShaderIsKnown(std::string_view name, const ShaderInterface& shader, std:
   const std::vector<std::uint32_t> params_offsets =
       atmosphere ? std::vector<std::uint32_t>(std::begin(kAtmosphereParams), std::end(kAtmosphereParams))
                  : std::vector<std::uint32_t>(std::begin(kClassicParams), std::end(kClassicParams));
-  const ShaderBlock* globals = FindShaderBlock(shader, 0, 0);
-  const ShaderBlock* params = FindShaderBlock(shader, 0, 1);
+  const std::uint32_t base = !translated ? 0u : vertex ? kTranslatedVertexBindings : kTranslatedFragmentBindings;
+  const ShaderBlock* globals = FindShaderBlock(shader, 0, base);
+  const ShaderBlock* params = FindShaderBlock(shader, 0, base + 1);
   const bool wants_params = vertex || atmosphere_fragment;
   const bool wants_globals = atmosphere_fragment || (classic_fragment && !Contains(name, "Linear"));
   const auto globals_known = [globals] {
@@ -2645,8 +2788,10 @@ bool SkyShaderIsKnown(std::string_view name, const ShaderInterface& shader, std:
     *why = "the scene's values are laid out differently";
   } else if (!wants_globals && globals != nullptr) {
     *why = "it reads the scene's values";
-  } else if (!vertex && shader.textures != std::vector<ShaderTexture>{{1, 0}}) {
+  } else if (!vertex && shader.textures != std::vector<ShaderTexture>{{1, base}}) {
     *why = "it reads other pictures";
+  } else if (translated && !vertex && shader.samplers != std::vector<ShaderTexture>{{kTranslatedSamplerSet, base}}) {
+    *why = "it reads its picture through another sampler";
   } else if (vertex && !shader.textures.empty()) {
     *why = "it reads pictures";
   }
@@ -2743,6 +2888,8 @@ void ConfigureSkyShaders(const SkyOptions& options) {
   state.bind_orders.clear();
   state.sky.clear();
   state.names.clear();
+  state.origins.clear();
+  state.translated = options.translated;
   state.classic_changed.clear();
   state.atmosphere_changed.clear();
   state.start = std::chrono::steady_clock::now();
@@ -2759,8 +2906,15 @@ void ConfigureSkyShaders(const SkyOptions& options) {
   if (wanted) {
     std::string bytes;
     std::vector<ShaderPackEntry> entries;
-    if (!options.shader_pack.empty() && ReadWholeFile(options.shader_pack, kLargestShaderPack, &bytes) &&
-        ReadShaderPack(bytes, &entries)) {
+    if (state.translated) {
+      if (!options.shader_pack.empty() && ReadWholeFile(options.shader_pack, kLargestShaderPack, &bytes) &&
+          ReadTranslatedShaderPack(bytes, &entries)) {
+        for (const ShaderPackEntry& entry : entries) {
+          state.origins.emplace(HashShaderOrigin(bytes.data() + entry.offset, entry.size), entry.name);
+        }
+      }
+    } else if (!options.shader_pack.empty() && ReadWholeFile(options.shader_pack, kLargestShaderPack, &bytes) &&
+               ReadShaderPack(bytes, &entries)) {
       bool classic_vertex = false;
       bool atmosphere_vertex = false;
       for (const ShaderPackEntry& entry : entries) {
@@ -2783,20 +2937,21 @@ void ConfigureSkyShaders(const SkyOptions& options) {
       if (!classic_vertex && state.classic_changed.empty()) state.classic_changed = "SkyVS is missing";
       if (!atmosphere_vertex && state.atmosphere_changed.empty()) state.atmosphere_changed = "AdvSkyVS is missing";
     }
-    if (!state.names.empty() && options.weather != 0) state.weather = WeatherKindFor(state.sky);
+    const bool told_apart = !state.names.empty() || !state.origins.empty();
+    if (told_apart && options.weather != 0) state.weather = WeatherKindFor(state.sky);
     if (state.weather != WeatherKind::kNone) {
       Log("weather: %s falls over the whole picture, not only in the sky; it goes into the step Roblox finishes the "
           "game's picture with, before its interface is drawn%s",
           WeatherName(state.weather), state.weather_depth ? "" : " (test switch: the game's depth picture is not read)");
     }
-    if (state.names.empty()) {
+    if (!told_apart) {
       Log("sky: Roblox's shader pack could not be read, so its shaders cannot be told apart; nothing is changed");
       state.sky.clear();
       state.hide_interface = false;
       state.look = ShaderLook();
     } else if (!state.sky.empty()) {
       Log("sky: %s is chosen; Roblox's sky shaders are replaced when it builds its sky pipelines (%zu shaders known)",
-          state.sky.c_str(), state.names.size());
+          state.sky.c_str(), state.names.size() + state.origins.size());
       if (!state.classic_changed.empty()) {
         Log("sky: skies without an Atmosphere keep Roblox's own: %s", state.classic_changed.c_str());
       }
@@ -2851,7 +3006,10 @@ void ConfigureSkyShaders(const SkyOptions& options) {
   g_clock_wanted.store(!state.sky.empty(), std::memory_order_release);
   g_active.store(state.trace || state.hide_interface || !state.sky.empty() || state.look.Any(),
                  std::memory_order_release);
+  g_translated.store(state.translated && g_active.load(std::memory_order_acquire), std::memory_order_release);
 }
+
+bool SkyShadersTranslated() { return g_translated.load(std::memory_order_acquire); }
 
 void RememberSkyDevice(VkDevice device, VkPhysicalDevice physical_device,
                        const VkPhysicalDeviceMemoryProperties& memory) {
@@ -3275,14 +3433,51 @@ ELIXIR_SYSV VkResult elixir_vk_intercept_vkCreateShaderModule(VkDevice device,
       pCreateInfo->pCode == nullptr || pShaderModule == nullptr) {
     return result;
   }
-  const vk::CodeKey key{vk::HashShaderCode(pCreateInfo->pCode, pCreateInfo->codeSize),
-                        static_cast<std::uint32_t>(pCreateInfo->codeSize)};
+  const bool translated = vk::g_translated.load(std::memory_order_acquire);
+  vk::CodeKey key;
+  std::uint64_t origin = 0;
+  bool tagged = false;
+  if (translated) {
+    tagged = pCreateInfo->codeSize % 4 == 0 &&
+             vk::ReadShaderOrigin(pCreateInfo->pCode, pCreateInfo->codeSize / 4, &origin);
+  } else {
+    key = vk::CodeKey{vk::HashShaderCode(pCreateInfo->pCode, pCreateInfo->codeSize),
+                      static_cast<std::uint32_t>(pCreateInfo->codeSize)};
+  }
   vk::Shaders& state = vk::State();
   std::lock_guard<std::mutex> lock(state.mutex);
-  const auto named = state.names.find(key);
-  if (named != state.names.end()) {
-    state.modules[vk::Key(*pShaderModule)] = named->second;
-    if ((state.look.Any() || state.weather != vk::WeatherKind::kNone) && vk::IsLastPassShader(named->second) &&
+  const std::string* name = nullptr;
+  if (translated) {
+    const auto named = tagged ? state.origins.find(origin) : state.origins.end();
+    if (named != state.origins.end()) name = &named->second;
+  } else {
+    const auto named = state.names.find(key);
+    if (named != state.names.end()) name = &named->second;
+  }
+  const bool sky_shader = name != nullptr && translated && !state.sky.empty() &&
+                          (*name == vk::kClassicVertex || *name == vk::kAtmosphereVertex ||
+                           vk::OneOf(*name, vk::kClassicFragments) || vk::OneOf(*name, vk::kAtmosphereFragments));
+  if (sky_shader) {
+    vk::ShaderInterface shader;
+    std::string why;
+    if (pCreateInfo->codeSize % 4 != 0 ||
+        !vk::ReadShaderInterface(pCreateInfo->pCode, pCreateInfo->codeSize / 4, &shader)) {
+      why = "it cannot be read";
+    }
+    if (why.empty()) vk::SkyShaderIsKnown(*name, shader, &why, true);
+    if (!why.empty()) {
+      const bool atmosphere = name->rfind("Adv", 0) == 0;
+      std::string& changed = atmosphere ? state.atmosphere_changed : state.classic_changed;
+      if (changed.empty()) {
+        changed = *name + ": " + why;
+        vk::SayOnceLocked(state, std::string("sky: skies ") + (atmosphere ? "with" : "without") +
+                                     " an Atmosphere keep Roblox's own: " + changed);
+      }
+    }
+  }
+  if (name != nullptr) {
+    state.modules[vk::Key(*pShaderModule)] = *name;
+    if ((state.look.Any() || state.weather != vk::WeatherKind::kNone) && vk::IsLastPassShader(*name) &&
         pCreateInfo->codeSize % 4 == 0) {
       state.last_pass_code[vk::Key(*pShaderModule)].assign(pCreateInfo->pCode,
                                                            pCreateInfo->pCode + pCreateInfo->codeSize / 4);
@@ -3323,9 +3518,13 @@ ELIXIR_SYSV VkResult elixir_vk_intercept_vkCreateDescriptorSetLayout(VkDevice de
   }
   if (pCreateInfo->flags == 0 && pCreateInfo->pNext == nullptr && pCreateInfo->bindingCount == 1) {
     const VkDescriptorSetLayoutBinding& only = pCreateInfo->pBindings[0];
-    made.one_picture = only.binding == 0 && only.descriptorType == VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER &&
+    made.one_picture = only.binding == vk::FirstBinding() && vk::IsPicture(only.descriptorType) &&
                        only.descriptorCount == 1 && only.pImmutableSamplers == nullptr;
     if (made.one_picture) made.picture_stages = only.stageFlags;
+    made.one_sampler = only.binding == vk::kTranslatedFragmentBindings &&
+                       only.descriptorType == VK_DESCRIPTOR_TYPE_SAMPLER && only.descriptorCount == 1 &&
+                       only.pImmutableSamplers == nullptr;
+    if (made.one_sampler) made.sampler_stages = only.stageFlags;
   }
   vk::Shaders& state = vk::State();
   std::lock_guard<std::mutex> lock(state.mutex);
@@ -3404,11 +3603,15 @@ ELIXIR_SYSV VkResult elixir_vk_intercept_vkCreatePipelineLayout(VkDevice device,
     layout.trace_id = inserted.first->second;
   }
   if (!layout.shapes.empty()) {
+    std::uint32_t before = 0;
+    bool globals = false;
     for (const vk::SkyBinding& binding : layout.shapes[0].bindings) {
-      if (binding.binding == 0 && binding.type == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC) {
-        vk::NameSceneLayout(vk::Key(*pPipelineLayout));
-      }
+      const bool moving = binding.type == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC ||
+                          binding.type == VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC;
+      if (moving && binding.binding < vk::FirstBinding()) ++before;
+      globals = globals || (binding.binding == vk::FirstBinding() && vk::IsMovingBlock(binding.type));
     }
+    if (globals) vk::NameSceneLayout(vk::Key(*pPipelineLayout), before);
   }
   state.layouts[vk::Key(*pPipelineLayout)] = std::move(layout);
   return result;
@@ -3526,6 +3729,8 @@ static VkResult MakeGraphicsPipelines(VkDevice device, VkPipelineCache pipelineC
     pipeline.layout = pCreateInfos[i].layout;
     pipeline.pictures = replacements[i]->pictures;
     pipeline.picture_stages = replacements[i]->picture_stages;
+    pipeline.samplers = replacements[i]->samplers;
+    pipeline.sampler_stages = replacements[i]->sampler_stages;
     pipeline.scene_values = replacements[i]->scene_values;
     pipeline.main_view = replacements[i]->main_view;
     pipeline.label = replacements[i]->label;
@@ -3589,6 +3794,7 @@ ELIXIR_SYSV void elixir_vk_intercept_vkCmdBindPipeline(VkCommandBuffer commandBu
   if (!sky && !held) return;
   VkPipelineLayout layout = VK_NULL_HANDLE;
   VkDescriptorSet pictures = VK_NULL_HANDLE;
+  VkDescriptorSet samplers = VK_NULL_HANDLE;
   double seconds = 0.0;
   float over_all = 0.0f;
   {
@@ -3598,8 +3804,9 @@ ELIXIR_SYSV void elixir_vk_intercept_vkCmdBindPipeline(VkCommandBuffer commandBu
     const bool with_pictures = found != state.sky_pipelines.end() && found->second.pictures != VK_NULL_HANDLE;
     if (with_pictures) {
       state.tenures[vk::Key(commandBuffer)] =
-          vk::Tenure{found->second.layout, found->second.pictures, found->second.picture_stages,
-                     found->second.scene_values, found->second.main_view};
+          vk::Tenure{found->second.layout,       found->second.pictures,  found->second.picture_stages,
+                     found->second.scene_values, found->second.main_view, found->second.samplers,
+                     found->second.sampler_stages};
       vk::RebuildTenuresLocked(state);
     } else if (held && state.tenures.erase(vk::Key(commandBuffer)) != 0) {
       vk::RebuildTenuresLocked(state);
@@ -3609,6 +3816,7 @@ ELIXIR_SYSV void elixir_vk_intercept_vkCmdBindPipeline(VkCommandBuffer commandBu
     if (found->second.watched) return;
     layout = found->second.layout;
     pictures = found->second.pictures;
+    samplers = found->second.samplers;
     const auto now = std::chrono::steady_clock::now();
     seconds = std::chrono::duration<double>(now - state.start).count() * state.clock_rate;
     if (found->second.main_view) {
@@ -3633,6 +3841,10 @@ ELIXIR_SYSV void elixir_vk_intercept_vkCmdBindPipeline(VkCommandBuffer commandBu
     ELIXIR_VK_HOST(vkCmdBindDescriptorSets)(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 1, 1, &pictures, 0,
                                             nullptr);
   }
+  if (samplers != VK_NULL_HANDLE) {
+    ELIXIR_VK_HOST(vkCmdBindDescriptorSets)(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, layout,
+                                            vk::kTranslatedSamplerSet, 1, &samplers, 0, nullptr);
+  }
 }
 
 ELIXIR_SYSV void elixir_vk_intercept_vkCmdBindDescriptorSets(VkCommandBuffer commandBuffer,
@@ -3652,15 +3864,22 @@ ELIXIR_SYSV void elixir_vk_intercept_vkCmdBindDescriptorSets(VkCommandBuffer com
                     descriptorSetCount != 0;
   if (vk::g_scene_watch.load(std::memory_order_relaxed) && pipelineBindPoint == VK_PIPELINE_BIND_POINT_GRAPHICS &&
       pDescriptorSets != nullptr && descriptorSetCount != 0 && firstSet == 0 && dynamicOffsetCount != 0 &&
-      pDynamicOffsets != nullptr && vk::IsSceneLayout(vk::Key(layout))) {
-    vk::Recording& recording = vk::RecordingFor(commandBuffer);
-    recording.globals_set = pDescriptorSets[0];
-    recording.globals_layout = layout;
-    recording.globals_offset = pDynamicOffsets[0];
+      pDynamicOffsets != nullptr) {
+    std::uint32_t index = 0;
+    if (vk::IsSceneLayout(vk::Key(layout), &index) && index < dynamicOffsetCount) {
+      vk::Recording& recording = vk::RecordingFor(commandBuffer);
+      recording.globals_set = pDescriptorSets[0];
+      recording.globals_layout = layout;
+      recording.globals_offset = pDynamicOffsets[index];
+    }
   }
-  if (held && firstSet <= 1 && descriptorSetCount > 1 - firstSet) {
-    const VkDescriptorSet pictures = vk::PicturesFor(commandBuffer, layout);
-    if (pictures != VK_NULL_HANDLE) {
+  const bool names_pictures = firstSet <= 1 && descriptorSetCount > 1 - firstSet;
+  const bool names_samplers = vk::Translated() && firstSet <= vk::kTranslatedSamplerSet &&
+                              descriptorSetCount > vk::kTranslatedSamplerSet - firstSet;
+  if (held && (names_pictures || names_samplers)) {
+    const VkDescriptorSet pictures = names_pictures ? vk::PicturesFor(commandBuffer, layout) : VK_NULL_HANDLE;
+    const VkDescriptorSet samplers = names_samplers ? vk::SamplersFor(commandBuffer, layout) : VK_NULL_HANDLE;
+    if (pictures != VK_NULL_HANDLE || samplers != VK_NULL_HANDLE) {
       VkDescriptorSet few[8];
       std::vector<VkDescriptorSet> many;
       VkDescriptorSet* sets = few;
@@ -3670,7 +3889,8 @@ ELIXIR_SYSV void elixir_vk_intercept_vkCmdBindDescriptorSets(VkCommandBuffer com
       } else {
         std::copy(pDescriptorSets, pDescriptorSets + descriptorSetCount, few);
       }
-      sets[1 - firstSet] = pictures;
+      if (pictures != VK_NULL_HANDLE) sets[1 - firstSet] = pictures;
+      if (samplers != VK_NULL_HANDLE) sets[vk::kTranslatedSamplerSet - firstSet] = samplers;
       host(commandBuffer, pipelineBindPoint, layout, firstSet, descriptorSetCount, sets, dynamicOffsetCount,
            pDynamicOffsets);
       return;
@@ -3700,8 +3920,8 @@ ELIXIR_SYSV void elixir_vk_intercept_vkUpdateDescriptorSets(VkDevice device, uin
   if (vk::g_join.load(std::memory_order_relaxed)) {
     for (uint32_t i = 0; pDescriptorWrites != nullptr && i < descriptorWriteCount; ++i) {
       const VkWriteDescriptorSet& write = pDescriptorWrites[i];
-      if (write.dstBinding != 0 || write.dstArrayElement != 0 || write.descriptorCount == 0 ||
-          write.descriptorType != VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER || write.pImageInfo == nullptr ||
+      if (write.dstBinding != vk::FirstBinding() || write.dstArrayElement != 0 || write.descriptorCount == 0 ||
+          !vk::IsPicture(write.descriptorType) || write.pImageInfo == nullptr ||
           !vk::ViewMayBeTarget(vk::Key(write.pImageInfo[0].imageView))) {
         continue;
       }
@@ -3713,27 +3933,29 @@ ELIXIR_SYSV void elixir_vk_intercept_vkUpdateDescriptorSets(VkDevice device, uin
   if (!vk::g_values.load(std::memory_order_relaxed)) return;
   bool first = false;
   for (uint32_t i = 0; pDescriptorWrites != nullptr && i < descriptorWriteCount; ++i) {
-    first = first || (pDescriptorWrites[i].dstBinding == 0 && pDescriptorWrites[i].dstArrayElement == 0 &&
-                      pDescriptorWrites[i].descriptorCount != 0);
+    first = first || (pDescriptorWrites[i].dstBinding == vk::FirstBinding() &&
+                      pDescriptorWrites[i].dstArrayElement == 0 && pDescriptorWrites[i].descriptorCount != 0);
   }
   for (uint32_t i = 0; pDescriptorCopies != nullptr && i < descriptorCopyCount; ++i) {
-    first = first || pDescriptorCopies[i].dstBinding == 0;
+    first = first || pDescriptorCopies[i].dstBinding == vk::FirstBinding();
   }
   if (!first) return;
   vk::Shaders& state = vk::State();
   std::lock_guard<std::mutex> lock(state.mutex);
   for (uint32_t i = 0; pDescriptorWrites != nullptr && i < descriptorWriteCount; ++i) {
     const VkWriteDescriptorSet& write = pDescriptorWrites[i];
-    if (write.dstBinding != 0 || write.dstArrayElement != 0 || write.descriptorCount == 0) continue;
+    if (write.dstBinding != vk::FirstBinding() || write.dstArrayElement != 0 || write.descriptorCount == 0) continue;
     const std::uint64_t set = vk::Key(write.dstSet);
-    if (vk::IsUniformBuffer(write.descriptorType) && write.pBufferInfo != nullptr) {
+    if (vk::IsBlockBuffer(write.descriptorType) && write.pBufferInfo != nullptr) {
       vk::NameSetBufferLocked(state, write.dstSet, write.pBufferInfo[0]);
     } else {
       state.set_buffers.erase(set);
     }
   }
   for (uint32_t i = 0; pDescriptorCopies != nullptr && i < descriptorCopyCount; ++i) {
-    if (pDescriptorCopies[i].dstBinding == 0) state.set_buffers.erase(vk::Key(pDescriptorCopies[i].dstSet));
+    if (pDescriptorCopies[i].dstBinding == vk::FirstBinding()) {
+      state.set_buffers.erase(vk::Key(pDescriptorCopies[i].dstSet));
+    }
   }
 }
 

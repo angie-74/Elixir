@@ -92,41 +92,59 @@ ELIXIR_BIONIC_FN(int, sync_file_range)(int fd, abi::g_off offset, abi::g_off len
   });
 }
 
-ELIXIR_BIONIC_FN(abi::g_ssize, getxattr)(const char* path, const char*, void*, abi::g_size) noexcept {
-  return Guarded<abi::g_ssize>(-1, [&] { return NoXattr(path, true); });
+ELIXIR_BIONIC_FN(abi::g_ssize, getxattr)(const char* path, const char* name, void* value, abi::g_size size) noexcept {
+  return Guarded<abi::g_ssize>(-1, [&]() -> abi::g_ssize {
+    return UnixModesEnabled() ? XattrGetPath(path, true, name, value, size) : NoXattr(path, true);
+  });
 }
-ELIXIR_BIONIC_FN(abi::g_ssize, lgetxattr)(const char* path, const char*, void*, abi::g_size) noexcept {
-  return Guarded<abi::g_ssize>(-1, [&] { return NoXattr(path, false); });
+ELIXIR_BIONIC_FN(abi::g_ssize, lgetxattr)(const char* path, const char* name, void* value, abi::g_size size) noexcept {
+  return Guarded<abi::g_ssize>(-1, [&]() -> abi::g_ssize {
+    return UnixModesEnabled() ? XattrGetPath(path, false, name, value, size) : NoXattr(path, false);
+  });
 }
-ELIXIR_BIONIC_FN(abi::g_ssize, fgetxattr)(int fd, const char*, void*, abi::g_size) noexcept {
-  return Guarded<abi::g_ssize>(-1, [&] { return NoFdXattr(fd); });
+ELIXIR_BIONIC_FN(abi::g_ssize, fgetxattr)(int fd, const char* name, void* value, abi::g_size size) noexcept {
+  return Guarded<abi::g_ssize>(-1, [&]() -> abi::g_ssize {
+    return UnixModesEnabled() ? XattrGetFd(fd, name, value, size) : NoFdXattr(fd);
+  });
 }
-ELIXIR_BIONIC_FN(int, setxattr)(const char* path, const char*, const void*, abi::g_size, int) noexcept {
-  return Guarded(-1, [&] { return NoXattr(path, true); });
+ELIXIR_BIONIC_FN(int, setxattr)(const char* path, const char* name, const void* value, abi::g_size size,
+                                int flags) noexcept {
+  return Guarded(-1, [&] {
+    return UnixModesEnabled() ? XattrSetPath(path, true, name, value, size, flags) : NoXattr(path, true);
+  });
 }
-ELIXIR_BIONIC_FN(int, lsetxattr)(const char* path, const char*, const void*, abi::g_size, int) noexcept {
-  return Guarded(-1, [&] { return NoXattr(path, false); });
+ELIXIR_BIONIC_FN(int, lsetxattr)(const char* path, const char* name, const void* value, abi::g_size size,
+                                 int flags) noexcept {
+  return Guarded(-1, [&] {
+    return UnixModesEnabled() ? XattrSetPath(path, false, name, value, size, flags) : NoXattr(path, false);
+  });
 }
-ELIXIR_BIONIC_FN(int, fsetxattr)(int fd, const char*, const void*, abi::g_size, int) noexcept {
-  return Guarded(-1, [&] { return NoFdXattr(fd); });
+ELIXIR_BIONIC_FN(int, fsetxattr)(int fd, const char* name, const void* value, abi::g_size size, int flags) noexcept {
+  return Guarded(-1, [&] { return UnixModesEnabled() ? XattrSetFd(fd, name, value, size, flags) : NoFdXattr(fd); });
 }
-ELIXIR_BIONIC_FN(abi::g_ssize, listxattr)(const char* path, char*, abi::g_size) noexcept {
-  return Guarded<abi::g_ssize>(-1, [&] { return NoXattr(path, true); });
+ELIXIR_BIONIC_FN(abi::g_ssize, listxattr)(const char* path, char* list, abi::g_size size) noexcept {
+  return Guarded<abi::g_ssize>(-1, [&]() -> abi::g_ssize {
+    return UnixModesEnabled() ? XattrListPath(path, true, list, size) : NoXattr(path, true);
+  });
 }
-ELIXIR_BIONIC_FN(abi::g_ssize, llistxattr)(const char* path, char*, abi::g_size) noexcept {
-  return Guarded<abi::g_ssize>(-1, [&] { return NoXattr(path, false); });
+ELIXIR_BIONIC_FN(abi::g_ssize, llistxattr)(const char* path, char* list, abi::g_size size) noexcept {
+  return Guarded<abi::g_ssize>(-1, [&]() -> abi::g_ssize {
+    return UnixModesEnabled() ? XattrListPath(path, false, list, size) : NoXattr(path, false);
+  });
 }
-ELIXIR_BIONIC_FN(abi::g_ssize, flistxattr)(int fd, char*, abi::g_size) noexcept {
-  return Guarded<abi::g_ssize>(-1, [&] { return NoFdXattr(fd); });
+ELIXIR_BIONIC_FN(abi::g_ssize, flistxattr)(int fd, char* list, abi::g_size size) noexcept {
+  return Guarded<abi::g_ssize>(-1, [&]() -> abi::g_ssize {
+    return UnixModesEnabled() ? XattrListFd(fd, list, size) : NoFdXattr(fd);
+  });
 }
-ELIXIR_BIONIC_FN(int, removexattr)(const char* path, const char*) noexcept {
-  return Guarded(-1, [&] { return NoXattr(path, true); });
+ELIXIR_BIONIC_FN(int, removexattr)(const char* path, const char* name) noexcept {
+  return Guarded(-1, [&] { return UnixModesEnabled() ? XattrRemovePath(path, true, name) : NoXattr(path, true); });
 }
-ELIXIR_BIONIC_FN(int, lremovexattr)(const char* path, const char*) noexcept {
-  return Guarded(-1, [&] { return NoXattr(path, false); });
+ELIXIR_BIONIC_FN(int, lremovexattr)(const char* path, const char* name) noexcept {
+  return Guarded(-1, [&] { return UnixModesEnabled() ? XattrRemovePath(path, false, name) : NoXattr(path, false); });
 }
-ELIXIR_BIONIC_FN(int, fremovexattr)(int fd, const char*) noexcept {
-  return Guarded(-1, [&] { return NoFdXattr(fd); });
+ELIXIR_BIONIC_FN(int, fremovexattr)(int fd, const char* name) noexcept {
+  return Guarded(-1, [&] { return UnixModesEnabled() ? XattrRemoveFd(fd, name) : NoFdXattr(fd); });
 }
 
 void RegisterExtraFileExports(ExportTable& table) {

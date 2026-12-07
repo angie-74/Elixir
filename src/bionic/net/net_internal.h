@@ -248,6 +248,37 @@ class PairChannel {
   std::weak_ptr<SocketState> ends_[2];
 };
 
+struct UnixMessage {
+  std::string bytes;
+  std::vector<int> fds;
+  std::string sender;
+  GuestUcred credentials{};
+};
+
+class UnixDatagram {
+ public:
+  explicit UnixDatagram(SOCKET token);
+  UnixDatagram(const UnixDatagram&) = delete;
+  UnixDatagram& operator=(const UnixDatagram&) = delete;
+  ~UnixDatagram();
+
+  enum PushResult { kPushed, kFull, kClosed };
+  PushResult Push(UnixMessage* message) noexcept;
+  bool WaitForSpace(std::int64_t timeout_us) noexcept;
+  bool Take(UnixMessage* out, bool peek) noexcept;
+  std::int64_t NextSize() noexcept;
+  void Close() noexcept;
+  bool closed() noexcept;
+
+ private:
+  std::mutex lock_;
+  std::condition_variable space_;
+  std::deque<UnixMessage> queue_;
+  std::size_t bytes_ = 0;
+  bool closed_ = false;
+  SOCKET token_;
+};
+
 struct SocketState {
   SOCKET socket = INVALID_SOCKET;
   std::uint64_t serial = 0;
@@ -278,6 +309,7 @@ struct SocketState {
   WatcherList watchers;
   std::shared_ptr<PairChannel> pair;
   int pair_end = 0;
+  std::shared_ptr<UnixDatagram> unix_datagram;
 
   std::mutex name_lock;
   std::string unix_name;
@@ -318,6 +350,20 @@ int SocketErrno(int wsa_error, const SocketState* state, bool sending) noexcept;
 
 extern std::atomic<int> g_gso_sockets;
 extern std::atomic<int> g_pair_sockets;
+extern std::atomic<int> g_unix_datagram_sockets;
+extern std::atomic<bool> g_unix_datagram_enabled;
+
+SOCKET NewUnixDatagramHostSocket() noexcept;
+void AdoptUnixDatagram(const SocketPtr& state);
+int UnixDatagramBind(const SocketPtr& state, const void* address, g_socklen length) noexcept;
+int UnixDatagramConnect(const SocketPtr& state, const void* address, g_socklen length) noexcept;
+int UnixDatagramSend(int fd, const SocketPtr& state, const WSABUF* buffers, DWORD count, int flags,
+                     const void* address, g_socklen address_length, const guest::Msghdr* control,
+                     bool nonblocking_known, bool nonblocking, std::size_t* sent) noexcept;
+int UnixDatagramReceive(int fd, const SocketPtr& state, WSABUF* buffers, DWORD count, int flags, guest::Msghdr* msg,
+                        void* address, g_socklen* address_length, bool nonblocking_known, bool nonblocking,
+                        const Deadline* deadline, std::size_t* received) noexcept;
+void UnixDatagramClose(const SocketPtr& state) noexcept;
 
 struct HostAddr {
   SOCKADDR_STORAGE storage;

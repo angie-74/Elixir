@@ -104,7 +104,7 @@ ELIXIR_BIONIC_FN(int, vasprintf)(char** out, const char* format, SysvVaList* arg
     StringSink sink;
     const int result = format::Format(sink, format, args);
     if (result >= 0) {
-      auto* block = static_cast<char*>(GuestMalloc(sink.text.size() + 1));
+      auto* block = static_cast<char*>(GuestOwnedMalloc(sink.text.size() + 1));
       if (block != nullptr) {
         std::memcpy(block, sink.text.data(), sink.text.size());
         block[sink.text.size()] = '\0';

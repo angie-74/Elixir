@@ -176,7 +176,9 @@ int UnlinkResolved(const Resolved& r) {
   if (a.directory && !a.symlink) return guest::kEISDIR;
   if (r.trailing_slash) return guest::kENOTDIR;
   if (r.read_only) return guest::kEROFS;
-  return DeleteHostPath(r.host, false);
+  const int removed = DeleteHostPath(r.host, false);
+  if (removed == 0) NoteLinkChange();
+  return removed;
 }
 
 int RmdirResolved(const Resolved& r) {
@@ -190,7 +192,9 @@ int RmdirResolved(const Resolved& r) {
   if (!a.exists) return PathErrnoFromWin32(a.error, r.host);
   if (!a.directory || a.symlink) return guest::kENOTDIR;
   if (r.read_only) return guest::kEROFS;
-  return DeleteHostPath(r.host, true);
+  const int removed = DeleteHostPath(r.host, true);
+  if (removed == 0) NoteLinkChange();
+  return removed;
 }
 
 int RenameAt(int old_dirfd, const char* old_path, int new_dirfd, const char* new_path, unsigned flags) {
@@ -235,6 +239,7 @@ int RenameAt(int old_dirfd, const char* old_path, int new_dirfd, const char* new
     return report_failure(MissingPathErrno(to.host));
   }
   const int rename_error = RenameHost(from.host, to.host, (flags & kRENAME_NOREPLACE) == 0);
+  if (rename_error == 0) NoteLinkChange();
   return rename_error == 0 ? 0 : report_failure(rename_error);
 }
 
@@ -281,6 +286,39 @@ int LinkAt(int old_dirfd, const char* old_path, int new_dirfd, const char* new_p
   return 0;
 }
 
+int CreateMarkerLink(const std::wstring& host, std::string_view target) {
+  constexpr std::size_t kLongestTarget = 4000;
+  constexpr std::uint32_t kMarkerVersion = 2;
+  if (target.size() > kLongestTarget) return guest::kENAMETOOLONG;
+  HANDLE handle = CreateFileW(host.c_str(), GENERIC_WRITE | DELETE, 0, nullptr, CREATE_NEW,
+                              FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+  if (handle == INVALID_HANDLE_VALUE) {
+    const DWORD error = GetLastError();
+    if (error == ERROR_FILE_EXISTS || error == ERROR_ALREADY_EXISTS) return guest::kEEXIST;
+    return PathErrnoFromWin32(error, host);
+  }
+  std::vector<std::uint8_t> buffer(8 + 4 + target.size());
+  const std::uint32_t tag = kMarkerLinkTag;
+  const auto length = static_cast<std::uint16_t>(4 + target.size());
+  std::memcpy(buffer.data(), &tag, 4);
+  std::memcpy(buffer.data() + 4, &length, 2);
+  std::memcpy(buffer.data() + 8, &kMarkerVersion, 4);
+  std::memcpy(buffer.data() + 12, target.data(), target.size());
+  DWORD returned = 0;
+  if (!DeviceIoControl(handle, FSCTL_SET_REPARSE_POINT, buffer.data(), static_cast<DWORD>(buffer.size()), nullptr, 0,
+                       &returned, nullptr)) {
+    const DWORD error = GetLastError();
+    FILE_DISPOSITION_INFO gone{TRUE};
+    SetFileInformationByHandle(handle, FileDispositionInfo, &gone, sizeof(gone));
+    CloseHandle(handle);
+    if (error == ERROR_PRIVILEGE_NOT_HELD || error == ERROR_ACCESS_DENIED || IsUnsupported(error)) return guest::kEPERM;
+    return ErrnoFromWin32(error);
+  }
+  CloseHandle(handle);
+  NoteLinkChange();
+  return 0;
+}
+
 int SymlinkAt(const char* target, int new_dirfd, const char* link_path) {
   if (target == nullptr || link_path == nullptr) return guest::kEFAULT;
   if (target[0] == '\0' || link_path[0] == '\0') return guest::kENOENT;
@@ -304,8 +342,10 @@ int SymlinkAt(const char* target, int new_dirfd, const char* link_path) {
     directory = attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
   }
   const bool absolute = text[0] == '/' || (text.size() >= 3 && text[1] == ':' && (text[2] == '/' || text[2] == '\\'));
+  const vfs::MarkerLinks markers = MarkerLinksMode();
+  if (markers == vfs::MarkerLinks::kAlways) return CreateMarkerLink(link.host, text);
   if (absolute) {
-    if (!resolvable) return guest::kEPERM;
+    if (!resolvable) return markers == vfs::MarkerLinks::kOff ? guest::kEPERM : CreateMarkerLink(link.host, text);
     host_target = StripLongPrefixPath(pointee.host);
     if (host_target.size() >= MAX_PATH) host_target = pointee.host;
   } else {
@@ -323,13 +363,18 @@ int SymlinkAt(const char* target, int new_dirfd, const char* link_path) {
   }
   DWORD link_flags = directory ? SYMBOLIC_LINK_FLAG_DIRECTORY : 0;
   if (CreateSymbolicLinkW(link.host.c_str(), host_target.c_str(), link_flags | SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE)) {
+    NoteLinkChange();
     return 0;
   }
   DWORD error = GetLastError();
   if (error == ERROR_INVALID_PARAMETER) {
-    if (CreateSymbolicLinkW(link.host.c_str(), host_target.c_str(), link_flags)) return 0;
+    if (CreateSymbolicLinkW(link.host.c_str(), host_target.c_str(), link_flags)) {
+      NoteLinkChange();
+      return 0;
+    }
     error = GetLastError();
   }
+  if (error == ERROR_PRIVILEGE_NOT_HELD && markers != vfs::MarkerLinks::kOff) return CreateMarkerLink(link.host, text);
   switch (error) {
     case ERROR_PRIVILEGE_NOT_HELD: return guest::kEPERM;
     case ERROR_ALREADY_EXISTS:
@@ -401,6 +446,7 @@ bool RealPath(const char* path, std::string* out, int* err) {
   }
   Resolved r;
   if (!Resolve(path, &r, err)) return false;
+  if (MarkerLinksEnabled() && !FollowFinalMarkerLink(&r, err)) return false;
   if (r.kind == NodeKind::kSynthetic) {
     SynthNode node;
     if (!FollowSynthetic(&r, &node, err)) return false;
@@ -475,7 +521,7 @@ char* CopyOut(const std::string& text, char* buffer, abi::g_size size, bool allo
   if (buffer == nullptr) {
     const std::size_t capacity = allocate_exact || size == 0 ? text.size() + 1 : size;
     if (text.size() + 1 > capacity) return FailWith(guest::kERANGE, static_cast<char*>(nullptr));
-    auto* out = static_cast<char*>(GuestMalloc(capacity));
+    auto* out = static_cast<char*>(GuestOwnedMalloc(capacity));
     if (out == nullptr) return FailWith(guest::kENOMEM, static_cast<char*>(nullptr));
     std::memcpy(out, text.c_str(), text.size() + 1);
     return out;
@@ -535,7 +581,14 @@ int MkdirAt(int dirfd, const char* path, std::uint32_t mode) {
     if (error == ERROR_ALREADY_EXISTS || error == ERROR_FILE_EXISTS) return FailWith(guest::kEEXIST, -1);
     return FailWith(PathErrnoFromWin32(error, r.host), -1);
   }
-  (void)mode;
+  if (UnixModesEnabled()) {
+    HANDLE handle = CreateFileW(r.host.c_str(), FILE_WRITE_EA | FILE_READ_ATTRIBUTES, kShareAll, nullptr, OPEN_EXISTING,
+                                FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    if (handle != INVALID_HANDLE_VALUE) {
+      WriteStoredMode(handle, mode & ~CurrentUmask() & 01777, StoredType::kDirectory);
+      CloseHandle(handle);
+    }
+  }
   return 0;
 }
 
@@ -582,6 +635,42 @@ int DeleteHostPath(const std::wstring& host, bool directory) {
   if (error == ERROR_DIR_NOT_EMPTY) return guest::kENOTEMPTY;
   if (directory && error == ERROR_DIRECTORY) return guest::kENOTDIR;
   return ErrnoFromWin32(error);
+}
+
+bool ReadMarkerLink(const std::wstring& host, std::string* target) {
+  HANDLE handle = OpenForAttributes(host, false);
+  if (handle == INVALID_HANDLE_VALUE) return false;
+  std::vector<std::uint8_t> storage(MAXIMUM_REPARSE_DATA_BUFFER_SIZE);
+  DWORD returned = 0;
+  const BOOL ok = DeviceIoControl(handle, FSCTL_GET_REPARSE_POINT, nullptr, 0, storage.data(),
+                                  static_cast<DWORD>(storage.size()), &returned, nullptr);
+  CloseHandle(handle);
+  if (!ok || returned < 12) return false;
+  const auto* data = reinterpret_cast<const ReparseBuffer*>(storage.data());
+  if (data->ReparseTag != kMarkerLinkTag || data->ReparseDataLength <= 4) return false;
+  target->assign(reinterpret_cast<const char*>(data->Generic.DataBuffer) + 4, data->ReparseDataLength - 4u);
+  return true;
+}
+
+bool FollowFinalMarkerLink(Resolved* r, int* err) {
+  for (int hop = 0; hop < kMaxLinkHops; ++hop) {
+    if (r->kind != NodeKind::kHost || r->mount_root) return true;
+    const DWORD attributes = GetFileAttributesW(r->host.c_str());
+    if (attributes == INVALID_FILE_ATTRIBUTES ||
+        (attributes & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY)) != FILE_ATTRIBUTE_REPARSE_POINT) {
+      return true;
+    }
+    std::string target;
+    if (!ReadMarkerLink(r->host, &target)) return true;
+    const std::size_t slash = r->guest.rfind('/');
+    const std::string parent = slash == std::string::npos || slash == 0 ? std::string("/") : r->guest.substr(0, slash);
+    Resolved next;
+    if (!ResolveFrom(parent, target, &next, err)) return false;
+    next.trailing_slash = next.trailing_slash || r->trailing_slash;
+    *r = std::move(next);
+  }
+  *err = guest::kELOOP;
+  return false;
 }
 
 bool ReadHostLink(const std::wstring& host, std::string* target, int* err) {
@@ -752,7 +841,7 @@ ELIXIR_BIONIC_FN(char*, realpath)(const char* path, char* resolved) noexcept {
       return FailWith(guest::kENAMETOOLONG, static_cast<char*>(nullptr));
     }
     if (resolved == nullptr) {
-      char* out = GuestStrdup(text.c_str());
+      char* out = GuestOwnedStrdup(text.c_str());
       return out != nullptr ? out : FailWith(guest::kENOMEM, static_cast<char*>(nullptr));
     }
     std::memcpy(resolved, text.c_str(), text.size() + 1);
@@ -773,6 +862,7 @@ ELIXIR_BIONIC_FN(int, chdir)(const char* path) noexcept {
     if (path == nullptr) return FailWith(guest::kEFAULT, -1);
     if (path[0] == '\0') return FailWith(guest::kENOENT, -1);
     if (!Resolve(path, &r, &err)) return FailWith(err, -1);
+    if (MarkerLinksEnabled() && !FollowFinalMarkerLink(&r, &err)) return FailWith(err, -1);
     const int error = ChdirResolved(std::move(r));
     return error == 0 ? 0 : FailWith(error, -1);
   });
@@ -842,7 +932,7 @@ ELIXIR_BIONIC_FN(char*, tempnam)(const char* dir, const char* prefix) noexcept {
     std::vector<char> buffer(name.begin(), name.end());
     buffer.push_back('\0');
     if (elixir_bionic_mktemp(buffer.data()) == nullptr || buffer[0] == '\0') return nullptr;
-    char* out = GuestStrdup(buffer.data());
+    char* out = GuestOwnedStrdup(buffer.data());
     return out != nullptr ? out : FailWith(guest::kENOMEM, static_cast<char*>(nullptr));
   });
 }

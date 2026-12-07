@@ -75,9 +75,46 @@ SDL3 constants (src/window/sdl3_compat)
   gamepad buttons and axes. That code therefore builds unchanged on Windows.
   The headers declare no functions and contain no SDL code or documentation
   text.
-- SDL is distributed under the zlib license. Elixir's Windows build does not
-  use or link SDL, so no SDL source or license file is part of this
-  repository.
+- SDL is distributed under the zlib license. The Android client's path does
+  not use or link SDL.
+
+SDL 3 (the macOS client's window, input and sound)
+--------------------------------------------------
+
+- A build with ELIXIR_WITH_MAC links SDL 3.4.22 (libsdl-org/SDL), fetched at
+  build time or taken from ELIXIR_SDL3_SOURCE_DIR; no SDL source is part of
+  this repository. The engine that runs Roblox's macOS client asks SDL for
+  its window, input and sound, and Elixir hands those calls to this SDL.
+- License: zlib license. Copyright (C) 1997-2026 Sam Lantinga
+  <slouken@libsdl.org>. This software is provided 'as-is', without any
+  express or implied warranty. In no event will the authors be held liable
+  for any damages arising from the use of this software. Permission is
+  granted to anyone to use this software for any purpose, including
+  commercial applications, and to alter it and redistribute it freely,
+  subject to the following restrictions: 1. The origin of this software must
+  not be misrepresented; you must not claim that you wrote the original
+  software. If you use this software in a product, an acknowledgment in the
+  product documentation would be appreciated but is not required. 2. Altered
+  source versions must be plainly marked as such, and must not be
+  misrepresented as being the original software. 3. This notice may not be
+  removed or altered from any source distribution.
+
+The engine for Roblox's macOS client (not part of Elixir)
+---------------------------------------------------------
+
+- Choosing macOS (Intel) in Installation downloads a separate program,
+  elixir-mac-engine.zip, from Elixir's release. It is Rosemary
+  (github.com/microlift/rosemary), licensed under the GNU General Public
+  License, version 3, built so that Elixir's runtime can load it, with
+  changes. Its complete source as built is published beside it as
+  elixir-mac-engine-source.zip. Elixir starts it as a program of its own;
+  none of its code is in Elixir.exe, which stays under the Apache License.
+- The same choice downloads the system files that engine needs, MiniDarwin
+  (github.com/microlift/minidarwin, release v21.0.0), from GitHub. They are
+  open-source parts of Apple's system and other projects under their own
+  licenses, which the archive carries; none of them is in Elixir.exe.
+- Roblox's macOS client itself is downloaded from Roblox's servers and is
+  Roblox's property; it is not part of Elixir and is not modified.
 
 Android Open Source Project (bionic)
 ------------------------------------
@@ -212,25 +249,17 @@ Fishstrap and Bloxstrap (design reference)
 Bloxstrap: the same MIT terms, Copyright (c) 2022 pizzaboxer
 (references/fishstrap/LICENSE.Bloxstrap).
 
-rbxcache (design, file layouts and sky shader frames)
------------------------------------------------------
+rbxcache (file layouts and sky shader frames)
+---------------------------------------------
 
 - Source: https://github.com/PirxcyFinal/rbxcache (studied at version 1.2.0)
 - License: MIT (notice below)
-- The Game assets tab of the Mods page follows its design: a list of what
-  Roblox downloaded, replacing an entry with a file of your own, keeping
-  the original to put back, and never touching 3D content. No Rust code
-  was copied; Elixir's code and UI text are its own. Facts taken from
-  rbxcache: the layout of Roblox's download cache (the columns of its
-  index, the RBXH wrapper of an entry and its checksum seed), the layout
-  of Roblox's texture packs, the layout of its replacement rule files and
-  of its pack list, and the request that asks Roblox's asset service for a
-  texture pack (launcher/core/asset_entry.cc, asset_cache.cc,
-  asset_rules.cc, asset_packs.cc, src/elixir_runtime/signed_in_assets.cc).
-  The Packs tab lists the packs rbxcache publishes at
-  https://raw.githubusercontent.com/PirxcyFinal/rbxcache/main/packs.json;
-  the packs are their authors' work and are fetched when the user turns
-  one on, not shipped with Elixir.
+- Elixir 0.1.16 to 0.1.33 had a Game assets tab and a Packs tab on the
+  Mods page that followed rbxcache's design. Both are removed. What is
+  left of them puts back, once, the entries those tabs had replaced in
+  Roblox's download cache (launcher/core/asset_put_back.cc); it uses two
+  facts taken from rbxcache: the columns of the cache's index and the RBXH
+  wrapper of an entry. No Rust code was copied.
 - The moving skies of the Mods page are Elixir's own code
   (src/graphics/vulkan/sky/real_functions.hlsl, real_effect.hlsl and
   src/graphics/vulkan/sky_maps.cc). The frames they are compiled into
@@ -241,9 +270,7 @@ rbxcache (design, file layouts and sky shader frames)
   Elixir since 0.1.21. The compiled skies are in
   src/graphics/vulkan/generated/sky_shaders_data.inc, which is part of
   Elixir.exe. The layout of Roblox's shader pack
-  (src/graphics/vulkan/shader_pack.cc) is the one rbxcache describes, and
-  the order in which Roblox is asked for an asset
-  (src/elixir_runtime/signed_in_assets.cc) follows its.
+  (src/graphics/vulkan/shader_pack.cc) is the one rbxcache describes.
 
     MIT License
 

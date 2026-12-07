@@ -221,7 +221,7 @@ int ScanDir(void* opened, guest::Dirent*** name_list, DirentFilter filter, Diren
   std::vector<guest::Dirent*> names;
   int error = 0;
   auto release = [&] {
-    for (guest::Dirent* entry : names) GuestFree(entry);
+    for (guest::Dirent* entry : names) GuestOwnedFree(entry);
     CloseFd(dir->fd);
     delete dir;
   };
@@ -229,7 +229,7 @@ int ScanDir(void* opened, guest::Dirent*** name_list, DirentFilter filter, Diren
     guest::Dirent* entry = Next(*dir, &error);
     if (entry == nullptr) break;
     if (filter != nullptr && filter(entry) == 0) continue;
-    auto* copy = static_cast<guest::Dirent*>(GuestMalloc(sizeof(guest::Dirent)));
+    auto* copy = static_cast<guest::Dirent*>(GuestOwnedMalloc(sizeof(guest::Dirent)));
     if (copy == nullptr) {
       release();
       return FailWith(guest::kENOMEM, -1);
@@ -248,7 +248,7 @@ int ScanDir(void* opened, guest::Dirent*** name_list, DirentFilter filter, Diren
       return compare(&px, &py) < 0;
     });
   }
-  auto* array = static_cast<guest::Dirent**>(GuestMalloc(std::max<std::size_t>(1, names.size()) * sizeof(guest::Dirent*)));
+  auto* array = static_cast<guest::Dirent**>(GuestOwnedMalloc(std::max<std::size_t>(1, names.size()) * sizeof(guest::Dirent*)));
   if (array == nullptr) {
     release();
     return FailWith(guest::kENOMEM, -1);

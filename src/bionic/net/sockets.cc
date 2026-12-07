@@ -156,6 +156,25 @@ int CreateSocket(int domain, int type, int protocol) {
       break;
     case guest::kAF_UNIX:
       if (protocol != 0 && protocol != guest::kAF_UNIX) return Fail(guest::kEPROTONOSUPPORT);
+      if (base == guest::kSOCK_DGRAM && UnixDatagramSocketsEnabled()) {
+        const SOCKET token = NewUnixDatagramHostSocket();
+        if (token == INVALID_SOCKET) return Fail(ErrnoFromWinsock(WSAGetLastError()));
+        const int prepared = PrepareHostSocket(token, AF_INET, SOCK_DGRAM);
+        if (prepared != 0) {
+          closesocket(token);
+          return Fail(prepared);
+        }
+        SocketPtr state;
+        try {
+          state = RegisterSocket(token, domain, base, 0, AF_INET);
+          AdoptUnixDatagram(state);
+        } catch (...) {
+          TakeSocket(token);
+          closesocket(token);
+          return Fail(guest::kENOMEM);
+        }
+        return InstallSocket(token, state, flags);
+      }
       if (base != guest::kSOCK_STREAM) {
         return Fail(guest::kESOCKTNOSUPPORT);
       }
@@ -388,6 +407,10 @@ int BindImpl(int fd, const void* address, g_socklen length) {
   SocketRef ref;
   if (!ResolveSocket(fd, &ref, true)) return -1;
   SocketState& state = *ref.state;
+  if (state.unix_datagram != nullptr) {
+    const int bound = UnixDatagramBind(ref.state, address, length);
+    return bound == 0 ? 0 : Fail(bound);
+  }
   HostAddr host;
   std::string unix_name;
   const int translated = GuestToHostAddr(state, address, length, AddrUse::kBind, &host, &unix_name);
@@ -509,6 +532,10 @@ int ConnectImpl(int fd, const void* address, g_socklen length) {
   if (!ResolveSocket(fd, &ref, true)) return -1;
   SocketState& state = *ref.state;
   if (address == nullptr) return Fail(guest::kEFAULT);
+  if (state.unix_datagram != nullptr) {
+    const int connected = UnixDatagramConnect(ref.state, address, length);
+    return connected == 0 ? 0 : Fail(connected);
+  }
 
   if (length >= sizeof(std::uint16_t)) {
     std::uint16_t family;

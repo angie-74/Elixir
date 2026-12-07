@@ -219,6 +219,7 @@ void FinishCurrentThread(PthreadInternal* thread, void* return_value) noexcept {
 void WINAPI OnFlsThreadExit(void* data) {
   auto* thread = static_cast<PthreadInternal*>(data);
   if (thread == nullptr || thread != t_self) return;
+  if (core::ProcessIsEnding()) return;
   const bool guest_work = thread->thread_local_dtors != nullptr || thread->cleanup_stack != nullptr || HasKeyValues();
   if (guest_work && platform::CurrentGuestThread() == nullptr && platform::GuestTlsAvailable()) {
     platform::EnsureGuestThread();

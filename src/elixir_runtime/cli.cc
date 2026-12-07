@@ -140,6 +140,14 @@ const std::vector<OptionSpec>& Options() {
          return {};
        }},
       {"--app-dir", true, [](LaunchOptions* o, const std::string& v) { return PathOption(&o->app_dir, v); }},
+      {"--platform", true,
+       [](LaunchOptions* o, const std::string& v) -> std::string {
+         if (v != "android" && v != "mac") return "expected android or mac, got " + Quoted(v);
+         o->platform = v == "mac" ? v : std::string();
+         return {};
+       }},
+      {"--mac-engine", true, [](LaunchOptions* o, const std::string& v) { return PathOption(&o->mac_engine, v); }},
+      {"--mac-root", true, [](LaunchOptions* o, const std::string& v) { return PathOption(&o->mac_root, v); }},
       {"--data-dir", true, [](LaunchOptions* o, const std::string& v) { return PathOption(&o->data_dir, v); }},
       {"--config", true, [](LaunchOptions* o, const std::string& v) { return PathOption(&o->config_file, v); }},
       {"--crash-dir", true, [](LaunchOptions* o, const std::string& v) { return PathOption(&o->crash_dir, v); }},
@@ -312,6 +320,11 @@ const std::vector<OptionSpec>& Options() {
        }},
       {"--power-throttling", true,
        [](LaunchOptions* o, const std::string& v) { return OnOff(&o->power_throttling, v); }},
+      {"--expect-join", false,
+       [](LaunchOptions* o, const std::string&) -> std::string {
+         o->expect_join = true;
+         return {};
+       }},
       {"--no-session-log", false,
        [](LaunchOptions* o, const std::string&) -> std::string {
          o->session_log = false;
@@ -443,6 +456,10 @@ std::string RuntimeUsage() {
            "  --package <name>            Android package (default: config.json installed.package)\n"
            "  --version-code <n>          versionCode the install must have\n"
            "  --app-dir <dir>             install folder (apps\\<package>\\<versionCode>)\n"
+           "  --platform android|mac      which of Roblox's clients to run (default: android)\n"
+           "  --mac-engine <file>         the engine that runs Roblox's macOS client (with --platform mac)\n"
+           "  --mac-root <dir>            where the macOS system files are kept (default: <data-dir>\\mac)\n"
+           "  --expect-join               the launcher sends a join right after starting (with --platform mac)\n"
            "  --roblox-lib <file>         development override: load this libroblox.so\n"
            "\n"
            "Locations (default: %LOCALAPPDATA%\\Elixir, or .\\data next to the exe in portable mode):\n"
@@ -506,6 +523,10 @@ std::vector<std::string> FormatRuntimeArguments(const LaunchOptions& options) {
   if (!options.package.empty()) add("--package", options.package);
   if (options.version_code) add("--version-code", std::to_string(*options.version_code));
   if (!options.app_dir.empty()) add("--app-dir", NativeUtf8(options.app_dir));
+  if (!options.platform.empty()) add("--platform", options.platform);
+  if (!options.mac_engine.empty()) add("--mac-engine", NativeUtf8(options.mac_engine));
+  if (!options.mac_root.empty()) add("--mac-root", NativeUtf8(options.mac_root));
+  if (options.expect_join) args.push_back("--expect-join");
   if (!options.data_dir.empty()) add("--data-dir", NativeUtf8(options.data_dir));
   if (!options.config_file.empty()) add("--config", NativeUtf8(options.config_file));
   if (!options.crash_dir.empty()) add("--crash-dir", NativeUtf8(options.crash_dir));

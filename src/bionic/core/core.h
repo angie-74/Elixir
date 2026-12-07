@@ -22,9 +22,14 @@ std::string GuestAuxiliaryVector();
 
 using ExitHook = void (*)();
 void AddExitHook(ExitHook hook) noexcept;
+bool ProcessIsEnding() noexcept;
 
 void SetTimeZoneOverride(const char* tz);
 std::string HostTimeZoneIanaName();
+
+using SyscallFallback = bool (*)(std::uint64_t number, const std::uint64_t arguments[6],
+                                 std::int64_t* result) noexcept;
+void SetSyscallFallback(SyscallFallback fallback) noexcept;
 
 using FaultFilter = bool (*)(std::uintptr_t rip) noexcept;
 void SetFaultDeliveryFilter(FaultFilter filter) noexcept;

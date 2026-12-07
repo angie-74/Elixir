@@ -9,6 +9,7 @@
 
 namespace mocktail::runtime {
 class ExternalLaunchBroker;
+struct RobloxExperienceLaunchRequest;
 }
 
 namespace elixir::runtime {
@@ -21,6 +22,9 @@ void AttachLinkJoinBroker(std::shared_ptr<mocktail::runtime::ExternalLaunchBroke
 void DetachLinkJoinBroker();
 
 std::size_t RefuseLinkJoins();
+
+bool TakeWaitingLinkJoin(mocktail::runtime::RobloxExperienceLaunchRequest* request);
+void WipeLinkJoin(mocktail::runtime::RobloxExperienceLaunchRequest* request);
 
 void ResetLinkJoinsForTest();
 

@@ -216,10 +216,24 @@ Json ConfigToJson(const LauncherConfig& config) {
 
   if (config.installed.present()) app_json(root.Set("installed", Json::MakeObject()), config.installed);
 
+  root.Set("platform", PlatformOrDefault(config.platform));
+  if (config.mac.present()) {
+    Json& mac = root.Set("mac", Json::MakeObject());
+    mac.Set("version", config.mac.version);
+    mac.Set("upload", config.mac.upload);
+    mac.Set("install_dir", config.mac.install_dir);
+    mac.Set("engine", config.mac.engine);
+    mac.Set("installed_at", config.mac.installed_at);
+  }
+
   Json& ui = root.Set("ui", Json::MakeObject());
   ui.Set("last_page", config.last_page);
   ui.Set("language", LanguageOrAutomatic(config.language));
   return root;
+}
+
+std::string PlatformOrDefault(std::string_view platform) {
+  return platform == kPlatformMac ? std::string(kPlatformMac) : std::string(kPlatformAndroid);
 }
 
 std::string LanguageOrAutomatic(std::string_view language) {
@@ -389,6 +403,21 @@ LauncherConfig ConfigFromJson(const Json& json, std::vector<std::string>* warnin
   if (const Json* installed = reader.Section("installed")) {
     const InstalledApp app = read_app(installed, "installed");
     if (!app.package.empty()) config.installed = app;
+  }
+
+  if (const Json* platform = json.Find("platform"); platform != nullptr) {
+    const std::string named = platform->is_string() ? platform->AsString() : std::string();
+    config.platform = PlatformOrDefault(named);
+    if (named != config.platform) reader.Warn("platform is not android or mac; using android");
+  }
+  if (const Json* mac = reader.Section("mac")) {
+    MacInstalled installed;
+    reader.String(mac, "mac", "version", &installed.version);
+    reader.String(mac, "mac", "upload", &installed.upload);
+    reader.String(mac, "mac", "install_dir", &installed.install_dir);
+    reader.String(mac, "mac", "engine", &installed.engine);
+    reader.String(mac, "mac", "installed_at", &installed.installed_at);
+    if (installed.present()) config.mac = installed;
   }
 
   if (const Json* ui = reader.Section("ui")) {

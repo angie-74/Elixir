@@ -105,7 +105,7 @@ void App::JoinActivityGame(std::size_t index, bool same_server) {
     ShowToast(T(L"Roblox couldn’t join that experience."));
     return;
   }
-  if (!runtime_.running && game.user_id > 0 && !switching_ && config_.installed.present() &&
+  if (!runtime_.running && game.user_id > 0 && !switching_ && RobloxReady() &&
       PathIsFile(paths_.runtime_exe)) {
     const std::wstring id = std::to_wstring(game.user_id);
     if (id != SignedInAccountId(paths_.data_root)) {
@@ -148,7 +148,7 @@ float App::BuildActivity(Ui& ui, float x, float y, float width) {
   const float cw = width - 2.0f * theme::kCardPadding;
   const std::int64_t now = UnixNow();
   const std::vector<ActivityGame>& games = activity_.games;
-  const bool can_join = !switching_ && config_.installed.present();
+  const bool can_join = !switching_ && RobloxReady();
   const float play_width = ui.ButtonWidth(T(L"Play"));
   const float rejoin_width = ui.ButtonWidth(T(L"Rejoin server"));
 

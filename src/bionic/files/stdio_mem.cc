@@ -99,7 +99,7 @@ class MemstreamBackend final : public StreamBackend {
 
   bool Init() {
     allocated_ = 64;
-    string_ = static_cast<char*>(GuestCalloc(1, allocated_));
+    string_ = static_cast<char*>(GuestOwnedCalloc(1, allocated_));
     if (string_ == nullptr) return false;
     *pbuf_ = string_;
     *psize_ = 0;
@@ -113,7 +113,7 @@ class MemstreamBackend final : public StreamBackend {
     if (end < position_) return Fail(guest::kEOVERFLOW);
     if (end + 1 > allocated_) {
       std::size_t next = std::max(allocated_ * 8 / 5, end + 1);
-      auto* grown = static_cast<char*>(GuestRealloc(string_, next));
+      auto* grown = static_cast<char*>(GuestOwnedRealloc(string_, next));
       if (grown == nullptr) return Fail(guest::kENOMEM);
       std::memset(grown + allocated_, 0, next - allocated_);
       string_ = grown;
@@ -162,7 +162,7 @@ class WideMemstreamBackend final : public StreamBackend {
 
   bool Init() {
     allocated_ = 64;
-    string_ = static_cast<abi::g_wchar*>(GuestCalloc(allocated_, sizeof(abi::g_wchar)));
+    string_ = static_cast<abi::g_wchar*>(GuestOwnedCalloc(allocated_, sizeof(abi::g_wchar)));
     if (string_ == nullptr) return false;
     *pbuf_ = string_;
     *psize_ = 0;
@@ -212,7 +212,7 @@ class WideMemstreamBackend final : public StreamBackend {
   bool Put(abi::g_wchar c) {
     if (position_ + 2 > allocated_) {
       const std::size_t next = std::max(allocated_ * 8 / 5, position_ + 2);
-      auto* grown = static_cast<abi::g_wchar*>(GuestRealloc(string_, next * sizeof(abi::g_wchar)));
+      auto* grown = static_cast<abi::g_wchar*>(GuestOwnedRealloc(string_, next * sizeof(abi::g_wchar)));
       if (grown == nullptr) return false;
       std::memset(grown + allocated_, 0, (next - allocated_) * sizeof(abi::g_wchar));
       string_ = grown;

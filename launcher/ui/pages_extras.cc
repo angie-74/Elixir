@@ -47,25 +47,16 @@ constexpr Credit kThanksCredits[] = {
     {L"libhybris", ELIXIR_TR(L"Reference"), L"https://github.com/libhybris/libhybris"},
     {L"Cordial", ELIXIR_TR(L"Published findings on the same client"), L"https://github.com/luohoa97/cordial"},
     {L"utf8proc", ELIXIR_TR(L"Unicode tables"), L"https://github.com/JuliaStrings/utf8proc"},
+    {L"Rosemary", ELIXIR_TR(L"The engine for Roblox’s macOS client, a separate download"),
+     L"https://github.com/microlift/rosemary"},
+    {L"SDL", ELIXIR_TR(L"Window, input and sound for the macOS client"), L"https://github.com/libsdl-org/SDL"},
 };
 
 }
 
 float App::BuildMods(Ui& ui, float x, float y, float width) {
   y = PageHeader(ui, x, y, width, T(L"Mods"), T(L"Replace Roblox’s textures, sounds and fonts with your own."));
-  const std::vector<std::wstring> tabs = {T(L"Mods folder"), T(L"Game assets"), T(L"Packs")};
-  assets_.tab = std::clamp(assets_.tab, 0, 2);
-  if (ui.Tabs(L"mods.tab", x, y, tabs, &assets_.tab, T(L"Mods"))) {
-    Defer([this] {
-      if (MenuOpen(kSkyControl) || MenuOpen(kReflectControl)) CloseMenu();
-      if (assets_.tab == 1) RefreshAssets(false);
-      if (assets_.tab == 2) RefreshPacks(false);
-      Invalidate();
-    });
-  }
-  y += 32.0f + 16.0f;
-  if (assets_.tab == 1) return BuildAssets(ui, x, y, width);
-  if (assets_.tab == 2) return BuildPacks(ui, x, y, width);
+  const bool android_client = config_.platform != kPlatformMac;
   const float cx = x + theme::kCardPadding;
   const float cw = width - 2.0f * theme::kCardPadding;
   D2D1_RECT_F control{};
@@ -73,7 +64,7 @@ float App::BuildMods(Ui& ui, float x, float y, float width) {
 
   BeginOptions();
   float cy = y;
-  {
+  if (android_client) {
     const float help_width = ui.ButtonWidth(T(L"Help"), glyph::kOpenExternal);
     const float open_width = ui.ButtonWidth(T(L"Open folder"), glyph::kFolder);
     cy = SettingRow(ui, cx, cy, cw, T(L"Mods folder"), T(L"Files here replace Roblox’s files with the same path."),
@@ -91,9 +82,11 @@ float App::BuildMods(Ui& ui, float x, float y, float width) {
       });
     }
   }
-  cy = SettingRow(ui, cx, cy, cw, T(L"Use mods"), L"", ui.ToggleWidth(), 32.0f, &control, false);
-  if (ui.Toggle(L"mods.enabled", control, &config_.mods.enabled, T(L"Use mods"))) SaveConfig();
-  {
+  if (android_client) {
+    cy = SettingRow(ui, cx, cy, cw, T(L"Use mods"), L"", ui.ToggleWidth(), 32.0f, &control, false);
+    if (ui.Toggle(L"mods.enabled", control, &config_.mods.enabled, T(L"Use mods"))) SaveConfig();
+  }
+  if (android_client) {
     const float choose_width = ui.ButtonWidth(T(L"Choose font…"), glyph::kOpenFile);
     const float remove_width = ui.ButtonWidth(T(L"Remove"), glyph::kDelete);
     cy = SettingRow(ui, cx, cy, cw, T(L"Custom font"),
@@ -118,7 +111,7 @@ float App::BuildMods(Ui& ui, float x, float y, float width) {
   }
   D2D1_RECT_F sky_button{};
   cy = SettingRow(ui, cx, cy, cw, T(L"Sky"), T(L"A moving sky in place of each game’s own."), std::min(200.0f, cw), 32.0f,
-                  &sky_button, false);
+                  &sky_button, !android_client);
   const bool sky_open = MenuOpen(kSkyControl);
   if (ui.ComboBox(kSkyControl, sky_button, T(L"Sky"), sky_index == 0 ? T(L"Off") : T(skies[sky_index - 1].title),
                   sky_open, true)) {
@@ -176,7 +169,11 @@ float App::BuildMods(Ui& ui, float x, float y, float width) {
   y = EndOptions(cy) + 16.0f;
   if (sky_pending_) y = Banner(ui, x, y, width, 4, T(L"Changes show the next time Roblox starts."), L"") + 12.0f;
 
-  if (mods_.scanned) {
+  if (!android_client) {
+    y = Banner(ui, x, y, width, 4, T(L"The Mods folder and a custom font work with the Android client for now."), L"") +
+        12.0f;
+  }
+  if (android_client && mods_.scanned) {
     if (summary.used_files == 0 && summary.unused_files == 0) {
       y = Banner(ui, x, y, width, 4, T(L"No mods yet"), L"") + 12.0f;
     }

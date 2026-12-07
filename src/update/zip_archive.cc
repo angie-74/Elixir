@@ -12,6 +12,7 @@
 #include <unistd.h>
 #endif
 
+#include <algorithm>
 #include <array>
 #include <cerrno>
 #include <cstdint>
@@ -311,6 +312,9 @@ bool CurrentInfo(void* archive, ZipEntry* entry, std::string* error) {
   const std::uint32_t unix_mode =
       static_cast<std::uint32_t>((info.external_fa >> 16U) & 0xffffU);
   entry->symbolic_link = (unix_mode & kUnixTypeMask) == kUnixSymbolicLink;
+  constexpr unsigned long kMadeOnUnix = 3;
+  entry->has_unix_permissions = (info.version >> 8U) == kMadeOnUnix && (unix_mode & kUnixTypeMask) != 0;
+  entry->unix_permissions = entry->has_unix_permissions ? (unix_mode & 07777U) : 0;
 #else
   const mode_t unix_mode =
       static_cast<mode_t>((info.external_fa >> 16U) & 0xffffU);
@@ -591,6 +595,41 @@ ZipReadResult ReadZipEntry(const std::filesystem::path& archive_path,
     result.bytes.clear();
     result.error = "ZIP entry failed its CRC check";
   }
+  return result;
+}
+
+ZipReadResult ReadZipEntryStart(const std::filesystem::path& archive_path,
+                                std::string_view entry, std::size_t bytes) {
+  ZipReadResult result;
+  const std::unique_ptr<OpenArchive> archive = Open(archive_path, &result.error);
+  if (!archive) return result;
+  ZipEntry metadata;
+  if (!Locate(archive->handle(), entry, &metadata, &result.error) ||
+      metadata.directory || metadata.symbolic_link) {
+    if (result.error.empty()) result.error = "ZIP entry is invalid";
+    return result;
+  }
+  if (unzOpenCurrentFile(archive->handle()) != UNZ_OK) {
+    result.error = "cannot open compressed ZIP entry";
+    return result;
+  }
+  const std::size_t wanted = static_cast<std::size_t>(
+      std::min<std::uint64_t>(bytes, metadata.uncompressed_size));
+  result.bytes.resize(wanted);
+  std::size_t done = 0;
+  while (done < wanted) {
+    const int read = unzReadCurrentFile(
+        archive->handle(), result.bytes.data() + done,
+        static_cast<unsigned>(std::min<std::size_t>(wanted - done, 64U * 1024U)));
+    if (read <= 0) {
+      unzCloseCurrentFile(archive->handle());
+      result.bytes.clear();
+      result.error = "cannot decompress ZIP entry";
+      return result;
+    }
+    done += static_cast<std::size_t>(read);
+  }
+  unzCloseCurrentFile(archive->handle());
   return result;
 }
 

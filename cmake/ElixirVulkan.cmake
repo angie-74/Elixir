@@ -15,6 +15,7 @@ add_library(elixir_vulkan STATIC
   "${ELIXIR_VULKAN_SRC}/shader_pack.cc"
   "${ELIXIR_VULKAN_SRC}/last_pass.cc"
   "${ELIXIR_VULKAN_SRC}/shader_graft.cc"
+  "${ELIXIR_VULKAN_SRC}/shader_retarget.cc"
   "${ELIXIR_VULKAN_SRC}/weather.cc"
   "${ELIXIR_VULKAN_SRC}/post_chain.cc"
   "${ELIXIR_VULKAN_SRC}/sky_maps.cc"

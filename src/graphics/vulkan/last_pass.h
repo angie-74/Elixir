@@ -49,7 +49,10 @@ struct ShaderLook {
 struct LastPassShape {
   bool linear = false;
   bool whole_view = false;
+  bool translated = false;
 };
+
+inline constexpr std::uint32_t kTranslatedFirstBinding = 512;
 
 struct LastPassJoin {
   std::uint32_t set = 0;

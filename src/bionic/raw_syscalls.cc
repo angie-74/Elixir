@@ -13,6 +13,7 @@
 #include <utility>
 #include <vector>
 
+#include "bionic/core/core.h"
 #include "bionic/runtime.h"
 #include "platform/windows/raw_syscall_trap.h"
 
@@ -43,6 +44,7 @@ constexpr Call kCalls[] = {
     {4, "stat", "stat", 2, Width::kInt, 0},
     {5, "fstat", "fstat", 2, Width::kInt, -1},
     {6, "lstat", "lstat", 2, Width::kInt, 0},
+    {7, "poll", "poll", 3, Width::kInt, -1},
     {8, "lseek", "lseek", 3, Width::kLong, -1},
     {9, "mmap", "mmap", 6, Width::kLong, -1},
     {10, "mprotect", "mprotect", 3, Width::kInt, -1},
@@ -54,29 +56,76 @@ constexpr Call kCalls[] = {
     {20, "writev", "writev", 3, Width::kLong, -1},
     {21, "access", "access", 2, Width::kInt, 0},
     {22, "pipe", "pipe", 1, Width::kInt, -1},
+    {25, "mremap", "mremap", 5, Width::kLong, -1},
+    {26, "msync", "msync", 3, Width::kInt, -1},
+    {27, "mincore", "mincore", 3, Width::kInt, -1},
     {28, "madvise", "madvise", 3, Width::kInt, -1},
     {32, "dup", "dup", 1, Width::kInt, -1},
     {33, "dup2", "dup2", 2, Width::kInt, -1},
+    {40, "sendfile", "sendfile", 4, Width::kLong, -1},
+    {41, "socket", "socket", 3, Width::kInt, -1},
+    {42, "connect", "connect", 3, Width::kInt, -1},
+    {43, "accept", "accept", 3, Width::kInt, -1},
+    {44, "sendto", "sendto", 6, Width::kLong, -1},
+    {45, "recvfrom", "recvfrom", 6, Width::kLong, -1},
+    {46, "sendmsg", "sendmsg", 3, Width::kLong, -1},
+    {47, "recvmsg", "recvmsg", 3, Width::kLong, -1},
+    {48, "shutdown", "shutdown", 2, Width::kInt, -1},
+    {49, "bind", "bind", 3, Width::kInt, -1},
+    {50, "listen", "listen", 2, Width::kInt, -1},
+    {51, "getsockname", "getsockname", 3, Width::kInt, -1},
+    {52, "getpeername", "getpeername", 3, Width::kInt, -1},
+    {53, "socketpair", "socketpair", 4, Width::kInt, -1},
+    {54, "setsockopt", "setsockopt", 5, Width::kInt, -1},
+    {55, "getsockopt", "getsockopt", 5, Width::kInt, -1},
     {72, "fcntl", "fcntl", 3, Width::kInt, -1},
+    {73, "flock", "flock", 2, Width::kInt, -1},
     {74, "fsync", "fsync", 1, Width::kInt, -1},
     {75, "fdatasync", "fdatasync", 1, Width::kInt, -1},
+    {76, "truncate", "truncate", 2, Width::kInt, 0},
     {77, "ftruncate", "ftruncate", 2, Width::kInt, -1},
+    {80, "chdir", "chdir", 1, Width::kInt, 0},
+    {81, "fchdir", "fchdir", 1, Width::kInt, -1},
     {82, "rename", "rename", 2, Width::kInt, 0},
     {83, "mkdir", "mkdir", 2, Width::kInt, 0},
     {84, "rmdir", "rmdir", 1, Width::kInt, 0},
+    {86, "link", "link", 2, Width::kInt, 0},
     {87, "unlink", "unlink", 1, Width::kInt, 0},
+    {88, "symlink", "symlink", 2, Width::kInt, 0},
     {89, "readlink", "readlink", 3, Width::kLong, 0},
+    {90, "chmod", "chmod", 2, Width::kInt, 0},
+    {91, "fchmod", "fchmod", 2, Width::kInt, -1},
     {137, "statfs", "statfs", 2, Width::kInt, 0},
     {138, "fstatfs", "fstatfs", 2, Width::kInt, -1},
+    {149, "mlock", "mlock", 2, Width::kInt, -1},
+    {150, "munlock", "munlock", 2, Width::kInt, -1},
+    {232, "epoll_wait", "epoll_wait", 4, Width::kInt, -1},
+    {233, "epoll_ctl", "epoll_ctl", 4, Width::kInt, -1},
     {257, "openat", "openat", 4, Width::kInt, 1},
     {258, "mkdirat", "mkdirat", 3, Width::kInt, 1},
     {262, "newfstatat", "fstatat", 4, Width::kInt, 1},
     {263, "unlinkat", "unlinkat", 3, Width::kInt, 1},
+    {264, "renameat", "renameat", 4, Width::kInt, 1},
+    {265, "linkat", "linkat", 5, Width::kInt, 1},
+    {266, "symlinkat", "symlinkat", 3, Width::kInt, 0},
     {267, "readlinkat", "readlinkat", 4, Width::kLong, 1},
     {269, "faccessat", "faccessat", 3, Width::kInt, 1},
+    {280, "utimensat", "utimensat", 4, Width::kInt, 1},
+    {281, "epoll_pwait", "epoll_pwait", 5, Width::kInt, -1},
+    {283, "timerfd_create", "timerfd_create", 2, Width::kInt, -1},
+    {285, "fallocate", "fallocate", 4, Width::kInt, -1},
+    {286, "timerfd_settime", "timerfd_settime", 4, Width::kInt, -1},
+    {287, "timerfd_gettime", "timerfd_gettime", 2, Width::kInt, -1},
+    {288, "accept4", "accept4", 4, Width::kInt, -1},
+    {290, "eventfd2", "eventfd", 2, Width::kInt, -1},
+    {291, "epoll_create1", "epoll_create1", 1, Width::kInt, -1},
     {292, "dup3", "dup3", 3, Width::kInt, -1},
     {293, "pipe2", "pipe2", 2, Width::kInt, -1},
+    {316, "renameat2", "renameat2", 5, Width::kInt, 1},
+    {319, "memfd_create", "memfd_create", 2, Width::kInt, 0},
+    {326, "copy_file_range", "copy_file_range", 6, Width::kLong, -1},
     {332, "statx", "statx", 5, Width::kInt, 1},
+    {436, "close_range", "close_range", 3, Width::kInt, -1},
     {439, "faccessat2", "faccessat", 4, Width::kInt, 1},
 };
 constexpr std::size_t kCallCount = sizeof(kCalls) / sizeof(kCalls[0]);
@@ -173,6 +222,18 @@ std::int64_t Handle(const platform::RawSyscallRequest& request) {
   return result;
 }
 
+bool CallLibcFunction(std::uint64_t number, const std::uint64_t arguments[6], std::int64_t* result) noexcept {
+  std::size_t index = 0;
+  const Call* const call = FindCall(number, &index);
+  const LibcFunction function = call != nullptr ? g_functions[index].load(std::memory_order_acquire) : nullptr;
+  if (function == nullptr) return false;
+  std::uint64_t a[6] = {};
+  for (std::size_t i = 0; i < call->arguments; ++i) a[i] = arguments[i];
+  *result = function(a[0], a[1], a[2], a[3], a[4], a[5]);
+  if (call->width == Width::kInt) *result = static_cast<std::int32_t>(*result);
+  return true;
+}
+
 }
 
 const char* RawSyscallName(std::uint64_t number) noexcept {
@@ -189,26 +250,20 @@ std::int64_t RawSyscall(std::uint64_t number, const std::uint64_t arguments[6]) 
   const int saved = *error;
   *error = 0;
   std::int64_t result = -1;
-  std::size_t index = 0;
-  const Call* const call = FindCall(number, &index);
-  const LibcFunction function = call != nullptr ? g_functions[index].load(std::memory_order_acquire) : nullptr;
-  if (function != nullptr) {
-    std::uint64_t a[6] = {};
-    for (std::size_t i = 0; i < call->arguments; ++i) a[i] = arguments[i];
-    result = function(a[0], a[1], a[2], a[3], a[4], a[5]);
-    if (call->width == Width::kInt) result = static_cast<std::int32_t>(result);
-  } else if (number == kGetcwd && g_getcwd.load(std::memory_order_acquire) != nullptr) {
-    char* const buffer = reinterpret_cast<char*>(arguments[0]);
-    if (g_getcwd.load(std::memory_order_acquire)(buffer, arguments[1]) != nullptr) {
-      result = static_cast<std::int64_t>(std::strlen(buffer)) + 1;
+  if (!CallLibcFunction(number, arguments, &result)) {
+    const LibcGetcwd getcwd = g_getcwd.load(std::memory_order_acquire);
+    const LibcSyscall libc_syscall = g_syscall.load(std::memory_order_acquire);
+    if (number == kGetcwd && getcwd != nullptr) {
+      char* const buffer = reinterpret_cast<char*>(arguments[0]);
+      if (getcwd(buffer, arguments[1]) != nullptr) result = static_cast<std::int64_t>(std::strlen(buffer)) + 1;
+    } else if (libc_syscall != nullptr) {
+      result = libc_syscall(static_cast<std::int64_t>(number), static_cast<std::int64_t>(arguments[0]),
+                            static_cast<std::int64_t>(arguments[1]), static_cast<std::int64_t>(arguments[2]),
+                            static_cast<std::int64_t>(arguments[3]), static_cast<std::int64_t>(arguments[4]),
+                            static_cast<std::int64_t>(arguments[5]));
+    } else {
+      *error = guest::kENOSYS;
     }
-  } else if (const LibcSyscall libc_syscall = g_syscall.load(std::memory_order_acquire)) {
-    result = libc_syscall(static_cast<std::int64_t>(number), static_cast<std::int64_t>(arguments[0]),
-                          static_cast<std::int64_t>(arguments[1]), static_cast<std::int64_t>(arguments[2]),
-                          static_cast<std::int64_t>(arguments[3]), static_cast<std::int64_t>(arguments[4]),
-                          static_cast<std::int64_t>(arguments[5]));
-  } else {
-    *error = guest::kENOSYS;
   }
   if (result == -1 && *error != 0) result = -static_cast<std::int64_t>(*error);
   *error = saved;
@@ -222,6 +277,7 @@ void InstallRawSyscalls(const ExportTable& table) {
   }
   g_syscall.store(reinterpret_cast<LibcSyscall>(table.Find(kLibc, "syscall")), std::memory_order_release);
   g_getcwd.store(reinterpret_cast<LibcGetcwd>(table.Find(kLibc, "getcwd")), std::memory_order_release);
+  core::SetSyscallFallback(&CallLibcFunction);
   platform::SetRawSyscallHandler(&Handle);
 }
 

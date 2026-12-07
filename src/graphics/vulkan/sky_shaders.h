@@ -27,7 +27,10 @@ struct SkyOptions {
   int weather = 1;
   bool light_match = false;
   bool everywhere = false;
+  bool translated = false;
 };
+
+bool SkyShadersTranslated();
 
 std::vector<std::string> SkyNames();
 bool IsSkyName(std::string_view name);
@@ -100,14 +103,16 @@ struct SkyBinding {
 };
 
 bool SkyPlanFits(const SkyPlan& plan, const std::vector<SkyBinding>& buffers, const std::vector<SkyBinding>& textures,
-                 const std::vector<std::uint32_t>& vertex_locations, std::string* why);
+                 const std::vector<std::uint32_t>& vertex_locations, std::string* why,
+                 const std::vector<SkyBinding>* translated_samplers = nullptr);
 
 enum class SkyPaint { kSky, kNothing };
 
 SkyPaint SkyPaintFor(const SkyPlan& plan, bool blended, VkBlendFactor source, VkBlendFactor destination,
                      VkBlendOp operation);
 
-bool SkyShaderIsKnown(std::string_view name, const ShaderInterface& shader, std::string* why);
+bool SkyShaderIsKnown(std::string_view name, const ShaderInterface& shader, std::string* why,
+                      bool translated = false);
 
 struct SkyClock {
   float turn = 0.0f;

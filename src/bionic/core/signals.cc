@@ -1154,7 +1154,7 @@ void ResetSignalToDefault(int sig) noexcept {
                 DescribeSignal(sig, buffer, sizeof(buffer)));
   HostLog(7, "libc", message);
   HostLogFlush();
-  if (DefaultDumpsCore(sig)) RaiseFailFastException(nullptr, nullptr, 0);
+  if (DefaultDumpsCore(sig)) HostFailFast(static_cast<unsigned>(128 + sig));
   TerminateProcess(GetCurrentProcess(), static_cast<UINT>(128 + sig));
   ExitProcess(static_cast<UINT>(128 + sig));
 }

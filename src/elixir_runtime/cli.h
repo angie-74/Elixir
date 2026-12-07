@@ -41,6 +41,10 @@ struct LaunchOptions {
   std::string package;
   std::optional<std::int64_t> version_code;
   std::filesystem::path app_dir;
+  std::string platform;
+  std::filesystem::path mac_engine;
+  std::filesystem::path mac_root;
+  bool expect_join = false;
   std::filesystem::path data_dir;
   std::optional<int> instance;
   std::filesystem::path config_file;

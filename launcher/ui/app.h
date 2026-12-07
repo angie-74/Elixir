@@ -36,13 +36,12 @@
 #include "core/instance.h"
 #include "core/instances.h"
 #include "core/link_request.h"
+#include "core/mac_client.h"
 #include "core/roblox_download.h"
 #include "core/roblox_links.h"
 #include "core/roblox_update.h"
 #include "core/update.h"
 #include "core/util.h"
-#include "core/asset_browser.h"
-#include "core/asset_packs.h"
 #include "core/mods.h"
 #include "core/notices.h"
 #include "core/shortcuts.h"
@@ -128,6 +127,11 @@ struct AppOptions {
   std::function<bool()> runtime_probe;
   std::function<std::uint32_t()> control_accent_probe;
   std::function<RobloxReleaseList()> roblox_version_probe;
+  std::function<MacLatest()> mac_latest_probe;
+  ULONGLONG mac_check_fresh_ms = 10 * 60 * 1000;
+  std::function<MacInstallResult(const LauncherPaths&, const MacInstalled&, const MacProgressCallback&,
+                                 const std::atomic<bool>*)>
+      mac_install_runner;
   std::function<RobloxUpdateOutcome(const RobloxUpdateRequest&, const RobloxUpdateProgressCallback&,
                                     const std::atomic<bool>*)>
       roblox_update_runner;
@@ -135,7 +139,6 @@ struct AppOptions {
   bool launch_now = false;
   bool installed = false;
   HttpGetFunction web_get;
-  AssetFetchFunction asset_fetch;
   AppMode mode = AppMode::kLauncher;
   InstallEnvironment install_environment;
   std::wstring install_source;
@@ -195,26 +198,6 @@ class App final : public AccessibilityHost {
   bool fast_flags_dirty() const;
   const std::wstring& fast_flags_message() const { return fast_flags_.message; }
   void DeferForTest(std::function<void()> action) { Defer(std::move(action)); }
-  void ShowAssetsForTest() {
-    assets_.tab = 1;
-    RefreshAssets(true);
-  }
-  void ShowPacksForTest() {
-    assets_.tab = 2;
-    RefreshPacks(true);
-  }
-  const std::vector<AssetPack>& asset_packs() const { return assets_.packs; }
-  void AddPackForTest(const std::wstring& file) {
-    AssetPack pack;
-    pack.id = "my-" + AssetPackIdFor(WideToUtf8(FileNameOf(file)));
-    pack.name = FileNameOf(file);
-    SetUpPack(std::move(pack), file);
-  }
-  bool assets_busy() const {
-    return assets_.loading || assets_.working || assets_.drawing || assets_.packs_loading;
-  }
-  const std::vector<AssetItem>& assets() const { return assets_.items; }
-  void ReplaceAssetForTest(const std::string& key, const std::wstring& file) { ReplaceAssetWith(key, file); }
   const std::string* PendingJoinForTest() const { return pending_join_ ? &pending_join_->request : nullptr; }
   void SetGraphicsCardsForTest(std::vector<GraphicsCard> cards) {
     graphics_cards_ = std::move(cards);
@@ -445,9 +428,6 @@ class App final : public AccessibilityHost {
   float BuildAboutCredits(Ui& ui, float x, float y, float width);
   float BuildAboutLicenses(Ui& ui, float x, float y, float width);
   float BuildMods(Ui& ui, float x, float y, float width);
-  float BuildAssets(Ui& ui, float x, float y, float width);
-  float BuildPacks(Ui& ui, float x, float y, float width);
-  void DrawAssetPicture(Ui& ui, const D2D1_RECT_F& rect, std::size_t index, float radius);
   float BuildShortcuts(Ui& ui, float x, float y, float width);
   float BuildActivity(Ui& ui, float x, float y, float width);
   float BuildFastFlags(Ui& ui, float x, float y, float width);
@@ -604,28 +584,43 @@ class App final : public AccessibilityHost {
   void SwitchToInstalledVersion(const InstalledApp& next, SwitchDone done);
   void AskRollBackRoblox();
   void RollBackRoblox();
+  struct MacInstallFlow {
+    enum class Stage { kIdle, kRunning, kFailed };
+    Stage stage = Stage::kIdle;
+    MacStage phase = MacStage::kChecking;
+    int percent = -1;
+    std::wstring error;
+    std::shared_ptr<std::atomic<bool>> cancel;
+    bool asked = false;
+    bool checking = false;
+    bool installed_now = false;
+    bool play_when_checked = false;
+    bool checked_for_play = false;
+    ULONGLONG checked_tick = 0;
+    MacLatest latest;
+  };
+  bool MacUpdateBeforePlaying();
+  MacInstallFlow mac_install_;
+  bool RobloxReady() const;
+  bool MacOffered() const;
+  bool MacInstallRunning() const { return mac_install_.stage == MacInstallFlow::Stage::kRunning; }
+  void ChoosePlatform(int index);
+  std::wstring MacInstallStatus() const;
+  void CheckMacVersion();
+  void StartMacInstall();
+  void FinishMacInstall(const MacInstallResult& result);
+  void AppendMacInstallLog(const std::string& log);
+  float BuildPlatformChoice(Ui& ui, float x, float y, float width, D2D1_RECT_F* button, bool* open);
+  void BuildPlatformMenu(Ui& ui, const D2D1_RECT_F& button);
+  float BuildMacInstall(Ui& ui, float x, float y, float width);
+  float BuildAndroidInstall(Ui& ui, float x, float y, float width);
+  static constexpr wchar_t kPlatformControl[] = L"install.platform";
   void LaunchRuntimeNow();
   std::wstring BackupsRoot() const { return JoinPath(paths_.data_root, L"backups"); }
   float BuildRobloxUpdates(Ui& ui, float x, float y, float width);
   float BuildRobloxVersions(Ui& ui, float x, float y, float width);
 
   void RefreshMods();
-  void RefreshAssets(bool force);
-  void RebuildAssetItems();
-  void QueueAssetThumbnails(const std::vector<std::size_t>& wanted);
-  const AssetItem* SelectedAsset() const;
-  void ChooseAssetReplacement();
-  void ReplaceAssetWith(const std::string& key, const std::wstring& file);
-  void PutBackSelectedAsset();
-  void OpenSelectedAsset();
-  void SaveSelectedAsset();
-  void ApplyAssetsNow();
-  void RefreshPacks(bool force);
-  void TogglePack(const std::string& id);
-  void SetUpPack(AssetPack pack, std::wstring rules_file);
-  void ChoosePackFile();
-  void RemovePack(const std::string& id);
-  void FinishAssetWork(const AssetApplyResult& result, const std::wstring& error);
   void ChooseCustomFont();
   void ApplyCustomFontFile(const std::wstring& font);
   void RemoveCustomFontMod();
@@ -760,43 +755,6 @@ class App final : public AccessibilityHost {
     int message_status = 4;
   };
   ModsView mods_;
-  struct PackGate {
-    std::mutex mutex;
-    bool applying = false;
-    bool skip = false;
-  };
-  struct AssetsView {
-    int tab = 0;
-    int filter = 0;
-    bool loading = false;
-    bool loaded = false;
-    bool missing = false;
-    float progress = 0.0f;
-    std::wstring error;
-    std::shared_ptr<AssetSnapshot> snapshot;
-    std::vector<AssetRecord> records;
-    std::vector<AssetItem> items;
-    std::vector<std::wstring> thumbnail_files;
-    std::unordered_map<std::wstring, int> thumbnails;
-    int limit = 120;
-    std::string selected;
-    bool drawing = false;
-    bool working = false;
-    bool pending = false;
-    bool applied_for_launch = false;
-    bool launch_after = false;
-    std::vector<AssetPack> listed_packs;
-    std::vector<AssetPack> packs;
-    bool packs_loading = false;
-    bool packs_loaded = false;
-    bool packs_list_failed = false;
-    bool signed_in = false;
-    std::string pack_working;
-    std::shared_ptr<PackGate> pack_gate;
-    float pack_progress = 0.0f;
-    std::wstring message;
-  };
-  AssetsView assets_;
   struct ShortcutsView {
     bool loading = false;
     bool loaded = false;
@@ -827,6 +785,8 @@ class App final : public AccessibilityHost {
   std::vector<NoticeBlock> notices_;
   std::wstring license_text_;
   std::optional<PendingJoin> pending_join_;
+  std::optional<PendingJoin> join_after_restart_;
+  void RestartForPendingJoin();
   RobloxVersionCheck roblox_version_;
   RobloxUpdateFlow roblox_update_;
   RobloxVersionList roblox_list_;
@@ -843,6 +803,8 @@ class App final : public AccessibilityHost {
   bool option_cards_ = false;
   bool switching_ = false;
   bool preparing_assets_ = false;
+  bool putting_assets_back_ = false;
+  bool assets_put_back_for_launch_ = false;
   std::shared_ptr<std::atomic<int>> pending_work_ = std::make_shared<std::atomic<int>>(0);
 
   HWND hwnd_ = nullptr;

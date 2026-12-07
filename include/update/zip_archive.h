@@ -16,6 +16,8 @@ struct ZipEntry {
   std::uint64_t uncompressed_size = 0;
   bool directory = false;
   bool symbolic_link = false;
+  std::uint32_t unix_permissions = 0;
+  bool has_unix_permissions = false;
 };
 
 struct ZipListResult {
@@ -37,6 +39,9 @@ ZipListResult ListZipEntries(const std::filesystem::path& archive,
 
 ZipReadResult ReadZipEntry(const std::filesystem::path& archive,
                            std::string_view entry, std::size_t maximum_bytes);
+
+ZipReadResult ReadZipEntryStart(const std::filesystem::path& archive,
+                                std::string_view entry, std::size_t bytes);
 
 bool ExtractZipEntry(const std::filesystem::path& archive,
                      std::string_view entry,

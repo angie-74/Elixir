@@ -82,6 +82,8 @@ const RuntimeOptions& Options();
 
 void HostLog(int priority, const char* tag, const char* message) noexcept;
 void HostLogFlush() noexcept;
+inline constexpr unsigned kFailFastGraceMilliseconds = 20000;
+[[noreturn]] void HostFailFast(unsigned exit_code) noexcept;
 void DescribeCode(std::uintptr_t address, char* text, std::size_t size) noexcept;
 
 std::string FutexStatisticsReport();

@@ -19,6 +19,7 @@
 #include <iterator>
 #include <thread>
 
+#include "core/asset_put_back.h"
 #include "core/diagnostics.h"
 #include "core/fflags_file.h"
 #include "core/json.h"
@@ -159,7 +160,8 @@ SIZE MinimumWindowSize(UINT dpi, const RECT& work_area) {
 }
 
 Page StartPage(const LauncherConfig& config) {
-  return config.installed.present() ? Page::kActivity : Page::kInstall;
+  const bool installed = config.platform == kPlatformMac ? config.mac.present() : config.installed.present();
+  return installed ? Page::kActivity : Page::kInstall;
 }
 
 bool PageFromKey(std::string_view key, Page* page) {
@@ -187,6 +189,7 @@ App::App(AppOptions options)
   if (!EnsureLauncherDirectories(paths_, &error)) save_error_ = SettingsSaveError(error);
   load_result_ = store_.Load();
   config_ = load_result_.config;
+  paths_.mac_client = config_.platform == kPlatformMac;
   load_notice_ = load_result_.outcome == LoadOutcome::kRecoveredFromBackup ||
                  load_result_.outcome == LoadOutcome::kResetToDefaults || !load_result_.saved;
   config_.graphics.present_mode = PresentMode::kFifo;
@@ -266,7 +269,11 @@ bool App::Create() {
   if (options_.launch_now) {
     StartLauncherServices();
     if (!overlay_.open) {
-      if (!config_.installed.present() && RobloxUpdatePossible()) {
+      if (config_.platform == kPlatformMac && !RobloxReady() && MacSupportAvailable()) {
+        play_after_roblox_install_ = true;
+        page_ = Page::kInstall;
+        StartMacInstall();
+      } else if (config_.platform != kPlatformMac && !config_.installed.present() && RobloxUpdatePossible()) {
         play_after_roblox_install_ = true;
         page_ = Page::kInstall;
         StartRobloxUpdate(false);
@@ -2037,7 +2044,16 @@ void App::Play() {
     ShowOverlay(std::move(overlay));
     return;
   }
-  if (!config_.installed.present()) {
+  if (config_.platform == kPlatformMac && config_.mac.present() && !RobloxReady() && MacSupportAvailable() &&
+      (!options_.test_mode || options_.mac_install_runner)) {
+    if (!MacInstallRunning()) {
+      play_after_roblox_install_ = true;
+      Navigate(Page::kInstall);
+      StartMacInstall();
+    }
+    return;
+  }
+  if (!RobloxReady()) {
     Overlay overlay;
     overlay.id = L"play.noapp";
     overlay.status = 1;
@@ -2048,6 +2064,7 @@ void App::Play() {
     ShowOverlay(std::move(overlay));
     return;
   }
+  if (MacUpdateBeforePlaying()) return;
   if (options_.test_mode) return;
   if (switching_) {
     ShowToast(T(L"Roblox is being updated. Press Play again in a moment."));
@@ -2057,11 +2074,12 @@ void App::Play() {
 }
 
 void App::LaunchRuntimeNow() {
-  if (runtime_.running || options_.test_mode || !PathIsFile(paths_.runtime_exe) || !config_.installed.present()) {
+  if (runtime_.running || options_.test_mode || !PathIsFile(paths_.runtime_exe) || !RobloxReady()) {
     return;
   }
   if (preparing_assets_) return;
-  const std::wstring install_dir = Utf8ToWide(config_.installed.install_dir);
+  const bool android = config_.platform != kPlatformMac;
+  const std::wstring install_dir = android ? Utf8ToWide(config_.installed.install_dir) : std::wstring();
   if (!install_dir.empty() && !PathIsDirectory(JoinPath(install_dir, L"assets"))) {
     preparing_assets_ = true;
     ShowLaunchProgress(T(L"Configuring Roblox…"), false);
@@ -2087,32 +2105,27 @@ void App::LaunchRuntimeNow() {
     Invalidate();
     return;
   }
-  bool pack_being_set_up = false;
-  if (assets_.working) {
-    if (assets_.pack_gate != nullptr) {
-      std::lock_guard<std::mutex> lock(assets_.pack_gate->mutex);
-      if (!assets_.pack_gate->applying) {
-        assets_.pack_gate->skip = true;
-        pack_being_set_up = true;
-      }
-    }
-    if (!pack_being_set_up) {
-      assets_.launch_after = true;
-      ShowLaunchProgress(T(L"Configuring Roblox…"), false);
-      return;
-    }
-  }
-  if (!pack_being_set_up && !assets_.applied_for_launch && AssetRulesNeedApplying(paths_, paths_)) {
-    assets_.launch_after = true;
+  if (putting_assets_back_) return;
+  if (android && !assets_put_back_for_launch_ && AssetLeftoversWait(paths_, paths_)) {
+    putting_assets_back_ = true;
     ShowLaunchProgress(T(L"Configuring Roblox…"), false);
-    ApplyAssetsNow();
+    const LauncherPaths paths = paths_;
+    RunInBackground([this, paths]() -> std::function<void()> {
+      PutBackReplacedAssets(paths);
+      RemoveAssetLeftovers(paths);
+      return [this] {
+        putting_assets_back_ = false;
+        assets_put_back_for_launch_ = true;
+        LaunchRuntimeNow();
+      };
+    });
     Invalidate();
     return;
   }
-  assets_.applied_for_launch = false;
+  assets_put_back_for_launch_ = false;
   if (config_dirty_) SaveConfigNow();
-  ShareSettingsWith(paths_, paths_);
-  const RuntimeLaunch launch = LaunchRuntime(config_, paths_);
+  if (android) ShareSettingsWith(paths_, paths_);
+  const RuntimeLaunch launch = LaunchRuntime(config_, paths_, pending_join_.has_value());
   if (!launch.ok) {
     CloseLaunchProgress();
     Overlay overlay;
@@ -2211,7 +2224,7 @@ void App::ShowLaunchProgress(const std::wstring& message, bool can_cancel) {
   if (options_.test_mode || hwnd_ == nullptr) return;
   LaunchProgress::View view;
   view.message = message;
-  if (config_.installed.present()) view.version = TF(L"Version: {0}", Utf8ToWide(config_.installed.version_name));
+  if (RobloxReady()) view.version = TF(L"Version: {0}", Utf8ToWide(InstalledRobloxVersion(config_)));
   view.cancel_enabled = can_cancel;
   launch_progress_.Show(std::move(view), [this] {
     Post([this] {
@@ -2271,19 +2284,21 @@ void App::OnRuntimeExited(DWORD exit_code) {
   PrefetchAccountPictures();
   if (page_ == Page::kGlobalSettings) RefreshGlobalSettings();
   if (page_ == Page::kSettings) MeasureCaches();
+  if (join_after_restart_) {
+    pending_join_ = std::move(join_after_restart_);
+    join_after_restart_.reset();
+    Play();
+    if (runtime_.running) {
+      Invalidate();
+      return;
+    }
+  }
   if (ShouldRestartRuntime(exit_code, stopped, GetTickCount64(), last_runtime_restart_)) {
     last_runtime_restart_ = GetTickCount64();
     LaunchRuntimeNow();
     if (runtime_.running) {
       Invalidate();
       return;
-    }
-  }
-  if (!assets_.launch_after) {
-    if (assets_.pending) {
-      ApplyAssetsNow();
-    } else if (page_ == Page::kMods && assets_.tab == 1) {
-      RefreshAssets(true);
     }
   }
   if (exit_code != 0 && exit_code != kRuntimeRestartExitCode && !stopped) {

@@ -45,6 +45,8 @@ add_library(elixir_apk STATIC
   src/update/apk_provider.cc
   src/update/apk_signature.cc
   src/update/compatibility_catalog.cc
+  src/update/mac_deployment.cc
+  src/update/macho_image.cc
   src/update/payload_integrity.cc
   src/update/zip_archive.cc
   src/compat/elf_build_id.cc
@@ -117,6 +119,8 @@ elixir_apk_test(elixir_apk_elf_build_id_test
   ${ELIXIR_APK_TEST_DIR}/elf_build_id_test.cc)
 elixir_apk_test(elixir_apk_zip_archive_test
   ${ELIXIR_APK_TEST_DIR}/zip_archive_test.cc)
+elixir_apk_test(elixir_apk_mac_deployment_test
+  ${ELIXIR_APK_TEST_DIR}/mac_deployment_test.cc)
 
 elixir_apk_test(elixir_apk_android_manifest_test
   ${ELIXIR_APK_TEST_DIR}/android_manifest_test.cc)

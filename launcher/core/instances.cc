@@ -168,6 +168,7 @@ LauncherPaths InstancePaths(const LauncherPaths& paths, int instance) {
   result.bundle_dir = paths.bundle_dir;
   result.accounts_dir = paths.accounts_dir;
   result.activity_dir = paths.activity_dir;
+  result.mac_client = paths.mac_client;
   return result;
 }
 
@@ -180,6 +181,7 @@ bool PrepareInstance(const LauncherConfig& config, const LauncherPaths& paths, i
   }
   const LauncherPaths target = InstancePaths(paths, instance);
   if (!EnsureDirectory(target.data_root, error)) return false;
+  if (config.platform == kPlatformMac) return true;
   const std::string& package = config.installed.package.empty() ? std::string("com.roblox.client") : config.installed.package;
   const std::wstring source_app = JoinPath(paths.android_data_dir, Utf8ToWide(package));
   const std::wstring target_app = JoinPath(target.android_data_dir, Utf8ToWide(package));

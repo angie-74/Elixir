@@ -7,6 +7,7 @@
 #include <cstring>
 
 #include "bionic/files/files_internal.h"
+#include "platform/windows/unix_mode.h"
 
 namespace elixir::bionic::files {
 
@@ -16,8 +17,7 @@ void FortifyFatal(const char* function, const char* what) noexcept {
                 what != nullptr ? what : "prevented buffer overflow");
   HostLog(7 , "libc", message);
   HostLogFlush();
-  RaiseFailFastException(nullptr, nullptr, 0);
-  for (;;) TerminateProcess(GetCurrentProcess(), 134);
+  HostFailFast(134);
 }
 
 std::wstring Utf8ToWide(std::string_view text) {
@@ -152,6 +152,82 @@ int PathErrnoFromWin32(DWORD error, const std::wstring& host_path) {
 
 bool IsSymlinkTag(DWORD tag) noexcept {
   return tag == IO_REPARSE_TAG_SYMLINK || tag == IO_REPARSE_TAG_MOUNT_POINT || tag == 0xA000001DUL ;
+}
+
+namespace {
+
+struct StatLxInformation {
+  LARGE_INTEGER FileId;
+  LARGE_INTEGER CreationTime;
+  LARGE_INTEGER LastAccessTime;
+  LARGE_INTEGER LastWriteTime;
+  LARGE_INTEGER ChangeTime;
+  LARGE_INTEGER AllocationSize;
+  LARGE_INTEGER EndOfFile;
+  ULONG FileAttributes;
+  ULONG ReparseTag;
+  ULONG NumberOfLinks;
+  ACCESS_MASK EffectiveAccess;
+  ULONG LxFlags;
+  ULONG LxUid;
+  ULONG LxGid;
+  ULONG LxMode;
+  ULONG LxDeviceIdMajor;
+  ULONG LxDeviceIdMinor;
+};
+constexpr ULONG kLxHasMode = 0x4;
+constexpr int kFileStatLxInformation = 70;
+constexpr int kFileStatLxByNameInfo = 1;
+
+struct IoStatus {
+  void* status;
+  ULONG_PTR information;
+};
+using NtQueryInformationFileFn = LONG(NTAPI*)(HANDLE, IoStatus*, void*, ULONG, int);
+using StatByNameFn = BOOL(WINAPI*)(PCWSTR, int, PVOID, ULONG);
+
+template <typename Fn>
+Fn SystemFunction(const wchar_t* module, const char* name) noexcept {
+  HMODULE handle = GetModuleHandleW(module);
+  if (handle == nullptr) return nullptr;
+  return reinterpret_cast<Fn>(reinterpret_cast<void*>(GetProcAddress(handle, name)));
+}
+
+}
+
+bool ReadStoredMode(HANDLE handle, std::uint32_t* mode) noexcept {
+  static const auto query = SystemFunction<NtQueryInformationFileFn>(L"ntdll.dll", "NtQueryInformationFile");
+  if (query == nullptr) return false;
+  StatLxInformation lx{};
+  IoStatus status{};
+  if (query(handle, &status, &lx, sizeof(lx), kFileStatLxInformation) < 0) return false;
+  if ((lx.LxFlags & kLxHasMode) == 0) return false;
+  *mode = lx.LxMode & 07777;
+  return true;
+}
+
+bool ReadStoredModeByName(const std::wstring& host, std::uint32_t* mode) noexcept {
+  static const StatByNameFn by_name = [] {
+    StatByNameFn found = SystemFunction<StatByNameFn>(L"kernelbase.dll", "GetFileInformationByName");
+    return found != nullptr ? found : SystemFunction<StatByNameFn>(L"kernel32.dll", "GetFileInformationByName");
+  }();
+  if (by_name == nullptr) return false;
+  StatLxInformation lx{};
+  if (!by_name(host.c_str(), kFileStatLxByNameInfo, &lx, sizeof(lx))) return false;
+  if ((lx.LxFlags & kLxHasMode) == 0) return false;
+  *mode = lx.LxMode & 07777;
+  return true;
+}
+
+bool WriteStoredMode(HANDLE handle, std::uint32_t mode, StoredType type) noexcept {
+  if (type == StoredType::kFromHandle) {
+    FILE_BASIC_INFO basic{};
+    if (!GetFileInformationByHandleEx(handle, FileBasicInfo, &basic, sizeof(basic))) return false;
+    type = (basic.FileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0 ? StoredType::kDirectory : StoredType::kFile;
+  }
+  return platform::WriteUnixMode(handle, mode,
+                                 type == StoredType::kDirectory ? platform::UnixFileKind::kDirectory
+                                                                : platform::UnixFileKind::kFile);
 }
 
 bool QueryHandleInfo(HANDLE handle, HostFileInfo* info) noexcept {

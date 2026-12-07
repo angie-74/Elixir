@@ -83,4 +83,6 @@ namespace linker {
 
     int dlclose_unlocked(void* handle);
 
+    void set_before_constructors(void (*observer)(void* handle));
+
 }

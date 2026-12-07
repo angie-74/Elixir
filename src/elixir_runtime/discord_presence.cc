@@ -16,6 +16,7 @@
 
 #include "discord_rpc/discord_rpc_client.h"
 #include "discord_rpc/exceptions.h"
+#include "elixir_runtime/activity_journal.h"
 #include "elixir_runtime/host_log.h"
 #include "runtime/roblox_experience_launch_request.h"
 
@@ -341,7 +342,12 @@ class DiscordPresence::Impl {
       if (request != nullptr) {
         shared.place_id = request->place_id;
         shared.request_job_id = request->game_instance_id;
-        shared.server = !request->reserved_server_access_code.empty()                     ? Server::kReserved
+        const std::string& origin = request->join_attempt_origin;
+        shared.server = origin == kJoinSeenInClientLog                                    ? Server::kUnknown
+                        : origin == kPublicJoinSeenInClientLog                            ? Server::kPublic
+                        : origin == kPrivateJoinSeenInClientLog                           ? Server::kPrivate
+                        : origin == kReservedJoinSeenInClientLog                          ? Server::kReserved
+                        : !request->reserved_server_access_code.empty()                   ? Server::kReserved
                         : !request->access_code.empty() || !request->link_code.empty() ? Server::kPrivate
                                                                                         : Server::kPublic;
       }
@@ -376,7 +382,7 @@ class DiscordPresence::Impl {
   unsigned activities_sent() const { return activities_sent_.load(); }
 
  private:
-  enum class Server { kPublic, kPrivate, kReserved };
+  enum class Server { kPublic, kPrivate, kReserved, kUnknown };
 
   struct Shared {
     mr::RobloxExperiencePresencePhase phase = mr::RobloxExperiencePresencePhase::kBrowsing;

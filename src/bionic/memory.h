@@ -5,7 +5,25 @@
 
 #include <cstddef>
 
+#include "abi/sysv_abi.h"
+
 namespace elixir::bionic {
+
+struct ProgramAllocator {
+  abi::SysvFn<void*(std::size_t)> allocate = nullptr;
+  abi::SysvFn<void*(std::size_t, std::size_t)> allocate_zeroed = nullptr;
+  abi::SysvFn<void*(void*, std::size_t)> resize = nullptr;
+  abi::SysvFn<void(void*)> release = nullptr;
+};
+bool SetProgramAllocator(const ProgramAllocator& allocator) noexcept;
+void ClearProgramAllocator() noexcept;
+bool HasProgramAllocator() noexcept;
+
+void* GuestOwnedMalloc(std::size_t size) noexcept;
+void* GuestOwnedCalloc(std::size_t count, std::size_t size) noexcept;
+void* GuestOwnedRealloc(void* block, std::size_t size) noexcept;
+void GuestOwnedFree(void* block) noexcept;
+char* GuestOwnedStrdup(const char* text) noexcept;
 
 void* GuestMalloc(std::size_t size) noexcept;
 void* GuestCalloc(std::size_t count, std::size_t size) noexcept;

@@ -22,6 +22,10 @@ constexpr std::size_t kFlagBytes = 64;
 constexpr std::size_t kFeatureBytes = 65;
 constexpr std::size_t kRecordBytes = 64;
 constexpr std::size_t kBlobHeaderBytes = 24;
+constexpr std::size_t kLibraryHeaderBytes = 12;
+constexpr std::uint32_t kMetalLibraryMagic = 0x424C544Du;
+constexpr std::uint32_t kOpSourceExtension = 4;
+constexpr std::uint32_t kOpFunction = 54;
 
 std::uint16_t U16(std::string_view bytes, std::size_t at) {
   return static_cast<std::uint16_t>(static_cast<unsigned char>(bytes[at]) |
@@ -48,7 +52,10 @@ std::uint64_t HashShaderCode(const void* code, std::size_t size) {
   return hash ^ (hash >> 32);
 }
 
-bool ReadShaderPack(std::string_view bytes, std::vector<ShaderPackEntry>* entries) {
+namespace {
+
+bool ReadPack(std::string_view bytes, std::size_t blob_header, std::uint32_t magic, bool whole_words,
+              std::vector<ShaderPackEntry>* entries) {
   entries->clear();
   if (bytes.size() < kHeaderBytes || bytes.substr(0, 4) != "RBXS") return false;
   const std::size_t variants = U16(bytes, 6);
@@ -65,8 +72,8 @@ bool ReadShaderPack(std::string_view bytes, std::vector<ShaderPackEntry>* entrie
     const std::size_t offset = U32(bytes, at + 16);
     const std::size_t size = U32(bytes, at + 20);
     const std::size_t name = U16(bytes, at + 30);
-    if (name >= names || size < kBlobHeaderBytes + 20 || offset > bytes.size() || size > bytes.size() - offset ||
-        (size - kBlobHeaderBytes) % 4 != 0 || U32(bytes, offset + kBlobHeaderBytes) != kSpirvMagic) {
+    if (name >= names || size < blob_header + 20 || offset > bytes.size() || size > bytes.size() - offset ||
+        (whole_words && (size - blob_header) % 4 != 0) || U32(bytes, offset + blob_header) != magic) {
       entries->clear();
       return false;
     }
@@ -74,11 +81,59 @@ bool ReadShaderPack(std::string_view bytes, std::vector<ShaderPackEntry>* entrie
     ShaderPackEntry entry;
     entry.name = std::string(text.substr(0, text.find('\0')));
     entry.stage = bytes[at + 28];
-    entry.offset = static_cast<std::uint32_t>(offset + kBlobHeaderBytes);
-    entry.size = static_cast<std::uint32_t>(size - kBlobHeaderBytes);
+    entry.offset = static_cast<std::uint32_t>(offset + blob_header);
+    entry.size = static_cast<std::uint32_t>(size - blob_header);
     entries->push_back(std::move(entry));
   }
   return true;
+}
+
+}
+
+bool ReadShaderPack(std::string_view bytes, std::vector<ShaderPackEntry>* entries) {
+  return ReadPack(bytes, kBlobHeaderBytes, kSpirvMagic, true, entries);
+}
+
+bool ReadTranslatedShaderPack(std::string_view bytes, std::vector<ShaderPackEntry>* entries) {
+  return ReadPack(bytes, kLibraryHeaderBytes, kMetalLibraryMagic, false, entries);
+}
+
+std::uint64_t HashShaderOrigin(const void* code, std::size_t size) {
+  const auto* bytes = static_cast<const unsigned char*>(code);
+  std::uint64_t hash = 0xCBF29CE484222325ull;
+  for (std::size_t i = 0; i < size; ++i) hash = (hash ^ bytes[i]) * 0x100000001B3ull;
+  return hash;
+}
+
+bool ReadShaderOrigin(const std::uint32_t* words, std::size_t count, std::uint64_t* origin) {
+  if (words == nullptr || count < 5 || words[0] != kSpirvMagic) return false;
+  for (std::size_t at = 5; at < count;) {
+    const std::uint32_t length = words[at] >> 16;
+    const std::uint32_t op = words[at] & 0xFFFFu;
+    if (length == 0 || length > count - at) return false;
+    if (op == kOpFunction) return false;
+    if (op == kOpSourceExtension && length >= 2) {
+      const char* text = reinterpret_cast<const char*>(words + at + 1);
+      const std::string_view name(text, strnlen(text, (length - 1) * 4));
+      if (name.size() >= kShaderOriginPrefix.size() + 16 &&
+          name.substr(0, kShaderOriginPrefix.size()) == kShaderOriginPrefix) {
+        std::uint64_t value = 0;
+        bool whole = true;
+        for (std::size_t i = 0; i < 16 && whole; ++i) {
+          const char c = name[kShaderOriginPrefix.size() + i];
+          const int digit = c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1;
+          whole = digit >= 0;
+          value = (value << 4) | static_cast<std::uint64_t>(digit & 0xF);
+        }
+        if (whole) {
+          *origin = value;
+          return true;
+        }
+      }
+    }
+    at += length;
+  }
+  return false;
 }
 
 bool ReadWholeFile(const std::wstring& path, std::size_t limit, std::string* bytes) {
@@ -108,6 +163,8 @@ bool ReadShaderInterface(const std::uint32_t* words, std::size_t count, ShaderIn
   constexpr std::uint32_t kOpTypeFloat = 22;
   constexpr std::uint32_t kOpTypeVector = 23;
   constexpr std::uint32_t kOpTypeImage = 25;
+  constexpr std::uint32_t kOpTypeSampler = 26;
+  constexpr std::uint32_t kOpTypeRuntimeArray = 29;
   constexpr std::uint32_t kOpTypeStruct = 30;
   constexpr std::uint32_t kOpTypePointer = 32;
   constexpr std::uint32_t kOpVariable = 59;
@@ -123,6 +180,7 @@ bool ReadShaderInterface(const std::uint32_t* words, std::size_t count, ShaderIn
   constexpr std::uint32_t kUniform = 2;
   constexpr std::uint32_t kOutput = 3;
   constexpr std::uint32_t kPushConstant = 9;
+  constexpr std::uint32_t kStorageBuffer = 12;
   struct Variable {
     std::uint32_t type = 0;
     std::uint32_t id = 0;
@@ -138,6 +196,8 @@ bool ReadShaderInterface(const std::uint32_t* words, std::size_t count, ShaderIn
   std::vector<std::uint32_t> binding(bound, kNone);
   std::vector<std::uint32_t> set(bound, kNone);
   std::vector<bool> builtin(bound, false);
+  std::vector<bool> sampler(bound, false);
+  std::vector<std::uint32_t> element(bound, kNone);
   std::vector<std::vector<std::uint32_t>> members(bound);
   std::vector<std::vector<std::uint32_t>> offsets(bound);
   std::vector<Variable> variables;
@@ -162,6 +222,10 @@ bool ReadShaderInterface(const std::uint32_t* words, std::size_t count, ShaderIn
       components[args[0]] = components[args[1]] == 1 && args[2] <= 4 ? static_cast<std::uint8_t>(args[2]) : 0;
     } else if (op == kOpTypeImage && given >= 5 && args[4] == 1) {
       out->array_textures = true;
+    } else if (op == kOpTypeSampler && given >= 1 && args[0] < bound) {
+      sampler[args[0]] = true;
+    } else if (op == kOpTypeRuntimeArray && given >= 2 && args[0] < bound && args[1] < bound) {
+      element[args[0]] = args[1];
     } else if (op == kOpTypeStruct && given >= 1 && args[0] < bound) {
       members[args[0]].assign(args + 1, args + given);
     } else if (op == kOpTypePointer && given >= 3 && args[0] < bound && args[2] < bound) {
@@ -178,21 +242,25 @@ bool ReadShaderInterface(const std::uint32_t* words, std::size_t count, ShaderIn
       if (builtin[variable.id] || location[variable.id] == kNone) continue;
       std::vector<ShaderVarying>& list = variable.storage == kInput ? out->inputs : out->outputs;
       list.push_back(ShaderVarying{location[variable.id], components[type]});
-    } else if (variable.storage == kUniform) {
+    } else if (variable.storage == kUniform || variable.storage == kStorageBuffer) {
       ShaderBlock block;
       block.set = set[variable.id];
       block.binding = binding[variable.id];
+      block.storage = variable.storage == kStorageBuffer;
       std::uint32_t values = type;
-      if (members[type].size() == 1 && members[type][0] < bound && !members[members[type][0]].empty()) {
-        values = members[type][0];
+      for (int depth = 0; depth < (block.storage ? 4 : 1); ++depth) {
+        if (members[values].size() != 1 || members[values][0] >= bound) break;
+        std::uint32_t inner = members[values][0];
+        if (element[inner] != kNone) inner = element[inner];
+        if (inner >= bound || members[inner].empty()) break;
+        values = inner;
       }
       block.offsets = offsets[values];
       out->blocks.push_back(std::move(block));
     } else if (variable.storage == kUniformConstant) {
       const ShaderTexture texture{set[variable.id], binding[variable.id]};
-      if (std::find(out->textures.begin(), out->textures.end(), texture) == out->textures.end()) {
-        out->textures.push_back(texture);
-      }
+      std::vector<ShaderTexture>& list = sampler[type] ? out->samplers : out->textures;
+      if (std::find(list.begin(), list.end(), texture) == list.end()) list.push_back(texture);
     } else if (variable.storage == kPushConstant) {
       out->push_constants = true;
     }

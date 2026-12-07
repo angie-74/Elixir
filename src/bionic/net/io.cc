@@ -454,6 +454,16 @@ g_ssize SendToImpl(int fd, const void* buffer, g_size length, int flags, const v
   if (buffer == nullptr && length != 0) return Fail(guest::kEFAULT);
   BufferList buffers;
   buffers.InitSingle(const_cast<void*>(buffer), length);
+  if (g_unix_datagram_sockets.load(std::memory_order_relaxed) != 0) {
+    if (ref.state == nullptr) ref.state = LookupSocket(ref.s);
+    if (ref.state != nullptr && ref.state->unix_datagram != nullptr) {
+      std::size_t sent = 0;
+      const int error = UnixDatagramSend(fd, ref.state, buffers.data(), buffers.count(), flags, address,
+                                         address != nullptr ? address_length : 0, nullptr, false, false, &sent);
+      if (error != 0) return Fail(error);
+      return static_cast<g_ssize>(sent);
+    }
+  }
   HostAddr target;
   SendPlan plan;
   if (address != nullptr) {
@@ -485,6 +495,16 @@ g_ssize RecvFromImpl(int fd, void* buffer, g_size length, int flags, void* addre
   if (buffer == nullptr && length != 0) return Fail(guest::kEFAULT);
   BufferList buffers;
   buffers.InitSingle(buffer, length);
+  if (g_unix_datagram_sockets.load(std::memory_order_relaxed) != 0) {
+    if (ref.state == nullptr) ref.state = LookupSocket(ref.s);
+    if (ref.state != nullptr && ref.state->unix_datagram != nullptr) {
+      std::size_t got = 0;
+      const int error = UnixDatagramReceive(fd, ref.state, buffers.data(), buffers.count(), flags, nullptr, address,
+                                            address_length, false, false, deadline, &got);
+      if (error != 0) return Fail(error);
+      return static_cast<g_ssize>(got);
+    }
+  }
   RecvResult result;
   const int error = ReceiveCore(fd, ref.s, ref.state, buffers, flags, address != nullptr, false, false, deadline,
                                 &result);
@@ -509,6 +529,13 @@ g_ssize SendMsgImpl(int fd, const guest::Msghdr* msg, int flags) {
   if (!ResolveSocket(fd, &ref, true)) return -1;
   BufferList buffers;
   if (!buffers.Init(msg->msg_iov, static_cast<std::size_t>(msg->msg_iovlen))) return Fail(guest::kENOMEM);
+  if (ref.state->unix_datagram != nullptr) {
+    std::size_t sent = 0;
+    const int error = UnixDatagramSend(fd, ref.state, buffers.data(), buffers.count(), flags, msg->msg_name,
+                                       msg->msg_name != nullptr ? msg->msg_namelen : 0, msg, false, false, &sent);
+    if (error != 0) return Fail(error);
+    return static_cast<g_ssize>(sent);
+  }
   SendPlan plan;
   plan.gso = ref.state->gso_size.load();
   const int control = ParseControl(*msg, ref.state.get(), &plan.gso);
@@ -537,6 +564,19 @@ g_ssize RecvMsgImpl(int fd, guest::Msghdr* msg, int flags, const Deadline* deadl
   if (!ResolveSocket(fd, &ref, false)) return -1;
   BufferList buffers;
   if (!buffers.Init(msg->msg_iov, static_cast<std::size_t>(msg->msg_iovlen))) return Fail(guest::kENOMEM);
+  if (g_unix_datagram_sockets.load(std::memory_order_relaxed) != 0) {
+    if (ref.state == nullptr) ref.state = LookupSocket(ref.s);
+    if (ref.state != nullptr && ref.state->unix_datagram != nullptr) {
+      std::size_t got = 0;
+      g_socklen name_length = msg->msg_name != nullptr ? msg->msg_namelen : 0;
+      const int error = UnixDatagramReceive(fd, ref.state, buffers.data(), buffers.count(), flags, msg, msg->msg_name,
+                                            msg->msg_name != nullptr ? &name_length : nullptr, false, false,
+                                            deadline, &got);
+      if (error != 0) return Fail(error);
+      msg->msg_namelen = msg->msg_name != nullptr ? name_length : 0;
+      return static_cast<g_ssize>(got);
+    }
+  }
   RecvResult result;
   const bool want_from = msg->msg_name != nullptr;
   const int error = ReceiveCore(fd, ref.s, ref.state, buffers, flags, want_from, false, false, deadline, &result);
@@ -680,6 +720,16 @@ abi::g_ssize FdRead(void* handle, std::uint8_t kind, void* buffer, std::size_t s
       SocketPtr state = LookupSocket(s);
       BufferList buffers;
       buffers.InitSingle(buffer, size);
+      if (state != nullptr && state->unix_datagram != nullptr) {
+        std::size_t got = 0;
+        const int error = UnixDatagramReceive(-1, state, buffers.data(), buffers.count(), 0, nullptr, nullptr,
+                                              nullptr, true, nonblocking, nullptr, &got);
+        if (error != 0) {
+          *guest_errno = error;
+          return -1;
+        }
+        return static_cast<abi::g_ssize>(got);
+      }
       RecvResult result;
       const int error = ReceiveCore(-1, s, state, buffers, 0, false, true, nonblocking, nullptr, &result);
       if (error != 0) {
@@ -713,6 +763,16 @@ abi::g_ssize FdWrite(void* handle, std::uint8_t kind, const void* buffer, std::s
       SocketPtr state = LookupSocket(s);
       BufferList buffers;
       buffers.InitSingle(const_cast<void*>(buffer), size);
+      if (state != nullptr && state->unix_datagram != nullptr) {
+        std::size_t put = 0;
+        const int error = UnixDatagramSend(-1, state, buffers.data(), buffers.count(), 0, nullptr, 0, nullptr, true,
+                                           nonblocking, &put);
+        if (error != 0) {
+          *guest_errno = error;
+          return -1;
+        }
+        return static_cast<abi::g_ssize>(put);
+      }
       SendPlan plan;
       if (state != nullptr) plan.gso = state->gso_size.load();
       std::size_t sent = 0;
@@ -748,7 +808,9 @@ int FdBytesAvailable(void* handle, std::uint8_t kind, int* available, int* guest
   const auto s = reinterpret_cast<SOCKET>(handle);
   SocketPtr state = LookupSocket(s);
   std::int64_t bytes = 0;
-  if (state != nullptr && state->type != guest::kSOCK_STREAM) {
+  if (state != nullptr && state->unix_datagram != nullptr) {
+    bytes = state->unix_datagram->NextSize();
+  } else if (state != nullptr && state->type != guest::kSOCK_STREAM) {
     bytes = NextDatagramSize(s);
   } else {
     if (state != nullptr && state->phase.load() == SockPhase::kListening) {

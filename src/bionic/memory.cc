@@ -89,9 +89,8 @@ namespace {
   std::snprintf(message, sizeof(message), "%s(): invalid pointer %p (%s), called from %p", function, block,
                 magic == kFreedMagic ? "double free" : "not allocated by the guest heap", caller);
   HostLog(7, "libc", message);
-  RaiseFailFastException(nullptr, nullptr, 0);
-  for (;;) {
-  }
+  HostLogFlush();
+  HostFailFast(134);
 }
 }
 
@@ -157,6 +156,61 @@ char* GuestStrndup(const char* text, std::size_t limit) noexcept {
 
 GuestHeapStats GuestHeapStatistics() noexcept {
   return {g_live_blocks.load(std::memory_order_relaxed), g_live_bytes.load(std::memory_order_relaxed)};
+}
+
+namespace {
+ProgramAllocator g_program_storage;
+std::atomic<const ProgramAllocator*> g_program{nullptr};
+
+const ProgramAllocator* Program() noexcept { return g_program.load(std::memory_order_acquire); }
+}
+
+bool SetProgramAllocator(const ProgramAllocator& allocator) noexcept {
+  if (allocator.allocate == nullptr || allocator.allocate_zeroed == nullptr || allocator.resize == nullptr ||
+      allocator.release == nullptr) {
+    return false;
+  }
+  if (Program() != nullptr) return false;
+  g_program_storage = allocator;
+  g_program.store(&g_program_storage, std::memory_order_release);
+  return true;
+}
+
+void ClearProgramAllocator() noexcept { g_program.store(nullptr, std::memory_order_release); }
+
+bool HasProgramAllocator() noexcept { return Program() != nullptr; }
+
+void* GuestOwnedMalloc(std::size_t size) noexcept {
+  const ProgramAllocator* program = Program();
+  return program != nullptr ? program->allocate(size) : GuestMalloc(size);
+}
+
+void* GuestOwnedCalloc(std::size_t count, std::size_t size) noexcept {
+  const ProgramAllocator* program = Program();
+  return program != nullptr ? program->allocate_zeroed(count, size) : GuestCalloc(count, size);
+}
+
+void* GuestOwnedRealloc(void* block, std::size_t size) noexcept {
+  const ProgramAllocator* program = Program();
+  return program != nullptr ? program->resize(block, size) : GuestRealloc(block, size);
+}
+
+void GuestOwnedFree(void* block) noexcept {
+  if (block == nullptr) return;
+  const ProgramAllocator* program = Program();
+  if (program != nullptr) {
+    program->release(block);
+    return;
+  }
+  GuestFree(block);
+}
+
+char* GuestOwnedStrdup(const char* text) noexcept {
+  if (text == nullptr) return nullptr;
+  const std::size_t length = std::strlen(text);
+  auto* copy = static_cast<char*>(GuestOwnedMalloc(length + 1));
+  if (copy != nullptr) std::memcpy(copy, text, length + 1);
+  return copy;
 }
 
 }

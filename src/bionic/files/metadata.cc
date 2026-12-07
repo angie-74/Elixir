@@ -100,6 +100,7 @@ bool StatHostPath(const Resolved& r, bool follow, guest::Stat* st, int* err) {
         info.write_time = basic.LastWriteTime.QuadPart;
         info.change_time = basic.ChangeTime.QuadPart != 0 ? basic.ChangeTime.QuadPart : basic.LastWriteTime.QuadPart;
         have = true;
+        if (UnixModesEnabled()) info.has_stored_mode = ReadStoredModeByName(r.host, &info.stored_mode);
       }
     } else {
       const DWORD error = GetLastError();
@@ -117,6 +118,7 @@ bool StatHostPath(const Resolved& r, bool follow, guest::Stat* st, int* err) {
     }
     const bool ok = QueryHandleInfo(handle, &info);
     const DWORD error = GetLastError();
+    if (ok && UnixModesEnabled()) info.has_stored_mode = ReadStoredMode(handle, &info.stored_mode);
     CloseHandle(handle);
     if (!ok) {
       *err = ErrnoFromWin32(error);
@@ -166,17 +168,17 @@ bool SetHandleTimes(HANDLE handle, const FILETIME& atime, const FILETIME& mtime,
 }
 
 template <typename Apply>
-int WithWritableAttributes(Description& d, Apply apply) {
+int WithWritableAttributes(Description& d, Apply apply, DWORD extra_access = 0) {
   if (d.provider != Provider::kHandle || (d.kind != vfs::FdKind::kFile && d.kind != vfs::FdKind::kDirectory)) {
     return guest::kEPERM;
   }
   if (apply(d.handle)) return 0;
   DWORD error = GetLastError();
   if (error != ERROR_ACCESS_DENIED) return ErrnoFromWin32(error);
-  HANDLE reopened = ReOpenFile(d.handle, FILE_WRITE_ATTRIBUTES | FILE_READ_ATTRIBUTES, kShareAll,
+  HANDLE reopened = ReOpenFile(d.handle, FILE_WRITE_ATTRIBUTES | FILE_READ_ATTRIBUTES | extra_access, kShareAll,
                                FILE_FLAG_BACKUP_SEMANTICS);
   if (reopened == INVALID_HANDLE_VALUE && !d.host_path.empty()) {
-    reopened = OpenForAttributes(d.host_path, true, FILE_WRITE_ATTRIBUTES);
+    reopened = OpenForAttributes(d.host_path, true, FILE_WRITE_ATTRIBUTES | extra_access);
   }
   if (reopened == INVALID_HANDLE_VALUE) return ErrnoFromWin32(GetLastError());
   const bool ok = apply(reopened);
@@ -214,6 +216,7 @@ bool ResolveMeta(int dirfd, const char* path, bool follow, Resolved* r, SynthNod
                    (path[5] == '/' || path[5] == '\0'));
   }
   if (!resolved) return false;
+  if (follow && r->kind == NodeKind::kHost && MarkerLinksEnabled() && !FollowFinalMarkerLink(r, err)) return false;
   if (r->kind == NodeKind::kSynthetic) {
     if (follow) return FollowSynthetic(r, node, err);
     if (!SynthLookup(r->guest, node)) {
@@ -246,6 +249,9 @@ int StatAt(int dirfd, const char* path, guest::Stat* st, int flags) {
   if (path[0] == '\0') return FailWith(guest::kENOENT, -1);
   if (!ResolveAt(dirfd, path, &r, &err)) {
     RecordMissingSystemPath(r.guest, "stat", err);
+    return FailWith(err, -1);
+  }
+  if ((flags & guest::kAT_SYMLINK_NOFOLLOW) == 0 && MarkerLinksEnabled() && !FollowFinalMarkerLink(&r, &err)) {
     return FailWith(err, -1);
   }
   if (!StatResolved(r, (flags & guest::kAT_SYMLINK_NOFOLLOW) == 0, st, &err)) {
@@ -283,7 +289,8 @@ int ChmodAt(int dirfd, const char* path, std::uint32_t mode, bool follow) {
   if (!ResolveMeta(dirfd, path, follow, &r, &node, &err)) return FailWith(err, -1);
   if (r.kind != NodeKind::kHost) return FailWith(guest::kEPERM, -1);
   if (r.read_only) return FailWith(guest::kEROFS, -1);
-  HANDLE handle = OpenForAttributes(r.host, follow, FILE_WRITE_ATTRIBUTES);
+  const bool store = UnixModesEnabled();
+  HANDLE handle = OpenForAttributes(r.host, follow, FILE_WRITE_ATTRIBUTES | (store ? FILE_WRITE_EA : 0));
   if (handle == INVALID_HANDLE_VALUE) return FailWith(PathErrnoFromWin32(GetLastError(), r.host), -1);
   if (!follow) {
     FILE_ATTRIBUTE_TAG_INFO tag{};
@@ -293,7 +300,8 @@ int ChmodAt(int dirfd, const char* path, std::uint32_t mode, bool follow) {
       return FailWith(guest::kEOPNOTSUPP, -1);
     }
   }
-  const bool ok = SetReadOnly(handle, (mode & 0222) == 0);
+  const bool ok = (!store || WriteStoredMode(handle, mode, StoredType::kFromHandle)) &&
+                  SetReadOnly(handle, (mode & 0222) == 0);
   const DWORD error = GetLastError();
   CloseHandle(handle);
   return ok ? 0 : FailWith(ErrnoFromWin32(error), -1);
@@ -641,7 +649,9 @@ void FillStatFromInfo(const HostFileInfo& info, std::string_view name_hint, gues
   if (is_link) {
     mode = static_cast<std::uint32_t>(guest::kS_IFLNK) | 0777;
   } else if (is_dir) {
-    mode = static_cast<std::uint32_t>(guest::kS_IFDIR) | 0755;
+    mode = static_cast<std::uint32_t>(guest::kS_IFDIR) | (info.has_stored_mode ? info.stored_mode : 0755);
+  } else if (info.has_stored_mode) {
+    mode = static_cast<std::uint32_t>(guest::kS_IFREG) | info.stored_mode;
   } else {
     mode = static_cast<std::uint32_t>(guest::kS_IFREG) | ((info.attributes & FILE_ATTRIBUTE_READONLY) != 0 ? 0444 : 0644);
     if (HasExecutableSuffix(name_hint)) mode |= 0111;
@@ -751,6 +761,7 @@ bool DescStat(Description& d, guest::Stat* st, int* err) {
         *err = ErrnoFromWin32(GetLastError());
         return false;
       }
+      if (UnixModesEnabled()) info.has_stored_mode = ReadStoredMode(d.handle, &info.stored_mode);
       FillStatFromInfo(info, d.guest_path, st);
       return true;
     }
@@ -859,7 +870,13 @@ ELIXIR_BIONIC_FN(int, fchmod)(int fd, std::uint32_t mode) noexcept {
         (d->kind == vfs::FdKind::kPipe || d->kind == vfs::FdKind::kSocket || d->kind == vfs::FdKind::kConsole)) {
       return 0;
     }
-    const int error = WithWritableAttributes(*d, [&](HANDLE h) { return SetReadOnly(h, (mode & 0222) == 0); });
+    const bool store = UnixModesEnabled();
+    const int error = WithWritableAttributes(
+        *d,
+        [&](HANDLE h) {
+          return (!store || WriteStoredMode(h, mode, StoredType::kFromHandle)) && SetReadOnly(h, (mode & 0222) == 0);
+        },
+        store ? FILE_WRITE_EA : 0);
     return error == 0 ? 0 : FailWith(error, -1);
   });
 }

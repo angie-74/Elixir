@@ -2,6 +2,7 @@
 
 #include "../bionic/linker/linker_soinfo.h"
 #include "../bionic/linker/linker_debug.h"
+#include <atomic>
 #include <cstdlib>
 
 void solist_init();
@@ -57,6 +58,12 @@ void linker::relocate(void *handle, const std::unordered_map<std::string, void *
 extern "C" void __loader_assert(const char* file, int line, const char* msg) {
     fprintf(stderr, "linker assert failed at %s:%i: %s\n", file, line, msg);
     abort();
+}
+
+extern std::atomic<void (*)(void*)> g_elixir_before_constructors;
+
+void linker::set_before_constructors(void (*observer)(void* handle)) {
+    g_elixir_before_constructors.store(observer, std::memory_order_release);
 }
 
 extern int do_dlclose(void* handle);

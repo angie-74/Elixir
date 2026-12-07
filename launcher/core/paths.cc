@@ -68,6 +68,12 @@ bool EnsureLauncherDirectories(const LauncherPaths& paths, std::wstring* error) 
   return true;
 }
 
+std::wstring MacUserLibraryDirectory(const LauncherPaths& paths) {
+  std::wstring folder = JoinPath(paths.data_root, L"mac");
+  for (const wchar_t* part : {L"prefix", L"root", L"Users", kMacUserName, L"Library"}) folder = JoinPath(folder, part);
+  return folder;
+}
+
 std::wstring AndroidAppDataDirectory(const LauncherPaths& paths, std::string_view package) {
   std::wstring safe;
   for (const char c : package) {

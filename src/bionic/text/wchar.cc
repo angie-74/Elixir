@@ -364,7 +364,7 @@ ELIXIR_BIONIC_FN(g_size, wcslcat)(g_wchar* dst, const g_wchar* src, g_size size)
 
 ELIXIR_BIONIC_FN(g_wchar*, wcsdup)(const g_wchar* s) noexcept {
   const g_size bytes = (Wcslen(s) + 1) * sizeof(g_wchar);
-  auto* copy = static_cast<g_wchar*>(elixir::bionic::GuestMalloc(bytes));
+  auto* copy = static_cast<g_wchar*>(elixir::bionic::GuestOwnedMalloc(bytes));
   if (copy == nullptr) {
     SetGuestErrno(guest::kENOMEM);
     return nullptr;

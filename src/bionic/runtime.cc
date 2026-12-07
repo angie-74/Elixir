@@ -245,6 +245,26 @@ void HostLogFlush() noexcept {
   if (g_options.log_flush != nullptr) g_options.log_flush();
 }
 
+namespace {
+
+DWORD WINAPI EndAfterGrace(void* code) {
+  Sleep(kFailFastGraceMilliseconds);
+  TerminateProcess(GetCurrentProcess(), static_cast<UINT>(reinterpret_cast<std::uintptr_t>(code)));
+  return 0;
+}
+
+}
+
+void HostFailFast(unsigned exit_code) noexcept {
+  const HANDLE watch = CreateThread(nullptr, 64 * 1024, EndAfterGrace,
+                                    reinterpret_cast<void*>(static_cast<std::uintptr_t>(exit_code)),
+                                    STACK_SIZE_PARAM_IS_A_RESERVATION, nullptr);
+  if (watch == nullptr) TerminateProcess(GetCurrentProcess(), exit_code);
+  RaiseFailFastException(nullptr, nullptr, 0);
+  TerminateProcess(GetCurrentProcess(), exit_code);
+  for (;;) Sleep(INFINITE);
+}
+
 void DescribeCode(std::uintptr_t address, char* text, std::size_t size) noexcept {
   if (text == nullptr || size == 0) return;
   text[0] = '\0';

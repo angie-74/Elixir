@@ -1,0 +1,56 @@
+// Copyright 2026 Elixir Project Authors
+// Licensed under the Apache License, Version 2.0
+#ifndef ELIXIR_RUNTIME_MAC_CLIENT_H_
+#define ELIXIR_RUNTIME_MAC_CLIENT_H_
+
+#include <atomic>
+#include <filesystem>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "elixir_runtime/background_window.h"
+#include "fflags/fflags.h"
+#include "runtime/roblox_experience_presence.h"
+
+namespace elixir::runtime {
+
+inline constexpr char kMacBundleName[] = "RobloxPlayer.app";
+
+struct MacClientRequest {
+  std::filesystem::path engine;
+  std::filesystem::path app_dir;
+  std::filesystem::path guest_runtime;
+  std::filesystem::path shared_root;
+  std::filesystem::path home;
+  std::vector<std::string> client_arguments;
+  bool park_windows = false;
+  mocktail::runtime::RobloxExperiencePresenceObserver presence;
+  std::shared_ptr<std::atomic<long long>> user;
+  void (*in_game_changed)(bool in_game) = nullptr;
+  BackgroundOptions background;
+  std::string audio_output;
+  std::string audio_input;
+  bool shader_origins = false;
+};
+
+struct MacClientLayout {
+  std::filesystem::path prefix;
+  std::filesystem::path system_files_cache;
+  std::filesystem::path scratch;
+};
+
+MacClientLayout MacClientLayoutIn(const std::filesystem::path& shared_root, const std::filesystem::path& home);
+
+std::string CheckMacClientRequest(const MacClientRequest& request);
+
+std::string MacJoinLink(const mocktail::runtime::RobloxExperienceLaunchRequest& request);
+
+std::filesystem::path MacClientFlagsFile(const std::filesystem::path& app_dir);
+bool WriteMacClientFlags(const std::filesystem::path& app_dir, const fflags::FlagSet& flags, std::string* error);
+
+int RunMacClient(const MacClientRequest& request, std::string* error);
+
+}
+
+#endif

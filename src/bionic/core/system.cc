@@ -1116,10 +1116,19 @@ ELIXIR_BIONIC_FN(int, getentropy)(void* buffer, abi::g_size length) noexcept {
   return core::FillRandom(buffer, length) ? 0 : FailWith(guest::kEIO, -1);
 }
 
+namespace {
+std::atomic<core::SyscallFallback> g_syscall_fallback{nullptr};
+}
+
+namespace core {
+void SetSyscallFallback(SyscallFallback fallback) noexcept {
+  g_syscall_fallback.store(fallback, std::memory_order_release);
+}
+}
+
 ELIXIR_BIONIC_FN(abi::g_long, syscall)(abi::g_long number, abi::g_long a1, abi::g_long a2, abi::g_long a3,
                                        abi::g_long a4, abi::g_long a5, abi::g_long a6) noexcept {
   using namespace core;
-  (void)a6;
   const auto as_int = [](abi::g_long value) { return static_cast<int>(value); };
   const auto ptr = [](abi::g_long value) { return reinterpret_cast<void*>(value); };
   switch (number) {
@@ -1250,8 +1259,17 @@ ELIXIR_BIONIC_FN(abi::g_long, syscall)(abi::g_long number, abi::g_long a1, abi::
     case kSysExitGroup: elixir_bionic__exit(as_int(a1)); return 0;
     case kSysRead:
     case kSysWrite:
-    default:
+    default: {
+      const SyscallFallback fallback = g_syscall_fallback.load(std::memory_order_acquire);
+      const std::uint64_t arguments[6] = {static_cast<std::uint64_t>(a1), static_cast<std::uint64_t>(a2),
+                                          static_cast<std::uint64_t>(a3), static_cast<std::uint64_t>(a4),
+                                          static_cast<std::uint64_t>(a5), static_cast<std::uint64_t>(a6)};
+      std::int64_t result = 0;
+      if (fallback != nullptr && fallback(static_cast<std::uint64_t>(number), arguments, &result)) {
+        return static_cast<abi::g_long>(result);
+      }
       return ErrnoResult(guest::kENOSYS);
+    }
   }
 }
 

@@ -202,12 +202,7 @@ const char* ErrnoName(int guest_errno) noexcept {
 
 const char* ErrnoMessage(int guest_errno) noexcept { return text::ErrorMessage(guest_errno); }
 
-[[noreturn]] void AbortProcess() noexcept {
-  RaiseFailFastException(nullptr, nullptr, 0);
-  TerminateProcess(GetCurrentProcess(), 134);
-  for (;;) {
-  }
-}
+[[noreturn]] void AbortProcess() noexcept { HostFailFast(134); }
 
 [[noreturn]] void FatalError(const char* message) noexcept {
   HostLog(kLogFatal, "libc", message);

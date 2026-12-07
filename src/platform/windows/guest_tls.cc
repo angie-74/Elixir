@@ -508,6 +508,16 @@ TlsModuleRegistration RegisterTlsModule(const TlsSegmentImage& image, bool want_
   return result;
 }
 
+void RefreshStaticTlsModule(std::size_t module_id) {
+  ExclusiveLock lock;
+  if (g_modules == nullptr || module_id == 0 || module_id >= g_modules->size()) return;
+  const ModuleSlot& module = (*g_modules)[module_id];
+  if (!module.in_use || !module.is_static) return;
+  for (GuestThreadState* thread = g_threads; thread != nullptr; thread = thread->registry_next_) {
+    InitializeBlock(reinterpret_cast<char*>(thread->tcb_) + module.tp_offset, module.image);
+  }
+}
+
 void UnregisterTlsModule(std::size_t module_id) {
   ExclusiveLock lock;
   if (g_modules == nullptr || module_id == 0 || module_id >= g_modules->size()) return;
