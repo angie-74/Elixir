@@ -37,6 +37,8 @@ struct MacClientRequest {
   bool shader_origins = false;
   std::filesystem::path mods_dir;
   float game_render_scale = 1.0f;
+  float game_render_stretch = 1.0f;
+  unsigned told_refresh_hz = 0;
 };
 
 inline constexpr char kMacResourcesInBundle[] = "Contents/Resources";
@@ -47,6 +49,7 @@ struct MacClientLayout {
   std::filesystem::path prefix;
   std::filesystem::path system_files_cache;
   std::filesystem::path scratch;
+  std::filesystem::path web_data;
 };
 
 MacClientLayout MacClientLayoutIn(const std::filesystem::path& shared_root, const std::filesystem::path& home);
@@ -54,6 +57,7 @@ MacClientLayout MacClientLayoutIn(const std::filesystem::path& shared_root, cons
 std::string CheckMacClientRequest(const MacClientRequest& request);
 
 std::string MacJoinLink(const mocktail::runtime::RobloxExperienceLaunchRequest& request);
+int OfferMacJoin(const mocktail::runtime::RobloxExperienceLaunchRequest& request);
 
 std::filesystem::path MacClientFlagsFile(const std::filesystem::path& app_dir);
 bool WriteMacClientFlags(const std::filesystem::path& app_dir, const fflags::FlagSet& flags, std::string* error);

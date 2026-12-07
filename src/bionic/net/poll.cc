@@ -145,6 +145,7 @@ std::uint32_t ObjectOrFileReadiness(Target& target, std::uint32_t events, bool* 
       const auto handle = static_cast<HANDLE>(target.handle);
       DWORD available = 0;
       if (target.access_mode == guest::kO_RDONLY) {
+        Note(Tally::kPipePeek);
         if (!PeekNamedPipe(handle, nullptr, 0, nullptr, &available, nullptr)) {
           ready = guest::kPOLLHUP;
         } else if (available > 0) {
@@ -227,6 +228,7 @@ PollScratch& Scratch() {
 }
 
 int PollFds(guest::Pollfd* fds, std::uint64_t count, Deadline deadline) noexcept {
+  Note(Tally::kPoll);
   try {
     if (count > 65536) return Fail(guest::kEINVAL);
     if (count > 0 && fds == nullptr) return Fail(guest::kEFAULT);
@@ -241,6 +243,15 @@ int PollFds(guest::Pollfd* fds, std::uint64_t count, Deadline deadline) noexcept
       } else {
         scratch.targets[i] = Target{};
       }
+    }
+    if (g_tally_shapes.load(std::memory_order_relaxed)) {
+      std::string shape = "poll on thread " + std::to_string(GetCurrentThreadId()) + ", wait " +
+                          WaitBucket(deadline.WaitMs()) + ":";
+      for (std::size_t i = 0; i < n && i < 12; ++i) {
+        if (fds[i].fd >= 0) shape += " " + ShapeOf(scratch.targets[i]);
+      }
+      if (n > 12) shape += " and " + std::to_string(n - 12) + " more";
+      NoteShape(std::move(shape));
     }
     InterruptFlag* interrupt = nullptr;
     if (has_socket && !deadline.Expired()) {
@@ -313,6 +324,7 @@ int PollFds(guest::Pollfd* fds, std::uint64_t count, Deadline deadline) noexcept
       }
 
       if (!scratch.sample.empty()) {
+        Note(Tally::kWsaPoll);
         if (WSAPoll(scratch.sample.data(), static_cast<ULONG>(scratch.sample.size()), 0) < 0) {
           return Fail(ErrnoFromWinsock(WSAGetLastError()));
         }
@@ -337,7 +349,10 @@ int PollFds(guest::Pollfd* fds, std::uint64_t count, Deadline deadline) noexcept
       }
 
       int wait_ms = ready > 0 ? 0 : deadline.WaitMs();
-      if (needs_slice && (wait_ms < 0 || wait_ms > kSliceMs)) wait_ms = kSliceMs;
+      if (needs_slice && (wait_ms < 0 || wait_ms > kSliceMs)) {
+        wait_ms = kSliceMs;
+        Note(Tally::kPollSlice);
+      }
       if (interruptible.active() && wait_ms != 0) {
         WSAPOLLFD pfd{};
         pfd.fd = interrupt->get();
@@ -358,6 +373,7 @@ int PollFds(guest::Pollfd* fds, std::uint64_t count, Deadline deadline) noexcept
         continue;
       }
       if (wait_ms > 0) EnsureFineTimerResolution();
+      Note(Tally::kWsaPoll);
       const int result = WSAPoll(scratch.wsa.data(), static_cast<ULONG>(scratch.wsa.size()), wait_ms);
       if (result < 0) {
         const int error = WSAGetLastError();
@@ -414,6 +430,7 @@ bool FdIsSet(const GuestFdSet* set, int fd) {
 }
 
 int SelectCore(int nfds, GuestFdSet* readfds, GuestFdSet* writefds, GuestFdSet* exceptfds, Deadline deadline) {
+  Note(Tally::kSelect);
   if (nfds < 0 || nfds > kFD_SETSIZE) return Fail(guest::kEINVAL);
   thread_local std::vector<guest::Pollfd> pollfds;
   pollfds.clear();

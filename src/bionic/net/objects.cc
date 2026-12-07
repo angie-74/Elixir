@@ -2,9 +2,15 @@
 // Licensed under the Apache License, Version 2.0
 #include "bionic/net/net_internal.h"
 
+#include <algorithm>
 #include <chrono>
 #include <condition_variable>
+#include <cstdio>
 #include <cstring>
+#include <map>
+#include <string>
+#include <utility>
+#include <vector>
 #include <shared_mutex>
 #include <unordered_map>
 
@@ -63,8 +69,55 @@ bool SignalSocket::Open() noexcept {
   return true;
 }
 
+std::atomic<std::uint64_t> g_tallies[kNetTallies];
+std::atomic<bool> g_tally_shapes{false};
+
+namespace {
+std::mutex g_shape_lock;
+std::map<std::string, std::uint64_t> g_shapes;
+}
+
+void NoteShape(std::string shape) noexcept {
+  try {
+    std::lock_guard<std::mutex> lock(g_shape_lock);
+    if (g_shapes.size() < 512 || g_shapes.count(shape) != 0) ++g_shapes[std::move(shape)];
+  } catch (...) {
+  }
+}
+
+std::string ShapeOf(const Target& target) {
+  switch (target.kind) {
+    case vfs::FdKind::kSocket:
+      return target.sock != nullptr && target.sock->emulated_unix ? "unix" : "socket";
+    case vfs::FdKind::kPipe:
+      return target.access_mode == guest::kO_RDONLY ? "pipe-read" : "pipe-write";
+    case vfs::FdKind::kEvent:
+      return target.object != nullptr ? "object" + std::to_string(static_cast<int>(target.object->type()))
+                                      : std::string("hooked");
+    case vfs::FdKind::kFile:
+      return "file";
+    case vfs::FdKind::kDirectory:
+      return "directory";
+    case vfs::FdKind::kNull:
+      return "null";
+    case vfs::FdKind::kConsole:
+      return "console";
+  }
+  return "other";
+}
+
+const char* WaitBucket(int wait_ms) noexcept {
+  if (wait_ms < 0) return "forever";
+  if (wait_ms == 0) return "0";
+  if (wait_ms <= 1) return "1ms";
+  if (wait_ms <= 4) return "4ms";
+  if (wait_ms <= 16) return "16ms";
+  return "longer";
+}
+
 bool SignalSocket::Post() noexcept {
   const char token = 1;
+  Note(Tally::kSignalPost);
   if (send(socket_, &token, 1, 0) == 1) return true;
   return WSAGetLastError() == WSAEWOULDBLOCK;
 }
@@ -72,7 +125,11 @@ bool SignalSocket::Post() noexcept {
 int SignalSocket::Drain() noexcept {
   int drained = 0;
   char buffer[16];
-  while (recv(socket_, buffer, sizeof(buffer), 0) >= 0) ++drained;
+  Note(Tally::kSignalDrain);
+  while (recv(socket_, buffer, sizeof(buffer), 0) >= 0) {
+    ++drained;
+    Note(Tally::kSignalDrain);
+  }
   return drained;
 }
 
@@ -679,6 +736,50 @@ void RegisterObjectExports(ExportTable& table) {
   add("timerfd_create", &elixir_bionic_timerfd_create);
   add("timerfd_settime", &elixir_bionic_timerfd_settime);
   add("timerfd_gettime", &elixir_bionic_timerfd_gettime);
+}
+
+}
+
+namespace elixir::bionic::net {
+
+void ReadNetTallies(std::uint64_t* counts) noexcept {
+  for (std::size_t i = 0; i < kNetTallies; ++i) {
+    counts[i] = internal::g_tallies[i].load(std::memory_order_relaxed);
+  }
+}
+
+const char* NetTallyName(std::size_t index) noexcept {
+  static const char* const kNames[kNetTallies] = {
+      "poll",         "poll slices", "epoll waits",   "epoll slices", "select",            "WSAPoll",
+      "socket waits", "wake sends",  "wake receives", "pipe peeks",   "unix datagrams in", "unix datagrams out",
+      "waits on a nested queue", "woken by a nested queue"};
+  return index < kNetTallies ? kNames[index] : "";
+}
+
+void SetNetShapeTally(bool on) noexcept { internal::g_tally_shapes.store(on, std::memory_order_relaxed); }
+
+std::size_t TakeNetShapes(std::size_t most, char* text, std::size_t size) noexcept {
+  if (text == nullptr || size == 0) return 0;
+  text[0] = 0;
+  try {
+    std::vector<std::pair<std::uint64_t, std::string>> shapes;
+    {
+      std::lock_guard<std::mutex> lock(internal::g_shape_lock);
+      for (const auto& [shape, count] : internal::g_shapes) shapes.emplace_back(count, shape);
+      internal::g_shapes.clear();
+    }
+    std::sort(shapes.begin(), shapes.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+    std::string all;
+    std::size_t listed = 0;
+    for (const auto& [count, shape] : shapes) {
+      if (listed++ >= most) break;
+      all += std::to_string(count) + " x " + shape + "\n";
+    }
+    std::snprintf(text, size, "%s", all.c_str());
+    return shapes.size();
+  } catch (...) {
+    return 0;
+  }
 }
 
 }

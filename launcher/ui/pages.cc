@@ -735,7 +735,6 @@ float App::BuildSettings(Ui& ui, float x, float y, float width) {
   BeginOptions();
   float cy = y;
   const float slider_value_width = std::max(56.0f, std::ceil(ui.TextWidth(T(L"Off"), TextStyle::kBody)) + 12.0f);
-  const bool android_client = config_.platform != kPlatformMac;
   {
     double resolution = config_.graphics.resolution_scale;
     cy = SettingRow(ui, cx, cy, cw, T(L"Resolution scale"),
@@ -747,7 +746,7 @@ float App::BuildSettings(Ui& ui, float x, float y, float width) {
       SaveConfig();
     }
   }
-  if (android_client) {
+  {
     double stretch = config_.graphics.stretch;
     cy = SettingRow(ui, cx, cy, cw, T(L"Stretch"),
                     T(L"Renders games narrower and stretches them to fill the window."), 300.0f, 32.0f, &control,

@@ -442,15 +442,16 @@ std::vector<std::string> ArgumentsFromWide(int argc, const wchar_t* const argv[]
 
 std::string RuntimeVersionText() {
   return std::string("elixir-runtime ") + ELIXIR_VERSION +
-         " (Elixir: Native Android Gaming for Windows; based on Mocktail)\n";
+         " (Elixir: Roblox's Android and macOS clients on Windows; based on Mocktail)\n";
 }
 
 std::string RuntimeUsage() {
   std::ostringstream usage;
   usage << "Usage: elixir-runtime [options]\n"
            "\n"
-           "Runs the Android x86-64 Roblox client installed by Elixir.exe. Elixir.exe passes\n"
-           "these options when you press Play; they can also be given by hand.\n"
+           "Runs the Roblox client installed by Elixir.exe: Roblox's Android client, or its\n"
+           "macOS (Intel) client with --platform mac. Elixir.exe passes these options when you\n"
+           "press Play; they can also be given by hand.\n"
            "\n"
            "Installed app:\n"
            "  --package <name>            Android package (default: config.json installed.package)\n"

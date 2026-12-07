@@ -256,6 +256,7 @@ DWORD WINAPI EndAfterGrace(void* code) {
 }
 
 void HostFailFast(unsigned exit_code) noexcept {
+  if ((GetErrorMode() & SEM_NOGPFAULTERRORBOX) != 0) TerminateProcess(GetCurrentProcess(), exit_code);
   const HANDLE watch = CreateThread(nullptr, 64 * 1024, EndAfterGrace,
                                     reinterpret_cast<void*>(static_cast<std::uintptr_t>(exit_code)),
                                     STACK_SIZE_PARAM_IS_A_RESERVATION, nullptr);

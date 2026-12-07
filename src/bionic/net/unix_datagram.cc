@@ -175,6 +175,7 @@ UnixDatagram::PushResult UnixDatagram::Push(UnixMessage* message) noexcept {
     return kFull;
   }
   const char token = 1;
+  Note(Tally::kUnixPush);
   send(token_, &token, 1, 0);
   return kPushed;
 }
@@ -204,6 +205,7 @@ bool UnixDatagram::Take(UnixMessage* out, bool peek) noexcept {
     queue_.pop_front();
     bytes_ -= out->bytes.size();
     char token;
+    Note(Tally::kUnixTake);
     recv(token_, &token, 1, 0);
   }
   space_.notify_all();

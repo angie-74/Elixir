@@ -393,6 +393,7 @@ int WaitSocket(SOCKET s, short wsa_events, std::int64_t timeout_us, const std::a
     }
     const int wait = deadline.WaitMs();
     if (wait > 0) EnsureFineTimerResolution();
+    Note(Tally::kSocketWait);
     const int result = WSAPoll(pfd, count, wait);
     if (result < 0) {
       const int error = WSAGetLastError();

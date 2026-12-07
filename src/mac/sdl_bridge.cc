@@ -7,6 +7,7 @@
 #include <windows.h>
 
 #include <algorithm>
+#include <cmath>
 #include <map>
 #include <mutex>
 #include <string>
@@ -92,10 +93,14 @@ void SDLCALL HostMainThreadCall(void* userdata) {
 
 using HitTest = SDL_HitTestResult(SDL_Window*, const SDL_Point*, void*);
 
+float StretchInEffect(SDL_Window* window);
+
 SDL_HitTestResult SDLCALL HostHitTest(SDL_Window* window, const SDL_Point* area, void* data) {
   auto* bound = static_cast<Bound<HitTest>*>(data);
+  SDL_Point seen = area != nullptr ? *area : SDL_Point{};
+  seen.x = static_cast<int>(elixir::mac::SidewaysForGuest(static_cast<float>(seen.x), StretchInEffect(window)));
   EnterGuest();
-  return bound->function(window, area, bound->userdata);
+  return bound->function(window, area != nullptr ? &seen : nullptr, bound->userdata);
 }
 
 using DialogCallback = void(void*, const char* const*, int);
@@ -501,23 +506,151 @@ struct ScaledWindow {
 std::mutex g_scale_lock;
 elixir::mac::WindowScaleHooks g_scale_hooks;
 std::vector<ScaledWindow> g_scaled_windows;
+std::map<SDL_Window*, SDL_Rect> g_mouse_rects;
 float g_render_scale = 1.0f;
+float g_render_stretch = 1.0f;
 
-float ScaleInEffect(SDL_Window* window) {
-  float (*query)(void*) = nullptr;
+struct InEffect {
+  float scale = 1.0f;
+  float stretch = 1.0f;
+};
+
+InEffect ScalesInEffect(SDL_Window* window) {
+  float (*scale)(void*) = nullptr;
+  float (*stretch)(void*) = nullptr;
   {
     std::lock_guard<std::mutex> lock(g_scale_lock);
     const auto known = std::find_if(g_scaled_windows.begin(), g_scaled_windows.end(),
                                     [window](const ScaledWindow& entry) { return entry.window == window; });
-    if (known == g_scaled_windows.end()) return 1.0f;
-    query = g_scale_hooks.scale_in_effect;
+    if (known == g_scaled_windows.end()) return {};
+    scale = g_scale_hooks.scale_in_effect;
+    stretch = g_scale_hooks.stretch_in_effect;
   }
-  const float scale = query != nullptr ? query(window) : 1.0f;
-  return elixir::RendersSmaller(scale) ? scale : 1.0f;
+  InEffect in_effect;
+  if (const float value = scale != nullptr ? scale(window) : 1.0f; elixir::RendersSmaller(value)) {
+    in_effect.scale = value;
+  }
+  if (const float value = stretch != nullptr ? stretch(window) : 1.0f; elixir::RendersSmaller(value)) {
+    in_effect.stretch = value;
+  }
+  return in_effect;
+}
+
+float ScaleInEffect(SDL_Window* window) { return ScalesInEffect(window).scale; }
+
+float StretchInEffect(SDL_Window* window) { return window != nullptr ? ScalesInEffect(window).stretch : 1.0f; }
+
+float StretchOfId(SDL_WindowID id) {
+  SDL_Window* window = nullptr;
+  {
+    std::lock_guard<std::mutex> lock(g_scale_lock);
+    for (const ScaledWindow& entry : g_scaled_windows) {
+      if (entry.id == id) window = entry.window;
+    }
+  }
+  return StretchInEffect(window);
+}
+
+struct Stretched {
+  float stretch = 1.0f;
+  float left = 0.0f;
+};
+
+Stretched TheStretchedWindow() {
+  std::vector<ScaledWindow> windows;
+  {
+    std::lock_guard<std::mutex> lock(g_scale_lock);
+    windows = g_scaled_windows;
+  }
+  for (const ScaledWindow& entry : windows) {
+    const float stretch = StretchInEffect(entry.window);
+    if (stretch >= 1.0f) continue;
+    int left = 0;
+    int top = 0;
+    SDL_GetWindowPosition(entry.window, &left, &top);
+    return Stretched{stretch, static_cast<float>(left)};
+  }
+  return {};
+}
+
+void ForTheGuest(SDL_Event* event) {
+  switch (event->type) {
+    case SDL_EVENT_MOUSE_MOTION:
+      event->motion.x = elixir::mac::SidewaysForGuest(event->motion.x, StretchOfId(event->motion.windowID));
+      break;
+    case SDL_EVENT_MOUSE_BUTTON_DOWN:
+    case SDL_EVENT_MOUSE_BUTTON_UP:
+      event->button.x = elixir::mac::SidewaysForGuest(event->button.x, StretchOfId(event->button.windowID));
+      break;
+    case SDL_EVENT_MOUSE_WHEEL:
+      event->wheel.mouse_x = elixir::mac::SidewaysForGuest(event->wheel.mouse_x, StretchOfId(event->wheel.windowID));
+      break;
+    case SDL_EVENT_DROP_POSITION:
+    case SDL_EVENT_DROP_FILE:
+    case SDL_EVENT_DROP_TEXT:
+    case SDL_EVENT_DROP_BEGIN:
+    case SDL_EVENT_DROP_COMPLETE:
+      event->drop.x = elixir::mac::SidewaysForGuest(event->drop.x, StretchOfId(event->drop.windowID));
+      break;
+    case SDL_EVENT_WINDOW_RESIZED:
+      event->window.data1 = static_cast<Sint32>(
+          elixir::ScaledExtentDown(event->window.data1, StretchOfId(event->window.windowID)));
+      break;
+    default:
+      break;
+  }
+}
+
+ELIXIR_SYSV bool elixir_sdl_SDL_PollEvent(SDL_Event* event) {
+  if (!SDL_PollEvent(event)) return false;
+  if (event != nullptr) ForTheGuest(event);
+  return true;
+}
+
+ELIXIR_SYSV bool elixir_sdl_SDL_WaitEvent(SDL_Event* event) {
+  if (!SDL_WaitEvent(event)) return false;
+  if (event != nullptr) ForTheGuest(event);
+  return true;
+}
+
+ELIXIR_SYSV bool elixir_sdl_SDL_WaitEventTimeout(SDL_Event* event, Sint32 timeout) {
+  if (!SDL_WaitEventTimeout(event, timeout)) return false;
+  if (event != nullptr) ForTheGuest(event);
+  return true;
+}
+
+ELIXIR_SYSV int elixir_sdl_SDL_PeepEvents(SDL_Event* events, int count, SDL_EventAction action, Uint32 first,
+                                          Uint32 last) {
+  const int taken = SDL_PeepEvents(events, count, action, first, last);
+  if (events != nullptr && action != SDL_ADDEVENT) {
+    for (int i = 0; i < taken; ++i) ForTheGuest(&events[i]);
+  }
+  return taken;
 }
 
 ELIXIR_SYSV float elixir_sdl_SDL_GetWindowPixelDensity(SDL_Window* window) {
   return SDL_GetWindowPixelDensity(window) * ScaleInEffect(window);
+}
+
+ELIXIR_SYSV bool elixir_sdl_SDL_GetWindowSize(SDL_Window* window, int* width, int* height) {
+  int real_width = 0;
+  int real_height = 0;
+  if (!SDL_GetWindowSize(window, &real_width, &real_height)) return false;
+  if (width != nullptr) *width = static_cast<int>(elixir::ScaledExtentDown(real_width, StretchInEffect(window)));
+  if (height != nullptr) *height = real_height;
+  return true;
+}
+
+ELIXIR_SYSV bool elixir_sdl_SDL_SetWindowSize(SDL_Window* window, int width, int height) {
+  const float stretch = StretchInEffect(window);
+  if (stretch < 1.0f && width > 0) width = std::max(1, static_cast<int>(std::lround(width / stretch)));
+  return SDL_SetWindowSize(window, width, height);
+}
+
+ELIXIR_SYSV bool elixir_sdl_SDL_SetWindowMinimumSize(SDL_Window* window, int width, int height) {
+  const float stretch = StretchInEffect(window);
+  if (stretch < 1.0f && width > 0) width = static_cast<int>(std::ceil(width / stretch));
+  return SDL_SetWindowMinimumSize(window, width, height);
 }
 
 ELIXIR_SYSV bool elixir_sdl_SDL_GetWindowSizeInPixels(SDL_Window* window, int* width, int* height) {
@@ -532,10 +665,81 @@ ELIXIR_SYSV bool elixir_sdl_SDL_GetWindowSizeInPixels(SDL_Window* window, int* w
       entry.height = real_height;
     }
   }
-  const float scale = ScaleInEffect(window);
-  if (width != nullptr) *width = static_cast<int>(elixir::ScaledExtentDown(real_width, scale));
-  if (height != nullptr) *height = static_cast<int>(elixir::ScaledExtentDown(real_height, scale));
+  const InEffect in_effect = ScalesInEffect(window);
+  if (width != nullptr) {
+    *width = static_cast<int>(
+        elixir::ScaledExtentDown(elixir::ScaledExtentDown(real_width, in_effect.stretch), in_effect.scale));
+  }
+  if (height != nullptr) *height = static_cast<int>(elixir::ScaledExtentDown(real_height, in_effect.scale));
   return true;
+}
+
+ELIXIR_SYSV SDL_MouseButtonFlags elixir_sdl_SDL_GetMouseState(float* x, float* y) {
+  float real_x = 0.0f;
+  float real_y = 0.0f;
+  const SDL_MouseButtonFlags buttons = SDL_GetMouseState(&real_x, &real_y);
+  if (x != nullptr) *x = elixir::mac::SidewaysForGuest(real_x, StretchInEffect(SDL_GetMouseFocus()));
+  if (y != nullptr) *y = real_y;
+  return buttons;
+}
+
+ELIXIR_SYSV SDL_MouseButtonFlags elixir_sdl_SDL_GetGlobalMouseState(float* x, float* y) {
+  float real_x = 0.0f;
+  float real_y = 0.0f;
+  const SDL_MouseButtonFlags buttons = SDL_GetGlobalMouseState(&real_x, &real_y);
+  const Stretched stretched = TheStretchedWindow();
+  if (x != nullptr) *x = elixir::mac::SidewaysForGuest(real_x, stretched.left, stretched.stretch);
+  if (y != nullptr) *y = real_y;
+  return buttons;
+}
+
+ELIXIR_SYSV void elixir_sdl_SDL_WarpMouseInWindow(SDL_Window* window, float x, float y) {
+  const float stretch = StretchInEffect(window != nullptr ? window : SDL_GetMouseFocus());
+  SDL_WarpMouseInWindow(window, elixir::mac::SidewaysForWindows(x, stretch), y);
+}
+
+ELIXIR_SYSV bool elixir_sdl_SDL_WarpMouseGlobal(float x, float y) {
+  const Stretched stretched = TheStretchedWindow();
+  return SDL_WarpMouseGlobal(elixir::mac::SidewaysForWindows(x, stretched.left, stretched.stretch), y);
+}
+
+SDL_Rect WiderRect(const SDL_Rect& rect, float stretch) {
+  SDL_Rect wider = rect;
+  if (stretch < 1.0f) {
+    wider.x = static_cast<int>(std::floor(rect.x / stretch));
+    wider.w = static_cast<int>(std::ceil(rect.w / stretch));
+  }
+  return wider;
+}
+
+ELIXIR_SYSV bool elixir_sdl_SDL_SetWindowMouseRect(SDL_Window* window, const SDL_Rect* rect) {
+  {
+    std::lock_guard<std::mutex> lock(g_scale_lock);
+    if (rect != nullptr) {
+      g_mouse_rects[window] = *rect;
+    } else {
+      g_mouse_rects.erase(window);
+    }
+  }
+  if (rect == nullptr) return SDL_SetWindowMouseRect(window, nullptr);
+  const SDL_Rect wider = WiderRect(*rect, StretchInEffect(window));
+  return SDL_SetWindowMouseRect(window, &wider);
+}
+
+ELIXIR_SYSV const SDL_Rect* elixir_sdl_SDL_GetWindowMouseRect(SDL_Window* window) {
+  {
+    std::lock_guard<std::mutex> lock(g_scale_lock);
+    const auto known = g_mouse_rects.find(window);
+    if (known != g_mouse_rects.end()) return &known->second;
+  }
+  return SDL_GetWindowMouseRect(window);
+}
+
+ELIXIR_SYSV bool elixir_sdl_SDL_SetTextInputArea(SDL_Window* window, const SDL_Rect* rect, int cursor) {
+  const float stretch = StretchInEffect(window);
+  if (rect == nullptr || stretch >= 1.0f) return SDL_SetTextInputArea(window, rect, cursor);
+  const SDL_Rect wider = WiderRect(*rect, stretch);
+  return SDL_SetTextInputArea(window, &wider, static_cast<int>(std::lround(cursor / stretch)));
 }
 
 ELIXIR_SYSV bool elixir_sdl_SDL_Vulkan_CreateSurface(SDL_Window* window, VkInstance instance,
@@ -551,6 +755,7 @@ ELIXIR_SYSV bool elixir_sdl_SDL_Vulkan_CreateSurface(SDL_Window* window, VkInsta
   SDL_GetWindowSizeInPixels(window, &entry.width, &entry.height);
   elixir::mac::WindowScaleHooks hooks;
   float scale = 1.0f;
+  float stretch = 1.0f;
   {
     std::lock_guard<std::mutex> lock(g_scale_lock);
     const auto known = std::find_if(g_scaled_windows.begin(), g_scaled_windows.end(),
@@ -562,9 +767,10 @@ ELIXIR_SYSV bool elixir_sdl_SDL_Vulkan_CreateSurface(SDL_Window* window, VkInsta
     }
     hooks = g_scale_hooks;
     scale = g_render_scale;
+    stretch = g_render_stretch;
   }
   if (hooks.surface_made != nullptr) hooks.surface_made(window, hwnd, reinterpret_cast<void*>(*surface));
-  if (hooks.scale_wanted != nullptr) hooks.scale_wanted(window, scale);
+  if (hooks.scale_wanted != nullptr) hooks.scale_wanted(window, scale, stretch);
   return true;
 }
 
@@ -588,6 +794,7 @@ ELIXIR_SYSV void elixir_sdl_SDL_DestroyWindow(SDL_Window* window) {
                                     [window](const ScaledWindow& entry) { return entry.window == window; });
     known = end != g_scaled_windows.end();
     g_scaled_windows.erase(end, g_scaled_windows.end());
+    g_mouse_rects.erase(window);
     gone = g_scale_hooks.window_gone;
   }
   if (known && gone != nullptr) gone(window);
@@ -631,6 +838,20 @@ const Entry kByHand[] = {
     ELIXIR_SDL_BY_HAND(SDL_DestroyWindow),
     ELIXIR_SDL_BY_HAND(SDL_GetWindowPixelDensity),
     ELIXIR_SDL_BY_HAND(SDL_GetWindowSizeInPixels),
+    ELIXIR_SDL_BY_HAND(SDL_GetWindowSize),
+    ELIXIR_SDL_BY_HAND(SDL_SetWindowSize),
+    ELIXIR_SDL_BY_HAND(SDL_SetWindowMinimumSize),
+    ELIXIR_SDL_BY_HAND(SDL_PollEvent),
+    ELIXIR_SDL_BY_HAND(SDL_WaitEvent),
+    ELIXIR_SDL_BY_HAND(SDL_WaitEventTimeout),
+    ELIXIR_SDL_BY_HAND(SDL_PeepEvents),
+    ELIXIR_SDL_BY_HAND(SDL_GetMouseState),
+    ELIXIR_SDL_BY_HAND(SDL_GetGlobalMouseState),
+    ELIXIR_SDL_BY_HAND(SDL_WarpMouseInWindow),
+    ELIXIR_SDL_BY_HAND(SDL_WarpMouseGlobal),
+    ELIXIR_SDL_BY_HAND(SDL_SetWindowMouseRect),
+    ELIXIR_SDL_BY_HAND(SDL_GetWindowMouseRect),
+    ELIXIR_SDL_BY_HAND(SDL_SetTextInputArea),
 };
 #undef ELIXIR_SDL_BY_HAND
 
@@ -641,6 +862,7 @@ namespace elixir::mac {
 void PrepareHostSdl() {
   SDL_SetMainReady();
   SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "windows");
+  SDL_SetHintWithPriority(SDL_HINT_MOUSE_RELATIVE_MODE_CENTER, "0", SDL_HINT_OVERRIDE);
 }
 
 void SetPreferredAudioDevices(const std::string& playback_name, const std::string& recording_name,
@@ -661,27 +883,88 @@ float WindowRenderScale() {
   return g_render_scale;
 }
 
-void SetWindowRenderScale(float scale) {
+float WindowRenderStretch() {
+  std::lock_guard<std::mutex> lock(g_scale_lock);
+  return g_render_stretch;
+}
+
+void SetWindowRenderScale(float scale, float stretch) {
   if (!RendersSmaller(scale)) scale = 1.0f;
+  if (!RendersSmaller(stretch)) stretch = 1.0f;
   std::vector<ScaledWindow> windows;
   WindowScaleHooks hooks;
+  bool width_changes = false;
   {
     std::lock_guard<std::mutex> lock(g_scale_lock);
-    if (g_render_scale == scale) return;
+    if (g_render_scale == scale && g_render_stretch == stretch) return;
+    width_changes = g_render_stretch != stretch;
     g_render_scale = scale;
+    g_render_stretch = stretch;
     windows = g_scaled_windows;
     hooks = g_scale_hooks;
   }
   for (const ScaledWindow& entry : windows) {
-    if (hooks.scale_wanted != nullptr) hooks.scale_wanted(entry.window, scale);
-    const float in_effect = hooks.scale_in_effect != nullptr ? hooks.scale_in_effect(entry.window) : 1.0f;
+    if (hooks.scale_wanted != nullptr) hooks.scale_wanted(entry.window, scale, stretch);
+    const InEffect in_effect = ScalesInEffect(entry.window);
+    if (width_changes) {
+      SDL_Rect kept{};
+      bool confined = false;
+      {
+        std::lock_guard<std::mutex> lock(g_scale_lock);
+        const auto known = g_mouse_rects.find(entry.window);
+        confined = known != g_mouse_rects.end();
+        if (confined) kept = known->second;
+      }
+      if (confined) {
+        const SDL_Rect wider = WiderRect(kept, in_effect.stretch);
+        SDL_SetWindowMouseRect(entry.window, &wider);
+      }
+      int width = 0;
+      int height = 0;
+      SDL_GetWindowSize(entry.window, &width, &height);
+      SDL_Event resized{};
+      resized.type = SDL_EVENT_WINDOW_RESIZED;
+      resized.window.windowID = entry.id;
+      resized.window.data1 = width;
+      resized.window.data2 = height;
+      SDL_PushEvent(&resized);
+    }
     SDL_Event event{};
     event.type = SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED;
     event.window.windowID = entry.id;
-    event.window.data1 = static_cast<Sint32>(ScaledExtentDown(entry.width, in_effect));
-    event.window.data2 = static_cast<Sint32>(ScaledExtentDown(entry.height, in_effect));
+    event.window.data1 =
+        static_cast<Sint32>(ScaledExtentDown(ScaledExtentDown(entry.width, in_effect.stretch), in_effect.scale));
+    event.window.data2 = static_cast<Sint32>(ScaledExtentDown(entry.height, in_effect.scale));
     SDL_PushEvent(&event);
   }
+}
+
+float WindowScaleInEffect(void* window) {
+  return window != nullptr ? ScaleInEffect(static_cast<SDL_Window*>(window)) : 1.0f;
+}
+
+float WindowStretchInEffect(void* window) { return StretchInEffect(static_cast<SDL_Window*>(window)); }
+
+void* WindowHandle(void* window) {
+  if (window == nullptr) return nullptr;
+  return SDL_GetPointerProperty(SDL_GetWindowProperties(static_cast<SDL_Window*>(window)),
+                                SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr);
+}
+
+void* FirstWindowHandle() {
+  int count = 0;
+  SDL_Window** windows = SDL_GetWindows(&count);
+  if (windows == nullptr) return nullptr;
+  void* handle = nullptr;
+  for (int i = 0; i < count && handle == nullptr; ++i) handle = WindowHandle(windows[i]);
+  SDL_free(windows);
+  return handle;
+}
+
+void WakeEventLoop() {
+  SDL_Event event{};
+  event.type = SDL_EVENT_USER;
+  SDL_PushEvent(&event);
 }
 
 void ParkWindowsOffScreen() {

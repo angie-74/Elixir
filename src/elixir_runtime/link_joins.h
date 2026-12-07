@@ -21,6 +21,9 @@ int SubmitLinkJoin(std::string_view json);
 void AttachLinkJoinBroker(std::shared_ptr<mocktail::runtime::ExternalLaunchBroker> broker);
 void DetachLinkJoinBroker();
 
+using LinkJoinSink = int (*)(const mocktail::runtime::RobloxExperienceLaunchRequest& request);
+void SendLinkJoinsTo(LinkJoinSink sink);
+
 std::size_t RefuseLinkJoins();
 
 bool TakeWaitingLinkJoin(mocktail::runtime::RobloxExperienceLaunchRequest* request);

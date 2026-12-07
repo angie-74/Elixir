@@ -22,6 +22,9 @@
 #include "mac/host_exports.h"
 #include "mac/root_certificates.h"
 #include "mac/sdl_bridge.h"
+#if defined(ELIXIR_MAC_HAS_WEBKIT)
+#include "mac/webkit_bridge.h"
+#endif
 #include "platform/windows/guest_tls.h"
 
 namespace elixir::mac {
@@ -127,10 +130,11 @@ int RunEngine(const EngineHost& host, std::string* error) {
       vulkan::ForgetSurfaceOfWindow(static_cast<VkSurfaceKHR>(surface));
     };
     scale_hooks.window_gone = [](void* window) { vulkan::UnregisterNativeWindow(window); };
-    scale_hooks.scale_wanted = [](void* window, float scale) {
-      vulkan::SetNativeWindowRenderScale(window, RenderScale{scale, 1.0f});
+    scale_hooks.scale_wanted = [](void* window, float scale, float stretch) {
+      vulkan::SetNativeWindowRenderScale(window, RenderScale{scale, stretch});
     };
     scale_hooks.scale_in_effect = [](void* window) { return vulkan::WindowRenderScaleInEffect(window).y(); };
+    scale_hooks.stretch_in_effect = [](void* window) { return vulkan::WindowRenderScaleInEffect(window).stretch(); };
     SetWindowScaleHooks(scale_hooks);
     std::unordered_map<std::string, void*> exports;
     RegisterSdlExports(exports);
@@ -141,6 +145,18 @@ int RunEngine(const EngineHost& host, std::string* error) {
     RegisterHostExports(exports);
     linker::load_library(kHostLibraryName, exports);
   }
+#if defined(ELIXIR_MAC_HAS_WEBKIT)
+  if (!host.web_data.empty()) {
+    std::filesystem::create_directories(host.web_data, ignored);
+    SetWebKitDataFolder(host.web_data);
+    SetWebKitNote(host.note);
+    std::unordered_map<std::string, void*> exports;
+    const std::size_t offered = RegisterWebKitExports(exports);
+    linker::load_library(kWebKitLibraryName, exports);
+    note("web pages: Roblox's own pages are shown by Microsoft Edge WebView2 (" + std::to_string(offered) +
+         " functions offered to the Mac engine)");
+  }
+#endif
   linker::update_LD_LIBRARY_PATH((engine_path.parent_path().generic_string() + ";" + runtime_dir).c_str());
 
   platform::EnsureGuestThread();

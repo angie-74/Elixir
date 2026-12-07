@@ -40,6 +40,7 @@ struct LinkJoins {
   std::mutex mutex;
   std::deque<mr::RobloxExperienceLaunchRequest> waiting;
   std::shared_ptr<mr::ExternalLaunchBroker> broker;
+  LinkJoinSink sink = nullptr;
   bool stopping = false;
   bool unavailable = false;
 };
@@ -77,6 +78,7 @@ int SubmitLinkJoin(std::string_view json) {
   }
   const std::int64_t place_id = request.place_id;
   int result = ELIXIR_LAUNCH_ACCEPTED;
+  LinkJoinSink sink = nullptr;
   {
     LinkJoins& state = State();
     std::lock_guard<std::mutex> lock(state.mutex);
@@ -84,6 +86,8 @@ int SubmitLinkJoin(std::string_view json) {
       result = ELIXIR_LAUNCH_UNAVAILABLE;
     } else if (state.stopping) {
       result = ELIXIR_LAUNCH_STOPPING;
+    } else if (state.sink != nullptr) {
+      sink = state.sink;
     } else if (state.broker != nullptr) {
       result = QueueInBroker(*state.broker, std::move(request));
     } else if (state.waiting.size() >= kMaximumQueuedLinkJoins) {
@@ -92,12 +96,28 @@ int SubmitLinkJoin(std::string_view json) {
       state.waiting.push_back(std::move(request));
     }
   }
+  if (sink != nullptr) {
+    result = sink(request);
+    WipeRequest(&request);
+    return result;
+  }
   WipeRequest(&request);
   if (result == ELIXIR_LAUNCH_ACCEPTED) {
     Log("link join: place " + std::to_string(place_id) + " queued; Roblox joins once the player is signed in");
     EmitEvent(3, "join", "queued");
   }
   return result;
+}
+
+void SendLinkJoinsTo(LinkJoinSink sink) {
+  LinkJoins& state = State();
+  std::lock_guard<std::mutex> lock(state.mutex);
+  state.sink = sink;
+  if (sink != nullptr) {
+    state.unavailable = false;
+    state.stopping = false;
+    DropWaiting(state);
+  }
 }
 
 void AttachLinkJoinBroker(std::shared_ptr<mr::ExternalLaunchBroker> broker) {
@@ -127,6 +147,7 @@ std::size_t RefuseLinkJoins() {
   LinkJoins& state = State();
   std::lock_guard<std::mutex> lock(state.mutex);
   state.broker.reset();
+  state.sink = nullptr;
   state.unavailable = true;
   return DropWaiting(state);
 }
@@ -135,6 +156,7 @@ void ResetLinkJoinsForTest() {
   LinkJoins& state = State();
   std::lock_guard<std::mutex> lock(state.mutex);
   state.broker.reset();
+  state.sink = nullptr;
   state.stopping = false;
   state.unavailable = false;
   DropWaiting(state);
@@ -154,6 +176,7 @@ void WipeLinkJoin(mr::RobloxExperienceLaunchRequest* request) { WipeRequest(requ
 #else
 
 int SubmitLinkJoin(std::string_view) { return ELIXIR_LAUNCH_UNAVAILABLE; }
+void SendLinkJoinsTo(LinkJoinSink) {}
 void AttachLinkJoinBroker(std::shared_ptr<mocktail::runtime::ExternalLaunchBroker>) {}
 void DetachLinkJoinBroker() {}
 std::size_t RefuseLinkJoins() { return 0; }

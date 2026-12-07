@@ -629,6 +629,7 @@ int RunElixirRuntime(const std::vector<std::string>& arguments) {
   if (options.platform == "mac") {
 #if defined(ELIXIR_RUNTIME_HAS_MAC)
     if (!run_mode) return shutdown(Fail(kExitUsage, "--platform mac only runs Roblox's Mac client"));
+    bool mac_present_policy_is_default = false;
     {
       const auto unset = [](const char* name) {
         const char* value = std::getenv(name);
@@ -638,9 +639,29 @@ int RunElixirRuntime(const std::vector<std::string>& arguments) {
         _putenv_s("ELIXIR_PRESENT_MODE", options.present_mode.c_str());
       } else if (unset("ELIXIR_PRESENT_MODE") && unset("ELIXIR_VSYNC")) {
         _putenv_s("ELIXIR_VSYNC", "on");
+        mac_present_policy_is_default = true;
       }
     }
     MacClientRequest mac;
+    {
+      DEVMODEW mode{};
+      mode.dmSize = sizeof(mode);
+      const unsigned monitor_hz =
+          EnumDisplaySettingsW(nullptr, ENUM_CURRENT_SETTINGS, &mode) && mode.dmDisplayFrequency > 1
+              ? static_cast<unsigned>(mode.dmDisplayFrequency)
+              : 0;
+      const unsigned cap = options.frame_rate_cap > 0 ? static_cast<unsigned>(options.frame_rate_cap) : 0;
+      if (monitor_hz > 0 && cap > monitor_hz) {
+        mac.told_refresh_hz = cap;
+        if (mac_present_policy_is_default) _putenv_s("ELIXIR_VSYNC", "off");
+        Log("display: the main screen refreshes at " + std::to_string(monitor_hz) +
+            " Hz and Roblox's frame-rate cap is " + std::to_string(cap) + "; Roblox is told " + std::to_string(cap) +
+            " Hz" + (mac_present_policy_is_default ? ", and frames are not held for the display" : ""));
+      } else if (monitor_hz > 0) {
+        Log("display: the main screen refreshes at " + std::to_string(monitor_hz) + " Hz" +
+            (cap > 0 ? "; Roblox's frame-rate cap is " + std::to_string(cap) : std::string()));
+      }
+    }
     mac.engine = options.mac_engine;
     mac.app_dir = options.app_dir;
     mac.guest_runtime = paths.guest_runtime_root();
@@ -688,7 +709,7 @@ int RunElixirRuntime(const std::vector<std::string>& arguments) {
         Log("link join: the launcher named a join and sent none; Roblox starts without it");
       }
     }
-    RefuseLinkJoins();
+    SendLinkJoinsTo(&OfferMacJoin);
     if (g_stop_requested.load()) {
       EmitEvent(3, "stopped", "before the Mac engine was loaded");
       return shutdown(kExitOk);
@@ -729,13 +750,22 @@ int RunElixirRuntime(const std::vector<std::string>& arguments) {
     vulkan::SetSkyInGame(false);
     {
       const RenderScale mac_scale = Normalized(RenderScale{
-          static_cast<float>(options.resolution_scale.value_or(config.launcher.resolution_scale)), 1.0f});
+          static_cast<float>(options.resolution_scale.value_or(config.launcher.resolution_scale)),
+          static_cast<float>(1.0 - options.stretch.value_or(config.launcher.stretch))});
       if (mac_scale.smaller() && !config.config.headless()) {
         vulkan::SetPresentStretchWanted(true);
         vulkan::SetWindowSizePassAllowed(false);
-        mac.game_render_scale = mac_scale.size;
-        Log("resolution scale: games render at " + std::to_string(static_cast<int>(mac_scale.size * 100.0f + 0.5f)) +
-            "% of the window's size; Roblox's own pages stay at the window's size");
+        mac.game_render_scale = mac_scale.y();
+        mac.game_render_stretch = mac_scale.stretch();
+        if (RendersSmaller(mac_scale.size)) {
+          Log("resolution scale: games render at " +
+              std::to_string(static_cast<int>(mac_scale.size * 100.0f + 0.5f)) +
+              "% of the window's size; Roblox's own pages stay at the window's size");
+        }
+        if (RendersSmaller(mac_scale.width)) {
+          Log("stretch: games render " + std::to_string(static_cast<int>((1.0f - mac_scale.width) * 100.0f + 0.5f)) +
+              "% narrower and are stretched to the window's width; Roblox's own pages are not stretched");
+        }
       }
     }
 #endif
@@ -773,6 +803,7 @@ int RunElixirRuntime(const std::vector<std::string>& arguments) {
 #endif
     std::string mac_error;
     const int mac_code = RunMacClient(mac, &mac_error);
+    RefuseLinkJoins();
     if (!mac_error.empty()) return shutdown(Fail(kExitPayloadLoad, mac_error));
     EmitEvent(3, "ended", "the Mac engine returned " + std::to_string(mac_code));
     return shutdown(mac_code == 0 ? kExitOk : kExitGuestRuntime);

@@ -787,8 +787,6 @@ class App final : public AccessibilityHost {
   std::vector<NoticeBlock> notices_;
   std::wstring license_text_;
   std::optional<PendingJoin> pending_join_;
-  std::optional<PendingJoin> join_after_restart_;
-  void RestartForPendingJoin();
   RobloxVersionCheck roblox_version_;
   RobloxUpdateFlow roblox_update_;
   RobloxVersionList roblox_list_;

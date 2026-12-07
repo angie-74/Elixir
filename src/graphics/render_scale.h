@@ -44,6 +44,10 @@ inline std::int64_t ScaledHeight(std::int64_t extent, const RenderScale& scale) 
   return ScaledExtent(extent, scale.y());
 }
 
+inline std::int64_t ScaledWidthDown(std::int64_t extent, const RenderScale& scale) {
+  return ScaledExtentDown(ScaledExtentDown(extent, scale.stretch()), scale.y());
+}
+
 }
 
 #endif

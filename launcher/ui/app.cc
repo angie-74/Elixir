@@ -2284,15 +2284,6 @@ void App::OnRuntimeExited(DWORD exit_code) {
   PrefetchAccountPictures();
   if (page_ == Page::kGlobalSettings) RefreshGlobalSettings();
   if (page_ == Page::kSettings) MeasureCaches();
-  if (join_after_restart_) {
-    pending_join_ = std::move(join_after_restart_);
-    join_after_restart_.reset();
-    Play();
-    if (runtime_.running) {
-      Invalidate();
-      return;
-    }
-  }
   if (ShouldRestartRuntime(exit_code, stopped, GetTickCount64(), last_runtime_restart_)) {
     last_runtime_restart_ = GetTickCount64();
     LaunchRuntimeNow();

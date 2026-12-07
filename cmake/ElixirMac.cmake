@@ -57,6 +57,16 @@ add_library(elixir_mac_engine_host STATIC src/mac/engine_host.cc)
 elixir_target(elixir_mac_engine_host)
 target_link_libraries(elixir_mac_engine_host PUBLIC elixir_bionic elixir_vulkan elixir_sdl_bridge elixir_mac_support)
 
+if(TARGET elixir_webview2_sdk)
+  add_library(elixir_webkit_bridge STATIC src/mac/webkit_bridge.cc)
+  elixir_target(elixir_webkit_bridge)
+  target_link_libraries(elixir_webkit_bridge
+    PUBLIC elixir_bionic elixir_sdl_bridge elixir_mac_support
+    PRIVATE elixir_webview2_sdk nlohmann_json::nlohmann_json)
+  target_link_libraries(elixir_mac_engine_host PUBLIC elixir_webkit_bridge)
+  target_compile_definitions(elixir_mac_engine_host PUBLIC ELIXIR_MAC_HAS_WEBKIT=1)
+endif()
+
 add_executable(elixir_mac_host src/mac/host_main.cc)
 elixir_target(elixir_mac_host)
 target_link_libraries(elixir_mac_host PRIVATE elixir_mac_engine_host)
@@ -73,7 +83,8 @@ if(TARGET elixir_runtime_core)
 endif()
 
 if(BUILD_TESTING)
-  elixir_gtest(elixir_mac_host_test tests/windows/mac/thread_identity_test.cc tests/windows/mac/bridge_rules_test.cc)
+  elixir_gtest(elixir_mac_host_test tests/windows/mac/thread_identity_test.cc tests/windows/mac/bridge_rules_test.cc
+    tests/windows/mac/host_links_test.cc)
   if(TARGET elixir_runtime_test AND TARGET elixir_roblox_experience)
     target_sources(elixir_runtime_test PRIVATE tests/windows/runtime/mac_presence_test.cc)
   endif()

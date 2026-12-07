@@ -10,8 +10,8 @@
 
 cmake_minimum_required(VERSION 3.20)
 project(Elixir
-  VERSION 0.1.36
-  DESCRIPTION "Native Android Gaming for Windows"
+  VERSION 0.1.37
+  DESCRIPTION "The Android and macOS versions of Roblox on Windows"
   LANGUAGES CXX
 )
 

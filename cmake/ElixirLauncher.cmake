@@ -71,9 +71,9 @@ set(ELIXIR_MAC_ENGINE_URL "" CACHE STRING
 set(ELIXIR_MAC_ENGINE_SHA256 "" CACHE STRING "SHA-256 of that download")
 set(ELIXIR_MAC_ENGINE_SIZE "0" CACHE STRING "Size of that download in bytes")
 if(ELIXIR_WITH_MAC AND ELIXIR_MAC_ENGINE_URL STREQUAL "")
-  set(ELIXIR_MAC_ENGINE_URL "https://github.com/angie-74/Elixir/releases/download/v0.1.34/elixir-mac-engine.zip")
-  set(ELIXIR_MAC_ENGINE_SHA256 "65b985ccdabecfa8ac3cb4cfdce78c72c6d027c725dddad05e6e0133b4704a24")
-  set(ELIXIR_MAC_ENGINE_SIZE "15627484")
+  set(ELIXIR_MAC_ENGINE_URL "https://github.com/angie-74/Elixir/releases/download/v0.1.37/elixir-mac-engine.zip")
+  set(ELIXIR_MAC_ENGINE_SHA256 "e890c91e61adbf3fcc276fc2cc1d80c5a02303cc57774d419e396e81c2862e22")
+  set(ELIXIR_MAC_ENGINE_SIZE "15652851")
 endif()
 if(NOT ELIXIR_MAC_ENGINE_URL STREQUAL "")
   if(NOT ELIXIR_MAC_ENGINE_URL MATCHES "^https://github[.]com/[A-Za-z0-9._/-]+$" OR

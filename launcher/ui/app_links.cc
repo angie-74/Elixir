@@ -77,30 +77,15 @@ void App::OnLinkRequest(std::string launch_request) {
       ShowOverlay(std::move(overlay));
       return;
     }
-    if (config_.platform == kPlatformMac) {
-      RestartForPendingJoin();
-      return;
-    }
     SendPendingJoin();
     return;
   }
   Play();
 }
 
-void App::RestartForPendingJoin() {
-  if (!pending_join_ || !runtime_.running) return;
-  join_after_restart_ = std::move(pending_join_);
-  pending_join_.reset();
-  StopRuntime();
-}
-
 bool App::OnLinkOverlayAction(const std::wstring& id) {
   if (id != L"join.confirm") return false;
-  if (config_.platform == kPlatformMac) {
-    RestartForPendingJoin();
-  } else {
-    SendPendingJoin();
-  }
+  SendPendingJoin();
   CloseOverlay();
   return true;
 }

@@ -29,6 +29,12 @@ void RegisterNetExports(ExportTable& table);
 void SetUnixDatagramSockets(bool enabled) noexcept;
 bool UnixDatagramSocketsEnabled() noexcept;
 
+inline constexpr std::size_t kNetTallies = 14;
+void ReadNetTallies(std::uint64_t* counts) noexcept;
+const char* NetTallyName(std::size_t index) noexcept;
+void SetNetShapeTally(bool on) noexcept;
+std::size_t TakeNetShapes(std::size_t most, char* text, std::size_t size) noexcept;
+
 }
 
 #endif

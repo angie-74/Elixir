@@ -23,12 +23,19 @@ struct WindowScaleHooks {
   void (*surface_made)(void* window, void* hwnd, void* surface) = nullptr;
   void (*surface_gone)(void* surface) = nullptr;
   void (*window_gone)(void* window) = nullptr;
-  void (*scale_wanted)(void* window, float scale) = nullptr;
+  void (*scale_wanted)(void* window, float scale, float stretch) = nullptr;
   float (*scale_in_effect)(void* window) = nullptr;
+  float (*stretch_in_effect)(void* window) = nullptr;
 };
 void SetWindowScaleHooks(const WindowScaleHooks& hooks);
-void SetWindowRenderScale(float scale);
+void SetWindowRenderScale(float scale, float stretch = 1.0f);
 float WindowRenderScale();
+float WindowRenderStretch();
+float WindowScaleInEffect(void* window);
+float WindowStretchInEffect(void* window);
+void* WindowHandle(void* window);
+void* FirstWindowHandle();
+void WakeEventLoop();
 std::size_t RegisterSdlExports(std::unordered_map<std::string, void*>& exports);
 
 }

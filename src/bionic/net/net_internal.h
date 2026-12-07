@@ -521,6 +521,31 @@ int PollFds(guest::Pollfd* fds, std::uint64_t count, Deadline deadline) noexcept
 
 inline constexpr int kSliceMs = 4;
 
+enum class Tally : std::size_t {
+  kPoll,
+  kPollSlice,
+  kEpollWait,
+  kEpollSlice,
+  kSelect,
+  kWsaPoll,
+  kSocketWait,
+  kSignalPost,
+  kSignalDrain,
+  kPipePeek,
+  kUnixPush,
+  kUnixTake,
+  kNestedWait,
+  kNestedWake,
+};
+extern std::atomic<std::uint64_t> g_tallies[kNetTallies];
+inline void Note(Tally what) noexcept {
+  g_tallies[static_cast<std::size_t>(what)].fetch_add(1, std::memory_order_relaxed);
+}
+extern std::atomic<bool> g_tally_shapes;
+void NoteShape(std::string shape) noexcept;
+std::string ShapeOf(const Target& target);
+const char* WaitBucket(int wait_ms) noexcept;
+
 void RegisterSocketExports(ExportTable& table);
 void RegisterIoExports(ExportTable& table);
 void RegisterSockoptExports(ExportTable& table);

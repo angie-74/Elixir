@@ -40,6 +40,20 @@ HANDWRITTEN = {
     "SDL_DestroyWindow",
     "SDL_GetWindowPixelDensity",
     "SDL_GetWindowSizeInPixels",
+    "SDL_GetWindowSize",
+    "SDL_SetWindowSize",
+    "SDL_SetWindowMinimumSize",
+    "SDL_PollEvent",
+    "SDL_WaitEvent",
+    "SDL_WaitEventTimeout",
+    "SDL_PeepEvents",
+    "SDL_GetMouseState",
+    "SDL_GetGlobalMouseState",
+    "SDL_WarpMouseInWindow",
+    "SDL_WarpMouseGlobal",
+    "SDL_SetWindowMouseRect",
+    "SDL_GetWindowMouseRect",
+    "SDL_SetTextInputArea",
 }
 
 REFUSED = {

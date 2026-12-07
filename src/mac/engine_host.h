@@ -22,6 +22,7 @@ struct EngineHost {
   std::filesystem::path engine;
   std::filesystem::path guest_runtime;
   std::filesystem::path scratch;
+  std::filesystem::path web_data;
   std::vector<bionic::vfs::Mount> mounts;
   std::vector<std::pair<std::string, std::string>> environment;
   std::vector<std::string> arguments;

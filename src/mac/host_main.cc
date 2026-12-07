@@ -45,7 +45,8 @@ int Usage() {
   std::fprintf(stderr,
                "usage: elixir_mac_host --engine=<file> --guest-runtime=<folder>\n"
                "       [--mount=<guest folder>=<Windows folder>]... [--mount-ro=<guest folder>=<Windows folder>]...\n"
-               "       [--env=NAME=value]... [--quiet] [--park-windows] [--] [arguments for the engine]\n"
+               "       [--env=NAME=value]... [--web-data=<Windows folder>] [--quiet] [--park-windows]\n"
+               "       [--] [arguments for the engine]\n"
                "Runs the engine that runs Roblox's macOS client inside Elixir's runtime.\n");
   return elixir::mac::kEngineExitUsage;
 }
@@ -85,6 +86,8 @@ int main(int argc, char** argv) {
       engine = value;
     } else if (TakeValue(argument, "guest-runtime", &value)) {
       guest_runtime = value;
+    } else if (TakeValue(argument, "web-data", &value)) {
+      host.web_data = value;
     } else if (TakeValue(argument, "mount", &value) || TakeValue(argument, "mount-ro", &value)) {
       const std::size_t split = value.find('=');
       if (split == std::string::npos || split == 0 || split + 1 >= value.size() || value[0] != '/') return Usage();

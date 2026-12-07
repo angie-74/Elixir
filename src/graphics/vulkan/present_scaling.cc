@@ -95,7 +95,7 @@ void ScaleSurfaceCapabilities(const RenderScale& render_scale, VkSurfaceCapabili
     return;
   }
   if (round_down) {
-    current.width = static_cast<std::uint32_t>(ScaledExtentDown(current.width, render_scale.x()));
+    current.width = static_cast<std::uint32_t>(ScaledWidthDown(current.width, render_scale));
     current.height = static_cast<std::uint32_t>(ScaledExtentDown(current.height, render_scale.y()));
   } else {
     current.width = static_cast<std::uint32_t>(ScaledWidth(current.width, render_scale));
