@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  The Android x86-64 version of Roblox, running natively on Windows desktops.
+  The Android and macOS versions of Roblox, running natively on Windows desktops.
 </p>
 
 ## Install
