@@ -97,7 +97,8 @@ struct MacUnpackResult {
 
 MacUnpackResult UnpackMacClient(const std::wstring& archive, const std::wstring& destination);
 
-void RemoveOtherMacClients(const MacPaths& paths, const MacInstalled& keep);
+void RemoveOtherMacClients(const MacPaths& paths, const MacInstalled& keep, const MacInstalled& keep_too = {});
+bool MacClientOnDisk(const MacInstalled& installed);
 void RemoveOtherMacEngines(const MacPaths& paths, std::string_view keep);
 
 }

@@ -609,6 +609,8 @@ class App final : public AccessibilityHost {
   void CheckMacVersion();
   void StartMacInstall();
   void FinishMacInstall(const MacInstallResult& result);
+  void AskRollBackMac();
+  void RollBackMac();
   void AppendMacInstallLog(const std::string& log);
   float BuildPlatformChoice(Ui& ui, float x, float y, float width, D2D1_RECT_F* button, bool* open);
   void BuildPlatformMenu(Ui& ui, const D2D1_RECT_F& button);

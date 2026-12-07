@@ -665,6 +665,11 @@ bool App::OnRobloxOverlayAction(const std::wstring& id) {
     RollBackRoblox();
     return true;
   }
+  if (id == L"overlay.mac.rollback") {
+    CloseOverlay();
+    RollBackMac();
+    return true;
+  }
   if (id == L"fflags.guard.save") {
     CloseOverlay();
     if (SaveFastFlags()) {

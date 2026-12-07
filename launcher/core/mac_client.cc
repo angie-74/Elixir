@@ -329,8 +329,15 @@ MacUnpackResult UnpackMacClient(const std::wstring& archive, const std::wstring&
   return result;
 }
 
-void RemoveOtherMacClients(const MacPaths& paths, const MacInstalled& keep) {
+bool MacClientOnDisk(const MacInstalled& installed) {
+  if (!installed.present()) return false;
+  return PathIsDirectory(
+      JoinPath(JoinPath(JoinPath(Utf8ToWide(installed.install_dir), kMacBundleName), L"Contents"), L"MacOS"));
+}
+
+void RemoveOtherMacClients(const MacPaths& paths, const MacInstalled& keep, const MacInstalled& keep_too) {
   const std::wstring kept = FileNameOf(Utf8ToWide(keep.install_dir));
+  const std::wstring kept_too = keep_too.present() ? FileNameOf(Utf8ToWide(keep_too.install_dir)) : std::wstring();
   WIN32_FIND_DATAW found{};
   HANDLE search = FindFirstFileW(JoinPath(paths.apps, L"*").c_str(), &found);
   if (search == INVALID_HANDLE_VALUE) return;
@@ -340,7 +347,7 @@ void RemoveOtherMacClients(const MacPaths& paths, const MacInstalled& keep) {
     if (name == L"." || name == L"..") continue;
     if ((found.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) == 0) continue;
     if ((found.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0) continue;
-    if (name == kept) continue;
+    if (name == kept || (!kept_too.empty() && name == kept_too)) continue;
     if (!StartsWithI(name, L"version-")) continue;
     stale.push_back(JoinPath(paths.apps, name));
   } while (FindNextFileW(search, &found));
@@ -503,7 +510,7 @@ MacInstallResult InstallMacClient(const LauncherPaths& paths, const MacInstalled
   result.installed.install_dir = WideToUtf8(install_dir);
   result.installed.engine = engine;
   result.installed.installed_at = UtcIsoTimestamp();
-  RemoveOtherMacClients(mac, result.installed);
+  RemoveOtherMacClients(mac, result.installed, current);
   RemoveOtherMacEngines(mac, engine);
   result.ok = true;
   return result;

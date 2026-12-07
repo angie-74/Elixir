@@ -149,6 +149,8 @@ struct LauncherConfig {
   InstalledApp installed;
   std::string platform = kPlatformAndroid;
   MacInstalled mac;
+  MacInstalled mac_previous;
+  std::string mac_skipped;
   std::string last_page = "home";
   std::string language = "auto";
 };

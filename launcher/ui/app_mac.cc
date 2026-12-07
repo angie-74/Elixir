@@ -91,7 +91,8 @@ bool App::MacUpdateBeforePlaying() {
     return true;
   }
   const bool newer = mac_install_.latest.ok && !mac_install_.latest.upload.empty() &&
-                     mac_install_.latest.upload != config_.mac.upload;
+                     mac_install_.latest.upload != config_.mac.upload &&
+                     mac_install_.latest.upload != config_.mac_skipped;
   if (!newer) return false;
   play_after_roblox_install_ = true;
   Navigate(Page::kInstall);
@@ -167,6 +168,9 @@ void App::FinishMacInstall(const MacInstallResult& result) {
     return;
   }
   const bool changed = !result.already_current;
+  if (config_.mac.present() && config_.mac.upload != result.installed.upload) config_.mac_previous = config_.mac;
+  if (config_.mac_previous.upload == result.installed.upload) config_.mac_previous = MacInstalled{};
+  config_.mac_skipped.clear();
   config_.mac = result.installed;
   SaveConfig();
   mac_install_.latest.ok = true;
@@ -179,6 +183,50 @@ void App::FinishMacInstall(const MacInstallResult& result) {
     play_from_menu_ = true;
     Play();
   }
+  Invalidate();
+}
+
+void App::AskRollBackMac() {
+  const MacInstalled& previous = config_.mac_previous;
+  if (!previous.present()) return;
+  Overlay overlay;
+  overlay.id = L"mac.rollback";
+  overlay.status = 1;
+  overlay.title = TF(L"Go back to Roblox {0}?", Utf8ToWide(previous.version));
+  overlay.body = T(L"Your Roblox data stays as it is.");
+  overlay.actions = {{L"overlay.mac.rollback", T(L"Roll back"), ButtonStyle::kStandard},
+                     {L"overlay.close", T(L"Cancel"), ButtonStyle::kStandard}};
+  ShowOverlay(std::move(overlay));
+}
+
+void App::RollBackMac() {
+  const MacInstalled previous = config_.mac_previous;
+  const MacInstalled current = config_.mac;
+  if (!previous.present() || !current.present()) return;
+  if (runtime_.running || RuntimeRunningNow() || PackageWorkRunning() || MacInstallRunning()) {
+    ShowToast(T(L"Close Roblox and wait for any install to finish, then try again."));
+    return;
+  }
+  if (!MacClientOnDisk(previous)) {
+    ShowToast(TF(L"Roblox {0} is no longer available. Nothing was changed.", Utf8ToWide(previous.version)));
+    return;
+  }
+  const std::string skipped = config_.mac_skipped;
+  config_.mac = previous;
+  config_.mac.engine = current.engine;
+  config_.mac_previous = current;
+  config_.mac_skipped = current.upload;
+  SaveConfig();
+  if (!save_error_.empty()) {
+    config_.mac = current;
+    config_.mac_previous = previous;
+    config_.mac_skipped = skipped;
+    ShowToast(T(L"Couldn’t roll back. Free up disk space and try again."));
+    Invalidate();
+    return;
+  }
+  mac_install_.installed_now = false;
+  ShowToast(TF(L"Back on Roblox {0}.", Utf8ToWide(previous.version)));
   Invalidate();
 }
 
@@ -287,6 +335,19 @@ float App::BuildMacInstall(Ui& ui, float x, float y, float width) {
   } else if (ui.Button(L"mac.install.check", control, label, ButtonStyle::kStandard,
                        can_install && !mac_install_.checking, icon, title + L". " + status)) {
     Defer([this] { CheckMacVersion(); });
+  }
+  const MacInstalled& previous = config_.mac_previous;
+  if (installed && previous.present() && previous.upload != config_.mac.upload) {
+    const bool on_disk = MacClientOnDisk(previous);
+    const float back_width = ui.ButtonWidth(T(L"Roll back"));
+    cy = SettingRow(ui, cx, cy, cw, TF(L"Roll back to Roblox {0}", Utf8ToWide(previous.version)),
+                    on_disk ? T(L"Goes back to the version you had before the last update.")
+                            : T(L"That version is no longer available."),
+                    back_width, 32.0f, &control, false);
+    if (ui.Button(L"mac.rollback", control, T(L"Roll back"), ButtonStyle::kStandard,
+                  on_disk && !other_work && !running)) {
+      Defer([this] { AskRollBackMac(); });
+    }
   }
   y = EndOptions(cy) + 16.0f;
   if (mac_install_.installed_now && installed && !running) {
