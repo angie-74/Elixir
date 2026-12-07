@@ -108,7 +108,7 @@ void App::JoinActivityGame(std::size_t index, bool same_server) {
   if (!runtime_.running && game.user_id > 0 && !switching_ && RobloxReady() &&
       PathIsFile(paths_.runtime_exe)) {
     const std::wstring id = std::to_wstring(game.user_id);
-    if (id != SignedInAccountId(paths_.data_root)) {
+    if (id != SignedInAccountId(paths_.data_root, paths_.mac_client)) {
       RefreshInstanceAccounts();
       for (const InstanceAccountRow& row : instance_accounts_) {
         if (row.account.id != id) continue;

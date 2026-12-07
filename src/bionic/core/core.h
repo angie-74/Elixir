@@ -22,6 +22,7 @@ std::string GuestAuxiliaryVector();
 
 using ExitHook = void (*)();
 void AddExitHook(ExitHook hook) noexcept;
+void AddEndingHook(ExitHook hook) noexcept;
 bool ProcessIsEnding() noexcept;
 
 void SetTimeZoneOverride(const char* tz);

@@ -1,10 +1,13 @@
-SDL 3.4.22: 1159 functions passed on, 19 written by hand, 92 left out
+SDL 3.4.22: 1154 functions passed on, 24 written by hand, 92 left out
 
 Written by hand (src/mac/sdl_bridge.cc):
   SDL_AddEventWatch
   SDL_AttachVirtualJoystick
+  SDL_DestroyWindow
   SDL_GL_LoadLibrary
   SDL_GetTLS
+  SDL_GetWindowPixelDensity
+  SDL_GetWindowSizeInPixels
   SDL_OpenAudioDevice
   SDL_OpenAudioDeviceStream
   SDL_OpenURL
@@ -19,6 +22,8 @@ Written by hand (src/mac/sdl_bridge.cc):
   SDL_ShowOpenFileDialog
   SDL_ShowOpenFolderDialog
   SDL_ShowSaveFileDialog
+  SDL_Vulkan_CreateSurface
+  SDL_Vulkan_DestroySurface
   SDL_Vulkan_LoadLibrary
 
 Left out:

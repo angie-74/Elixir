@@ -30,8 +30,8 @@ LauncherPaths InstancePaths(const LauncherPaths& paths, int instance);
 bool PrepareInstance(const LauncherConfig& config, const LauncherPaths& paths, int instance, std::wstring* error,
                      const InstanceAccount& account = {});
 
-std::wstring SignedInAccountId(const std::wstring& data_root);
-bool HasSavedSignIn(const std::wstring& data_root);
+std::wstring SignedInAccountId(const std::wstring& data_root, bool mac_client = false);
+bool HasSavedSignIn(const std::wstring& data_root, bool mac_client = false);
 
 bool PrepareMainAccount(const LauncherPaths& paths, const InstanceAccount& account, const std::wstring& account_id,
                         std::wstring* error);

@@ -87,14 +87,20 @@ VkResult QueryPresentScaling(PFN_vkGetPhysicalDeviceSurfaceCapabilities2KHR quer
   return VK_SUCCESS;
 }
 
-void ScaleSurfaceCapabilities(const RenderScale& render_scale, VkSurfaceCapabilitiesKHR* capabilities) {
+void ScaleSurfaceCapabilities(const RenderScale& render_scale, VkSurfaceCapabilitiesKHR* capabilities,
+                              bool round_down) {
   if (capabilities == nullptr || !render_scale.smaller()) return;
   VkExtent2D& current = capabilities->currentExtent;
   if (current.width == UINT32_MAX || current.height == UINT32_MAX || current.width == 0 || current.height == 0) {
     return;
   }
-  current.width = static_cast<std::uint32_t>(ScaledWidth(current.width, render_scale));
-  current.height = static_cast<std::uint32_t>(ScaledHeight(current.height, render_scale));
+  if (round_down) {
+    current.width = static_cast<std::uint32_t>(ScaledExtentDown(current.width, render_scale.x()));
+    current.height = static_cast<std::uint32_t>(ScaledExtentDown(current.height, render_scale.y()));
+  } else {
+    current.width = static_cast<std::uint32_t>(ScaledWidth(current.width, render_scale));
+    current.height = static_cast<std::uint32_t>(ScaledHeight(current.height, render_scale));
+  }
   capabilities->minImageExtent.width = std::min(capabilities->minImageExtent.width, current.width);
   capabilities->minImageExtent.height = std::min(capabilities->minImageExtent.height, current.height);
   capabilities->maxImageExtent.width = std::max(capabilities->maxImageExtent.width, current.width);

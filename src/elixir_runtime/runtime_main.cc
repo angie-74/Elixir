@@ -73,6 +73,9 @@
 #if defined(ELIXIR_RUNTIME_HAS_MAC)
 #include "elixir_runtime/mac_client.h"
 #endif
+#if defined(ELIXIR_RUNTIME_HAS_MAC_SIGN_IN)
+#include "elixir_runtime/mac_sign_in.h"
+#endif
 
 #if defined(ELIXIR_RUNTIME_HAS_WINDOW)
 #include "elixir_runtime/background_window.h"
@@ -724,11 +727,50 @@ int RunElixirRuntime(const std::vector<std::string>& arguments) {
     vulkan::SetClassicDrawingOnly(mac.shader_origins);
     mac.in_game_changed = [](bool in_game) { vulkan::SetSkyInGame(in_game); };
     vulkan::SetSkyInGame(false);
+    {
+      const RenderScale mac_scale = Normalized(RenderScale{
+          static_cast<float>(options.resolution_scale.value_or(config.launcher.resolution_scale)), 1.0f});
+      if (mac_scale.smaller() && !config.config.headless()) {
+        vulkan::SetPresentStretchWanted(true);
+        vulkan::SetWindowSizePassAllowed(false);
+        mac.game_render_scale = mac_scale.size;
+        Log("resolution scale: games render at " + std::to_string(static_cast<int>(mac_scale.size * 100.0f + 0.5f)) +
+            "% of the window's size; Roblox's own pages stay at the window's size");
+      }
+    }
 #endif
     mac.background.fps = options.background_fps;
     mac.background.mute = options.background_mute.value_or(false);
     mac.audio_output = options.audio_device;
     mac.audio_input = options.audio_input_device;
+    mac.mods_dir = options.mods_dir;
+#if defined(ELIXIR_RUNTIME_HAS_MAC_SIGN_IN)
+    const auto mac_account_use = std::make_shared<AccountUse>();
+    std::unique_ptr<MacSignIn> mac_sign_in;
+    {
+      MacSignIn::Options sign_in;
+      sign_in.cookie_file = MacCookieFile(MacClientLayoutIn(mac.shared_root, mac.home).prefix);
+      sign_in.marker_file = paths.auth_root() / kMacSignedOutMarker;
+      sign_in.store = std::make_shared<RobloxSessionStore>(paths.auth_root() / kMacSessionFileName);
+      sign_in.identity.http_client = std::make_shared<WinHttpClient>();
+      sign_in.identity.log = [](std::string_view line) { Log(line); };
+      sign_in.identity.account_file = paths.auth_root() / kMacAccountFileName;
+      sign_in.identity.accounts = std::make_shared<AccountBook>(
+          options.accounts_dir.empty() ? paths.auth_root() / L"accounts" : Absolute(options.accounts_dir));
+      sign_in.identity.account_changed = [mac_account_use, user = mac.user](long long user_id) {
+        if (user != nullptr) user->store(user_id);
+        mac_account_use->SetAccount(user_id);
+      };
+      mac_sign_in = MacSignIn::Start(std::move(sign_in));
+    }
+    mac.at_end = [&mac_sign_in] {
+      if (mac_sign_in != nullptr) mac_sign_in->Finish();
+    };
+    mac.in_game_changed = [mac_account_use, sky = mac.in_game_changed](bool in_game) {
+      if (sky) sky(in_game);
+      mac_account_use->SetInGame(in_game);
+    };
+#endif
     std::string mac_error;
     const int mac_code = RunMacClient(mac, &mac_error);
     if (!mac_error.empty()) return shutdown(Fail(kExitPayloadLoad, mac_error));

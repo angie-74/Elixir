@@ -99,12 +99,24 @@ bool IsProtectedFromCleaning(std::wstring_view file_name) {
 
 std::vector<CacheLocation> ClientCacheLocations(const LauncherPaths& paths, std::string_view package, bool measure) {
   const std::wstring app = AndroidAppDataDirectory(paths, package);
+  const std::wstring mac = JoinPath(paths.data_root, L"mac");
+  const std::wstring library = MacUserLibraryDirectory(paths);
+  const std::wstring cache = paths.mac_client ? JoinPath(library, L"Caches") : JoinPath(app, L"cache");
+  const std::wstring code_cache =
+      paths.mac_client ? JoinPath(JoinPath(mac, L"home"), L".cache") : JoinPath(app, L"code_cache");
+  const std::wstring logs = paths.mac_client ? JoinPath(library, L"Logs")
+                                             : JoinPath(JoinPath(JoinPath(app, L"files"), L"appData"), L"logs");
+  const std::wstring temp = paths.mac_client ? JoinPath(JoinPath(JoinPath(JoinPath(mac, L"prefix"), L"root"), L"private"), L"tmp")
+                                             : paths.guest_tmp_dir;
   std::vector<CacheLocation> locations = {
-      {L"android-cache", T(L"Roblox cache"), T(L"Files Roblox keeps to load faster."), JoinPath(app, L"cache")},
-      {L"code-cache", T(L"Code cache"), T(L"Files Roblox can rebuild."), JoinPath(app, L"code_cache")},
-      {L"roblox-logs", T(L"Roblox logs"), T(L"Roblox’s own logs of earlier sessions."),
-       JoinPath(JoinPath(JoinPath(app, L"files"), L"appData"), L"logs")},
-      {L"temp", T(L"Temporary files"), T(L"Leftovers from earlier installs and sessions."), paths.guest_tmp_dir},
+      {paths.mac_client ? L"mac-cache" : L"android-cache", T(L"Roblox cache"), T(L"Files Roblox keeps to load faster."),
+       cache},
+      {paths.mac_client ? L"mac-code-cache" : L"code-cache", T(L"Code cache"), T(L"Files Roblox can rebuild."),
+       code_cache},
+      {paths.mac_client ? L"mac-logs" : L"roblox-logs", T(L"Roblox logs"), T(L"Roblox’s own logs of earlier sessions."),
+       logs},
+      {paths.mac_client ? L"mac-temp" : L"temp", T(L"Temporary files"),
+       T(L"Leftovers from earlier installs and sessions."), temp},
       {L"downloads", T(L"Interrupted downloads"), T(L"Partial Roblox downloads kept so they can resume."),
        paths.downloads_dir},
   };

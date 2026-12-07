@@ -16,6 +16,12 @@ inline std::int64_t ScaledExtent(std::int64_t extent, float scale) {
   return scaled < 1 ? 1 : scaled;
 }
 
+inline std::int64_t ScaledExtentDown(std::int64_t extent, float scale) {
+  if (extent <= 0 || !RendersSmaller(scale)) return extent;
+  const std::int64_t scaled = static_cast<std::int64_t>(std::floor(static_cast<double>(extent) * static_cast<double>(scale)));
+  return scaled < 1 ? 1 : scaled;
+}
+
 struct RenderScale {
   float size = 1.0f;
   float width = 1.0f;

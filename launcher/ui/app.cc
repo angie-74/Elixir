@@ -2124,7 +2124,7 @@ void App::LaunchRuntimeNow() {
   }
   assets_put_back_for_launch_ = false;
   if (config_dirty_) SaveConfigNow();
-  if (android) ShareSettingsWith(paths_, paths_);
+  ShareSettingsWith(paths_, paths_);
   const RuntimeLaunch launch = LaunchRuntime(config_, paths_, pending_join_.has_value());
   if (!launch.ok) {
     CloseLaunchProgress();

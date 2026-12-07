@@ -43,6 +43,7 @@ class SignInIdentity final {
   };
 
   static std::unique_ptr<SignInIdentity> Install(jnivm::VM& vm, Options options);
+  static std::unique_ptr<SignInIdentity> Start(Options options);
 
   ~SignInIdentity();
   SignInIdentity(const SignInIdentity&) = delete;
@@ -51,13 +52,18 @@ class SignInIdentity final {
   void Shutdown();
 
   void AcceptRestored(std::string_view credential);
+  bool Report(std::string_view credential);
+  void ReportSignedOut();
+  bool Rejected(std::string_view credential);
 
   bool WaitUntilIdle(std::chrono::milliseconds timeout);
 
  private:
   struct State;
 
-  SignInIdentity(jnivm::VM& vm, std::shared_ptr<State> state, std::chrono::milliseconds shutdown_wait);
+  SignInIdentity(jnivm::VM* vm, std::shared_ptr<State> state, std::chrono::milliseconds shutdown_wait);
+
+  static std::unique_ptr<SignInIdentity> Create(jnivm::VM* vm, Options options);
 
   static bool Store(void* context, const char* data, std::size_t size);
   static void SignedOut(void* context);

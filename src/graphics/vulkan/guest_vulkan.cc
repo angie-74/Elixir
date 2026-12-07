@@ -206,6 +206,7 @@ CallbackObject TakeCallbackObject(std::unordered_map<std::uint64_t, CallbackObje
 struct WindowRecord {
   HWND hwnd = nullptr;
   RenderScale render_scale;
+  bool scale_rounds_down = false;
 };
 
 std::mutex& WindowMutex() {
@@ -231,18 +232,22 @@ void ForgetSurfaceWindow(VkSurfaceKHR surface) {
   SurfaceWindows().erase(reinterpret_cast<std::uint64_t>(surface));
 }
 
-RenderScale SurfaceRenderScale(VkSurfaceKHR surface) {
+RenderScale SurfaceRenderScale(VkSurfaceKHR surface, bool* rounds_down = nullptr) {
   std::lock_guard<std::mutex> lock(WindowMutex());
   const auto owner = SurfaceWindows().find(reinterpret_cast<std::uint64_t>(surface));
   if (owner == SurfaceWindows().end()) return {};
   const auto window = Windows().find(owner->second);
-  return window != Windows().end() ? window->second.render_scale : RenderScale{};
+  if (window == Windows().end()) return {};
+  if (rounds_down != nullptr) *rounds_down = window->second.scale_rounds_down;
+  return window->second.render_scale;
 }
 
 void ScaleSurfaceCapabilitiesForGuest(VkSurfaceKHR surface, VkSurfaceCapabilitiesKHR* capabilities) {
   if (capabilities == nullptr || !PresentStretchWanted()) return;
   if (PresentStretchState() == PresentStretch::kUnsupported) return;
-  ScaleSurfaceCapabilities(SurfaceRenderScale(surface), capabilities);
+  bool rounds_down = false;
+  const RenderScale scale = SurfaceRenderScale(surface, &rounds_down);
+  ScaleSurfaceCapabilities(scale, capabilities, rounds_down);
   if (WindowSizeSurfaceIsStale(surface)) NudgeSurfaceCapabilities(capabilities);
 }
 
@@ -716,9 +721,11 @@ std::string CallTimesReport() {
   return report.empty() ? report : "vulkan calls: " + report;
 }
 
-void RegisterNativeWindow(const void* anative_window, HWND hwnd) {
+void RegisterNativeWindow(const void* anative_window, HWND hwnd, bool scale_rounds_down) {
   std::lock_guard<std::mutex> lock(WindowMutex());
-  Windows()[anative_window].hwnd = hwnd;
+  WindowRecord& record = Windows()[anative_window];
+  record.hwnd = hwnd;
+  record.scale_rounds_down = scale_rounds_down;
 }
 
 void UnregisterNativeWindow(const void* anative_window) {
@@ -742,6 +749,15 @@ RenderScale NativeWindowRenderScale(const void* anative_window) {
   std::lock_guard<std::mutex> lock(WindowMutex());
   const auto it = Windows().find(anative_window);
   return it != Windows().end() ? it->second.render_scale : RenderScale{};
+}
+
+void NoteSurfaceOfWindow(VkSurfaceKHR surface, const void* window) { RememberSurfaceWindow(surface, window); }
+
+void ForgetSurfaceOfWindow(VkSurfaceKHR surface) { ForgetSurfaceWindow(surface); }
+
+RenderScale WindowRenderScaleInEffect(const void* window) {
+  if (!PresentStretchWanted() || PresentStretchState() == PresentStretch::kUnsupported) return {};
+  return NativeWindowRenderScale(window);
 }
 
 bool InitializeHostVulkan(std::string* error) {

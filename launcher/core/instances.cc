@@ -24,9 +24,15 @@ namespace elixir::launcher {
 namespace {
 
 constexpr wchar_t kSessionFile[] = L"roblox-session.dpapi";
+constexpr wchar_t kMacSessionFile[] = L"roblox-session-mac.dpapi";
 constexpr wchar_t kCookiesFile[] = L"roblox-cookies.dpapi";
 constexpr wchar_t kAccountFile[] = L"roblox-account.json";
+constexpr wchar_t kMacAccountFile[] = L"roblox-account-mac.json";
 constexpr wchar_t kPreviousSuffix[] = L".previous";
+constexpr wchar_t kMacSignedOutFile[] = L"mac-signed-out";
+
+const wchar_t* SessionFileOf(bool mac_client) { return mac_client ? kMacSessionFile : kSessionFile; }
+const wchar_t* AccountFileOf(bool mac_client) { return mac_client ? kMacAccountFile : kAccountFile; }
 
 std::wstring Lower(std::wstring text) {
   std::transform(text.begin(), text.end(), text.begin(), [](wchar_t c) { return static_cast<wchar_t>(std::towlower(c)); });
@@ -110,6 +116,11 @@ bool CreatePrivateFolder(const std::wstring& folder) {
   return created || GetLastError() == ERROR_ALREADY_EXISTS;
 }
 
+void NoteMacSignedOut(const std::wstring& auth_folder) {
+  if (!CreatePrivateFolder(auth_folder)) return;
+  AtomicWriteFile(JoinPath(auth_folder, kMacSignedOutFile), "", AtomicWriteBackup::kNone, nullptr);
+}
+
 }
 
 bool IsInstanceCopySkipped(const std::wstring& name) {
@@ -181,11 +192,11 @@ bool PrepareInstance(const LauncherConfig& config, const LauncherPaths& paths, i
   }
   const LauncherPaths target = InstancePaths(paths, instance);
   if (!EnsureDirectory(target.data_root, error)) return false;
-  if (config.platform == kPlatformMac) return true;
+  const bool mac = config.platform == kPlatformMac;
   const std::string& package = config.installed.package.empty() ? std::string("com.roblox.client") : config.installed.package;
   const std::wstring source_app = JoinPath(paths.android_data_dir, Utf8ToWide(package));
   const std::wstring target_app = JoinPath(target.android_data_dir, Utf8ToWide(package));
-  if (!PathIsDirectory(target_app) && PathIsDirectory(source_app)) {
+  if (!mac && !PathIsDirectory(target_app) && PathIsDirectory(source_app)) {
     if (!EnsureDirectory(target.android_data_dir, error)) return false;
     const std::wstring partial = target_app + L".part";
     if (PathIsDirectory(partial)) RemoveTree(partial);
@@ -201,26 +212,26 @@ bool PrepareInstance(const LauncherConfig& config, const LauncherPaths& paths, i
   }
   const std::wstring source_auth_folder = JoinPath(paths.data_root, L"auth");
   const std::wstring target_auth_folder = JoinPath(target.data_root, L"auth");
-  const std::wstring target_auth = JoinPath(target_auth_folder, kSessionFile);
+  const std::wstring target_auth = JoinPath(target_auth_folder, SessionFileOf(mac));
   const auto copy_failed = [error] {
     if (error != nullptr) *error = T(L"could not copy the saved sign-in");
     return false;
   };
   const std::wstring source_cookies = JoinPath(source_auth_folder, kCookiesFile);
   const std::wstring target_cookies = JoinPath(target_auth_folder, kCookiesFile);
-  if (account.sign_in != InstanceSignIn::kKeep) {
+  if (!mac && account.sign_in != InstanceSignIn::kKeep) {
     if (PathIsFile(target_cookies) && !DeleteFileW(target_cookies.c_str())) {
       if (error != nullptr) *error = T(L"could not remove the cookies of the account the window had before");
       return false;
     }
-  } else if (!PathIsFile(target_cookies) && PathIsFile(source_cookies) && !PathIsFile(target_auth)) {
+  } else if (!mac && !PathIsFile(target_cookies) && PathIsFile(source_cookies) && !PathIsFile(target_auth)) {
     if (!CreatePrivateFolder(target_auth_folder) || !CopyFileW(source_cookies.c_str(), target_cookies.c_str(), TRUE)) {
       return copy_failed();
     }
   }
   switch (account.sign_in) {
     case InstanceSignIn::kKeep: {
-      const std::wstring source_auth = JoinPath(source_auth_folder, kSessionFile);
+      const std::wstring source_auth = JoinPath(source_auth_folder, SessionFileOf(mac));
       if (!PathIsFile(target_auth) && PathIsFile(source_auth)) {
         if (!CreatePrivateFolder(target_auth_folder) || !CopyFileW(source_auth.c_str(), target_auth.c_str(), TRUE)) {
           return copy_failed();
@@ -243,20 +254,23 @@ bool PrepareInstance(const LauncherConfig& config, const LauncherPaths& paths, i
         if (error != nullptr) *error = T(L"could not remove the saved sign-in");
         return false;
       }
+      if (mac) NoteMacSignedOut(target_auth_folder);
       break;
   }
   ShareSettingsWith(paths, target);
   return true;
 }
 
-bool HasSavedSignIn(const std::wstring& data_root) {
-  return PathIsFile(JoinPath(JoinPath(data_root, L"auth"), kSessionFile));
+bool HasSavedSignIn(const std::wstring& data_root, bool mac_client) {
+  return PathIsFile(JoinPath(JoinPath(data_root, L"auth"), SessionFileOf(mac_client)));
 }
 
-std::wstring SignedInAccountId(const std::wstring& data_root) {
-  if (!HasSavedSignIn(data_root)) return {};
+std::wstring SignedInAccountId(const std::wstring& data_root, bool mac_client) {
+  if (!HasSavedSignIn(data_root, mac_client)) return {};
   std::string text;
-  if (!ReadFileBytes(JoinPath(JoinPath(data_root, L"auth"), kAccountFile), &text, nullptr, 4096)) return {};
+  if (!ReadFileBytes(JoinPath(JoinPath(data_root, L"auth"), AccountFileOf(mac_client)), &text, nullptr, 4096)) {
+    return {};
+  }
   const std::optional<Json> details = Json::Parse(text, nullptr);
   if (!details || !details->is_object()) return {};
   const std::int64_t id = details->GetInt("userId", 0);
@@ -275,11 +289,12 @@ bool PrepareMainAccount(const LauncherPaths& paths, const InstanceAccount& accou
       !IsSavedAccountSession(paths.accounts_dir, account.session_file)) {
     return fail(T(L"that saved account is no longer there"));
   }
+  const bool mac = paths.mac_client;
   const std::wstring folder = JoinPath(paths.data_root, L"auth");
-  const std::wstring session = JoinPath(folder, kSessionFile);
+  const std::wstring session = JoinPath(folder, SessionFileOf(mac));
   const std::wstring cookies = JoinPath(folder, kCookiesFile);
-  const std::wstring marker = JoinPath(folder, kAccountFile);
-  const std::wstring current = SignedInAccountId(paths.data_root);
+  const std::wstring marker = JoinPath(folder, AccountFileOf(mac));
+  const std::wstring current = SignedInAccountId(paths.data_root, mac);
   if (account.sign_in == InstanceSignIn::kSavedAccount && !account_id.empty() && current == account_id) return true;
   if (PathIsFile(session)) {
     const bool kept_elsewhere =
@@ -288,12 +303,13 @@ bool PrepareMainAccount(const LauncherPaths& paths, const InstanceAccount& accou
                               JoinPath(JoinPath(paths.accounts_dir, current), kAccountSessionFile));
     if (!kept_elsewhere) CopyFileW(session.c_str(), (session + kPreviousSuffix).c_str(), FALSE);
   }
-  if (PathIsFile(cookies) && !DeleteFileW(cookies.c_str())) {
+  if (!mac && PathIsFile(cookies) && !DeleteFileW(cookies.c_str())) {
     return fail(T(L"could not remove the cookies of the account the window had before"));
   }
   DeleteFileW(marker.c_str());
   if (account.sign_in == InstanceSignIn::kSignedOut) {
     if (PathIsFile(session) && !DeleteFileW(session.c_str())) return fail(T(L"could not remove the saved sign-in"));
+    if (mac) NoteMacSignedOut(folder);
     return true;
   }
   const std::wstring partial = session + L".part";

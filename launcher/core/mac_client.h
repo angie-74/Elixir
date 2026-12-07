@@ -50,6 +50,7 @@ bool MacEngineInstalled(const MacPaths& paths, std::string_view engine);
 bool MacSystemFilesPresent(const MacPaths& paths);
 bool MacClientReady(const LauncherConfig& config, const LauncherPaths& paths);
 
+std::wstring MacClientResourcesDirectory(const std::wstring& install_dir);
 bool RobloxIsInstalled(const LauncherConfig& config, const LauncherPaths& paths);
 std::string InstalledRobloxVersion(const LauncherConfig& config);
 

@@ -6,6 +6,9 @@
 
 #include <atomic>
 #include <cstdio>
+#include <cstdlib>
+#include <functional>
+#include <mutex>
 #include <string_view>
 #include <system_error>
 #include <thread>
@@ -19,12 +22,37 @@
 #include "mac/process_audio.h"
 #include "mac/sdl_bridge.h"
 #include "platform/windows/crash_reporter.h"
+#include "runtime/mod_paths.h"
 
 namespace elixir::runtime {
 namespace {
 
 std::atomic<bool> g_first_frame{false};
 std::atomic<ULONGLONG> g_started_ms{0};
+std::mutex g_scale_mutex;
+bool g_scale_ready = false;
+float g_scale_waiting = 0.0f;
+
+void DrawAtScale(float wanted) {
+  if (mac::WindowRenderScale() == wanted) return;
+  mac::SetWindowRenderScale(wanted);
+  Log(wanted < 1.0f ? "resolution scale: the game is drawn at " + std::to_string(static_cast<int>(wanted * 100.0f + 0.5f)) +
+                          "% of the window's size"
+                    : std::string("resolution scale: Roblox's own pages are drawn at the window's size again"));
+}
+
+void ScaleGames(float scale, bool in_game) {
+  if (!(scale > 0.0f && scale < 1.0f)) return;
+  const float wanted = in_game ? scale : 1.0f;
+  {
+    std::lock_guard<std::mutex> lock(g_scale_mutex);
+    if (!g_scale_ready) {
+      g_scale_waiting = wanted;
+      return;
+    }
+  }
+  DrawAtScale(wanted);
+}
 
 void OnPresent(VkResult result) {
   PaceBackgroundFrame();
@@ -33,6 +61,19 @@ void OnPresent(VkResult result) {
   const ULONGLONG elapsed = GetTickCount64() - g_started_ms.load();
   Log("first frame presented " + std::to_string(elapsed) + " ms after the Mac engine was started");
   EmitEvent(1, "first-frame", std::to_string(elapsed) + " ms");
+  float waiting = 0.0f;
+  {
+    std::lock_guard<std::mutex> lock(g_scale_mutex);
+    g_scale_ready = true;
+    waiting = g_scale_waiting;
+    g_scale_waiting = 0.0f;
+  }
+  if (waiting > 0.0f) {
+    try {
+      std::thread([waiting] { DrawAtScale(waiting); }).detach();
+    } catch (const std::system_error&) {
+    }
+  }
 }
 
 void DescribeCode(std::uintptr_t address, char* text, std::size_t size) {
@@ -47,6 +88,26 @@ void Stage(const char* name, const std::string& detail) {
 }
 
 void Note(const std::string& line) { Log("mac: " + line); }
+
+std::function<void()> g_at_end;
+
+constexpr DWORD kLongestEndStepMs = 5000;
+
+void RunAtEnd() {
+  static std::atomic<bool> ran{false};
+  if (!g_at_end || ran.exchange(true)) return;
+  try {
+    std::thread step([] { g_at_end(); });
+    if (WaitForSingleObject(step.native_handle(), kLongestEndStepMs) == WAIT_OBJECT_0) {
+      step.join();
+    } else {
+      Log("mac: the last step before ending took too long and was left behind");
+      step.detach();
+    }
+  } catch (const std::system_error&) {
+    g_at_end();
+  }
+}
 
 void OnGuestExit() {
   Log(std::string("mac: Roblox's Mac client ended its own process; ") +
@@ -131,8 +192,22 @@ namespace mr = mocktail::runtime;
 
 struct PresenceTap {
   mr::RobloxExperiencePresenceObserver next;
-  void (*in_game_changed)(bool in_game) = nullptr;
+  std::function<void(bool in_game)> in_game_changed;
+  float game_render_scale = 1.0f;
 };
+
+void TryScaleOnSchedule(float scale, const char* schedule) {
+  char* rest = nullptr;
+  const unsigned long after = std::strtoul(schedule, &rest, 10);
+  const unsigned long lasting = rest != nullptr && *rest == ',' ? std::strtoul(rest + 1, nullptr, 10) : 0;
+  std::thread([scale, after, lasting] {
+    Sleep(after);
+    ScaleGames(scale, true);
+    if (lasting == 0) return;
+    Sleep(lasting);
+    ScaleGames(scale, false);
+  }).detach();
+}
 
 void OnPresence(void* context, mr::RobloxExperiencePresencePhase phase,
                 const mr::RobloxExperienceLaunchRequest* request) {
@@ -141,7 +216,9 @@ void OnPresence(void* context, mr::RobloxExperiencePresencePhase phase,
             phase == mr::RobloxExperiencePresencePhase::kJoining   ? "joining"
             : phase == mr::RobloxExperiencePresencePhase::kPlaying ? "in-game"
                                                                     : "left");
-  if (tap->in_game_changed != nullptr) tap->in_game_changed(phase != mr::RobloxExperiencePresencePhase::kBrowsing);
+  const bool in_game = phase != mr::RobloxExperiencePresencePhase::kBrowsing;
+  ScaleGames(tap->game_render_scale, in_game);
+  if (tap->in_game_changed) tap->in_game_changed(in_game);
   if (tap->next.valid()) tap->next.notify(tap->next.context, phase, request);
 }
 
@@ -152,6 +229,21 @@ void OnClientLine(void* context, std::string_view line) {
   static_cast<MacPresence*>(context)->OnLine(line);
 }
 
+}
+
+std::filesystem::path MacClientResources(const std::filesystem::path& app_dir) {
+  return app_dir / kMacBundleName / L"Contents" / L"Resources";
+}
+
+bool MacModsMount(const MacClientRequest& request, bionic::vfs::Mount* mount) {
+  std::error_code error;
+  if (request.mods_dir.empty() || !std::filesystem::is_directory(request.mods_dir, error)) return false;
+  mount->guest_prefix = std::string("/roblox/") + kMacBundleName + "/" + kMacResourcesInBundle;
+  mount->host_path = MacClientResources(request.app_dir).generic_string();
+  mount->read_only = true;
+  mount->overlay_host_path = request.mods_dir.generic_string();
+  mount->overlay_filter = &mods::IsReplaceable;
+  return true;
 }
 
 MacClientLayout MacClientLayoutIn(const std::filesystem::path& shared_root, const std::filesystem::path& home) {
@@ -274,6 +366,12 @@ int RunMacClient(const MacClientRequest& request, std::string* error) {
       {"XDG_DATA_HOME", "/home/.local/share"},
   };
   if (request.shader_origins) host.environment.emplace_back("ROSEMARY_SHADER_ORIGIN", "1");
+  bionic::vfs::Mount resources;
+  if (MacModsMount(request, &resources)) {
+    host.mounts.push_back(std::move(resources));
+    Log("mods: files in " + NativeUtf8(request.mods_dir) +
+        " replace Roblox's textures, sounds, fonts and sky images of the same path");
+  }
   host.arguments = {"run", "--native", std::string("/roblox/") + kMacBundleName};
   host.arguments.insert(host.arguments.end(), request.client_arguments.begin(), request.client_arguments.end());
   host.log_sink = &GuestLogSink;
@@ -288,6 +386,10 @@ int RunMacClient(const MacClientRequest& request, std::string* error) {
   PresenceTap tap;
   tap.next = request.presence;
   tap.in_game_changed = request.in_game_changed;
+  tap.game_render_scale = request.game_render_scale;
+  if (const char* schedule = std::getenv("ELIXIR_MAC_TEST_SCALE_AFTER_MS"); schedule != nullptr && schedule[0] != 0) {
+    TryScaleOnSchedule(request.game_render_scale, schedule);
+  }
   MacPresence presence(mr::RobloxExperiencePresenceObserver{&tap, &OnPresence}, request.user.get());
   OutputReader reader;
   if (!reader.Start(&OnClientLine, &presence)) {
@@ -308,8 +410,11 @@ int RunMacClient(const MacClientRequest& request, std::string* error) {
   }
   g_started_ms.store(GetTickCount64());
   vulkan::SetPresentHook(&OnPresent);
-  bionic::core::AddExitHook(&OnGuestExit);
+  g_at_end = request.at_end;
+  bionic::core::AddEndingHook(&RunAtEnd);
+  bionic::core::AddEndingHook(&OnGuestExit);
   const int result = mac::RunEngineOnItsOwnThread(host, error);
+  RunAtEnd();
   vulkan::SetPresentHook(nullptr);
   if (request.background.Any()) StopBackgroundWatch();
   reader.Stop();

@@ -35,6 +35,11 @@ HANDWRITTEN = {
     "SDL_GetTLS",
     "SDL_GL_LoadLibrary",
     "SDL_Vulkan_LoadLibrary",
+    "SDL_Vulkan_CreateSurface",
+    "SDL_Vulkan_DestroySurface",
+    "SDL_DestroyWindow",
+    "SDL_GetWindowPixelDensity",
+    "SDL_GetWindowSizeInPixels",
 }
 
 REFUSED = {

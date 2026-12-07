@@ -56,7 +56,6 @@ constexpr Credit kThanksCredits[] = {
 
 float App::BuildMods(Ui& ui, float x, float y, float width) {
   y = PageHeader(ui, x, y, width, T(L"Mods"), T(L"Replace Roblox’s textures, sounds and fonts with your own."));
-  const bool android_client = config_.platform != kPlatformMac;
   const float cx = x + theme::kCardPadding;
   const float cw = width - 2.0f * theme::kCardPadding;
   D2D1_RECT_F control{};
@@ -64,7 +63,7 @@ float App::BuildMods(Ui& ui, float x, float y, float width) {
 
   BeginOptions();
   float cy = y;
-  if (android_client) {
+  {
     const float help_width = ui.ButtonWidth(T(L"Help"), glyph::kOpenExternal);
     const float open_width = ui.ButtonWidth(T(L"Open folder"), glyph::kFolder);
     cy = SettingRow(ui, cx, cy, cw, T(L"Mods folder"), T(L"Files here replace Roblox’s files with the same path."),
@@ -82,11 +81,9 @@ float App::BuildMods(Ui& ui, float x, float y, float width) {
       });
     }
   }
-  if (android_client) {
-    cy = SettingRow(ui, cx, cy, cw, T(L"Use mods"), L"", ui.ToggleWidth(), 32.0f, &control, false);
-    if (ui.Toggle(L"mods.enabled", control, &config_.mods.enabled, T(L"Use mods"))) SaveConfig();
-  }
-  if (android_client) {
+  cy = SettingRow(ui, cx, cy, cw, T(L"Use mods"), L"", ui.ToggleWidth(), 32.0f, &control, false);
+  if (ui.Toggle(L"mods.enabled", control, &config_.mods.enabled, T(L"Use mods"))) SaveConfig();
+  {
     const float choose_width = ui.ButtonWidth(T(L"Choose font…"), glyph::kOpenFile);
     const float remove_width = ui.ButtonWidth(T(L"Remove"), glyph::kDelete);
     cy = SettingRow(ui, cx, cy, cw, T(L"Custom font"),
@@ -111,7 +108,7 @@ float App::BuildMods(Ui& ui, float x, float y, float width) {
   }
   D2D1_RECT_F sky_button{};
   cy = SettingRow(ui, cx, cy, cw, T(L"Sky"), T(L"A moving sky in place of each game’s own."), std::min(200.0f, cw), 32.0f,
-                  &sky_button, !android_client);
+                  &sky_button, false);
   const bool sky_open = MenuOpen(kSkyControl);
   if (ui.ComboBox(kSkyControl, sky_button, T(L"Sky"), sky_index == 0 ? T(L"Off") : T(skies[sky_index - 1].title),
                   sky_open, true)) {
@@ -169,11 +166,7 @@ float App::BuildMods(Ui& ui, float x, float y, float width) {
   y = EndOptions(cy) + 16.0f;
   if (sky_pending_) y = Banner(ui, x, y, width, 4, T(L"Changes show the next time Roblox starts."), L"") + 12.0f;
 
-  if (!android_client) {
-    y = Banner(ui, x, y, width, 4, T(L"The Mods folder and a custom font work with the Android client for now."), L"") +
-        12.0f;
-  }
-  if (android_client && mods_.scanned) {
+  if (mods_.scanned) {
     if (summary.used_files == 0 && summary.unused_files == 0) {
       y = Banner(ui, x, y, width, 4, T(L"No mods yet"), L"") + 12.0f;
     }

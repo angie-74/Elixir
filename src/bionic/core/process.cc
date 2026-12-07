@@ -70,7 +70,9 @@ struct ExitState {
   std::vector<ExitHandler> quick_handlers;
   std::vector<ForkHandlers> fork_handlers;
   std::vector<core::ExitHook> hooks;
+  std::vector<core::ExitHook> ending_hooks;
   CRITICAL_SECTION exit_lock;
+  CRITICAL_SECTION ending_lock;
 };
 
 ExitState& State() noexcept {
@@ -78,6 +80,7 @@ ExitState& State() noexcept {
     auto* created = new ExitState();
     InitializeCriticalSection(&created->lock);
     InitializeCriticalSection(&created->exit_lock);
+    InitializeCriticalSection(&created->ending_lock);
     return created;
   }();
   return *state;
@@ -224,7 +227,23 @@ void NoteOwnEnding(const char* function, int status, void* caller) noexcept {
   HostLog(5, "libc", message);
 }
 
+void RunEndingHooks() noexcept {
+  ExitState& state = State();
+  EnterCriticalSection(&state.ending_lock);
+  for (;;) {
+    core::ExitHook hook = nullptr;
+    {
+      Locked lock(&state.lock);
+      if (state.ending_hooks.empty()) break;
+      hook = state.ending_hooks.back();
+      state.ending_hooks.pop_back();
+    }
+    hook();
+  }
+}
+
 [[noreturn]] void EndAtOnce(int status) noexcept {
+  RunEndingHooks();
   HostLogFlush();
   TerminateProcess(GetCurrentProcess(), static_cast<UINT>(status) & 0xff);
   ExitProcess(static_cast<UINT>(status) & 0xff);
@@ -273,6 +292,7 @@ ELIXIR_BIONIC_FN(void, exit)(int status) noexcept {
     }
     hook();
   }
+  RunEndingHooks();
   HostLogFlush();
   g_process_ending.store(true, std::memory_order_release);
   ExitProcess(static_cast<UINT>(status) & 0xff);
@@ -349,6 +369,16 @@ void AddExitHook(ExitHook hook) noexcept {
   Locked lock(&state.lock);
   try {
     state.hooks.push_back(hook);
+  } catch (...) {
+  }
+}
+
+void AddEndingHook(ExitHook hook) noexcept {
+  if (hook == nullptr) return;
+  ExitState& state = State();
+  Locked lock(&state.lock);
+  try {
+    state.ending_hooks.push_back(hook);
   } catch (...) {
   }
 }

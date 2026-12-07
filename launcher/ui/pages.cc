@@ -736,7 +736,7 @@ float App::BuildSettings(Ui& ui, float x, float y, float width) {
   float cy = y;
   const float slider_value_width = std::max(56.0f, std::ceil(ui.TextWidth(T(L"Off"), TextStyle::kBody)) + 12.0f);
   const bool android_client = config_.platform != kPlatformMac;
-  if (android_client) {
+  {
     double resolution = config_.graphics.resolution_scale;
     cy = SettingRow(ui, cx, cy, cw, T(L"Resolution scale"),
                     T(L"Lower values give more FPS in games. Menus stay sharp."),

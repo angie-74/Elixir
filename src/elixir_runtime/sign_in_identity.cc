@@ -114,6 +114,7 @@ struct SignInIdentity::State {
   std::function<void(long long)> account_changed;
   std::string saved;
   std::string restored;
+  long long identified = 0;
   bool busy = false;
   bool stopping = false;
   bool exited = false;
@@ -135,18 +136,24 @@ struct SignInIdentity::State {
   }
 
   std::string IdentityNote() const {
-    return vm != nullptr && vm->GetRobloxAuthIdentitySnapshot().user_id > 0 ? "; the account identity is unchanged"
-                                                                             : "; no account identity";
+    const bool known = vm != nullptr ? vm->GetRobloxAuthIdentitySnapshot().user_id > 0 : identified > 0;
+    return known ? "; the account identity is unchanged" : "; no account identity";
   }
 };
 
-SignInIdentity::SignInIdentity(jnivm::VM& vm, std::shared_ptr<State> state, std::chrono::milliseconds shutdown_wait)
-    : vm_(&vm), state_(std::move(state)), shutdown_wait_(shutdown_wait) {}
+SignInIdentity::SignInIdentity(jnivm::VM* vm, std::shared_ptr<State> state, std::chrono::milliseconds shutdown_wait)
+    : vm_(vm), state_(std::move(state)), shutdown_wait_(shutdown_wait) {}
 
 std::unique_ptr<SignInIdentity> SignInIdentity::Install(jnivm::VM& vm, Options options) {
+  return Create(&vm, std::move(options));
+}
+
+std::unique_ptr<SignInIdentity> SignInIdentity::Start(Options options) { return Create(nullptr, std::move(options)); }
+
+std::unique_ptr<SignInIdentity> SignInIdentity::Create(jnivm::VM* vm, Options options) {
   if (options.http_client == nullptr) return nullptr;
   auto state = std::make_shared<State>();
-  state->vm = &vm;
+  state->vm = vm;
   state->http = std::move(options.http_client);
   state->log = std::move(options.log);
   state->retry_delays = std::move(options.retry_delays);
@@ -169,9 +176,25 @@ std::unique_ptr<SignInIdentity> SignInIdentity::Install(jnivm::VM& vm, Options o
     identity->vm_ = nullptr;
     return nullptr;
   }
-  vm.SetRobloxCredentialSink(state,
-                             jnivm::RobloxCredentialSinkCallbacks{&SignInIdentity::Store, &SignInIdentity::SignedOut});
+  if (vm != nullptr) {
+    vm->SetRobloxCredentialSink(
+        state, jnivm::RobloxCredentialSinkCallbacks{&SignInIdentity::Store, &SignInIdentity::SignedOut});
+  }
   return identity;
+}
+
+bool SignInIdentity::Report(std::string_view credential) {
+  return state_ != nullptr && Store(state_.get(), credential.data(), credential.size());
+}
+
+void SignInIdentity::ReportSignedOut() {
+  if (state_ != nullptr) SignedOut(state_.get());
+}
+
+bool SignInIdentity::Rejected(std::string_view credential) {
+  if (state_ == nullptr) return false;
+  std::lock_guard<std::mutex> lock(state_->mutex);
+  return state_->last_outcome == Outcome::kRejected && credential == state_->last;
 }
 
 void SignInIdentity::AcceptRestored(std::string_view credential) {
@@ -200,6 +223,7 @@ void SignInIdentity::SignedOut(void* context) {
     state->last_outcome = Outcome::kPending;
     ClearSecret(&state->saved);
     ClearSecret(&state->restored);
+    state->identified = 0;
     store = state->store;
     accounts = state->accounts;
     state->Log(store != nullptr ? "sign-in: Roblox signed out; the saved session was removed"
@@ -286,7 +310,8 @@ void SignInIdentity::LookUp(State& state, const std::string& credential, std::un
         identity.user_id = session.identity.user_id;
         identity.username = session.identity.username;
         identity.display_name = session.identity.display_name;
-        state.vm->SetRobloxAuthIdentity(identity);
+        if (state.vm != nullptr) state.vm->SetRobloxAuthIdentity(identity);
+        state.identified = identity.user_id;
         state.last_outcome = Outcome::kResolved;
         state.Log("sign-in: account identity set");
         state.TellAccount(identity.user_id);

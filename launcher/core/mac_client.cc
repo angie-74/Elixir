@@ -219,6 +219,10 @@ bool MacClientReady(const LauncherConfig& config, const LauncherPaths& paths) {
          MacEngineInstalled(mac, config.mac.engine) && MacSystemFilesPresent(mac);
 }
 
+std::wstring MacClientResourcesDirectory(const std::wstring& install_dir) {
+  return JoinPath(JoinPath(JoinPath(install_dir, kMacBundleName), L"Contents"), L"Resources");
+}
+
 bool RobloxIsInstalled(const LauncherConfig& config, const LauncherPaths& paths) {
   return config.platform == kPlatformMac ? MacClientReady(config, paths) : config.installed.present();
 }

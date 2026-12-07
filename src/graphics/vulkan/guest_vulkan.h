@@ -14,11 +14,14 @@
 
 namespace elixir::vulkan {
 
-void RegisterNativeWindow(const void* anative_window, HWND hwnd);
+void RegisterNativeWindow(const void* anative_window, HWND hwnd, bool scale_rounds_down = false);
 void UnregisterNativeWindow(const void* anative_window);
 HWND FindNativeWindow(const void* anative_window);
 void SetNativeWindowRenderScale(const void* anative_window, const RenderScale& scale);
 RenderScale NativeWindowRenderScale(const void* anative_window);
+void NoteSurfaceOfWindow(VkSurfaceKHR surface, const void* window);
+void ForgetSurfaceOfWindow(VkSurfaceKHR surface);
+RenderScale WindowRenderScaleInEffect(const void* window);
 
 using PresentHook = void (*)(VkResult result);
 void SetPresentHook(PresentHook hook);

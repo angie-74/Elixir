@@ -118,6 +118,20 @@ int RunEngine(const EngineHost& host, std::string* error) {
   {
     PrepareHostSdl();
     if (host.park_windows) ParkWindowsOffScreen();
+    WindowScaleHooks scale_hooks;
+    scale_hooks.surface_made = [](void* window, void* hwnd, void* surface) {
+      vulkan::RegisterNativeWindow(window, static_cast<HWND>(hwnd), true);
+      vulkan::NoteSurfaceOfWindow(static_cast<VkSurfaceKHR>(surface), window);
+    };
+    scale_hooks.surface_gone = [](void* surface) {
+      vulkan::ForgetSurfaceOfWindow(static_cast<VkSurfaceKHR>(surface));
+    };
+    scale_hooks.window_gone = [](void* window) { vulkan::UnregisterNativeWindow(window); };
+    scale_hooks.scale_wanted = [](void* window, float scale) {
+      vulkan::SetNativeWindowRenderScale(window, RenderScale{scale, 1.0f});
+    };
+    scale_hooks.scale_in_effect = [](void* window) { return vulkan::WindowRenderScaleInEffect(window).y(); };
+    SetWindowScaleHooks(scale_hooks);
     std::unordered_map<std::string, void*> exports;
     RegisterSdlExports(exports);
     linker::load_library(kSdlLibraryName, exports);

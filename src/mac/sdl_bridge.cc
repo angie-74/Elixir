@@ -6,6 +6,7 @@
 
 #include <windows.h>
 
+#include <algorithm>
 #include <map>
 #include <mutex>
 #include <string>
@@ -25,6 +26,7 @@ extern "C" {
 
 #include "abi/sysv_abi.h"
 #include "bionic/vfs.h"
+#include "graphics/render_scale.h"
 #include "platform/windows/guest_tls.h"
 
 namespace {
@@ -489,6 +491,109 @@ ELIXIR_SYSV bool elixir_sdl_SDL_GL_LoadLibrary(const char*) {
 
 ELIXIR_SYSV bool elixir_sdl_SDL_Vulkan_LoadLibrary(const char*) { return SDL_Vulkan_LoadLibrary(nullptr); }
 
+struct ScaledWindow {
+  SDL_Window* window = nullptr;
+  SDL_WindowID id = 0;
+  int width = 0;
+  int height = 0;
+};
+
+std::mutex g_scale_lock;
+elixir::mac::WindowScaleHooks g_scale_hooks;
+std::vector<ScaledWindow> g_scaled_windows;
+float g_render_scale = 1.0f;
+
+float ScaleInEffect(SDL_Window* window) {
+  float (*query)(void*) = nullptr;
+  {
+    std::lock_guard<std::mutex> lock(g_scale_lock);
+    const auto known = std::find_if(g_scaled_windows.begin(), g_scaled_windows.end(),
+                                    [window](const ScaledWindow& entry) { return entry.window == window; });
+    if (known == g_scaled_windows.end()) return 1.0f;
+    query = g_scale_hooks.scale_in_effect;
+  }
+  const float scale = query != nullptr ? query(window) : 1.0f;
+  return elixir::RendersSmaller(scale) ? scale : 1.0f;
+}
+
+ELIXIR_SYSV float elixir_sdl_SDL_GetWindowPixelDensity(SDL_Window* window) {
+  return SDL_GetWindowPixelDensity(window) * ScaleInEffect(window);
+}
+
+ELIXIR_SYSV bool elixir_sdl_SDL_GetWindowSizeInPixels(SDL_Window* window, int* width, int* height) {
+  int real_width = 0;
+  int real_height = 0;
+  if (!SDL_GetWindowSizeInPixels(window, &real_width, &real_height)) return false;
+  {
+    std::lock_guard<std::mutex> lock(g_scale_lock);
+    for (ScaledWindow& entry : g_scaled_windows) {
+      if (entry.window != window) continue;
+      entry.width = real_width;
+      entry.height = real_height;
+    }
+  }
+  const float scale = ScaleInEffect(window);
+  if (width != nullptr) *width = static_cast<int>(elixir::ScaledExtentDown(real_width, scale));
+  if (height != nullptr) *height = static_cast<int>(elixir::ScaledExtentDown(real_height, scale));
+  return true;
+}
+
+ELIXIR_SYSV bool elixir_sdl_SDL_Vulkan_CreateSurface(SDL_Window* window, VkInstance instance,
+                                                     const struct VkAllocationCallbacks* allocator,
+                                                     VkSurfaceKHR* surface) {
+  if (!SDL_Vulkan_CreateSurface(window, instance, allocator, surface)) return false;
+  if (window == nullptr || surface == nullptr) return true;
+  void* const hwnd =
+      SDL_GetPointerProperty(SDL_GetWindowProperties(window), SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr);
+  ScaledWindow entry;
+  entry.window = window;
+  entry.id = SDL_GetWindowID(window);
+  SDL_GetWindowSizeInPixels(window, &entry.width, &entry.height);
+  elixir::mac::WindowScaleHooks hooks;
+  float scale = 1.0f;
+  {
+    std::lock_guard<std::mutex> lock(g_scale_lock);
+    const auto known = std::find_if(g_scaled_windows.begin(), g_scaled_windows.end(),
+                                    [window](const ScaledWindow& other) { return other.window == window; });
+    if (known == g_scaled_windows.end()) {
+      g_scaled_windows.push_back(entry);
+    } else {
+      *known = entry;
+    }
+    hooks = g_scale_hooks;
+    scale = g_render_scale;
+  }
+  if (hooks.surface_made != nullptr) hooks.surface_made(window, hwnd, reinterpret_cast<void*>(*surface));
+  if (hooks.scale_wanted != nullptr) hooks.scale_wanted(window, scale);
+  return true;
+}
+
+ELIXIR_SYSV void elixir_sdl_SDL_Vulkan_DestroySurface(VkInstance instance, VkSurfaceKHR surface,
+                                                      const struct VkAllocationCallbacks* allocator) {
+  void (*gone)(void*) = nullptr;
+  {
+    std::lock_guard<std::mutex> lock(g_scale_lock);
+    gone = g_scale_hooks.surface_gone;
+  }
+  if (gone != nullptr) gone(reinterpret_cast<void*>(surface));
+  SDL_Vulkan_DestroySurface(instance, surface, allocator);
+}
+
+ELIXIR_SYSV void elixir_sdl_SDL_DestroyWindow(SDL_Window* window) {
+  void (*gone)(void*) = nullptr;
+  bool known = false;
+  {
+    std::lock_guard<std::mutex> lock(g_scale_lock);
+    const auto end = std::remove_if(g_scaled_windows.begin(), g_scaled_windows.end(),
+                                    [window](const ScaledWindow& entry) { return entry.window == window; });
+    known = end != g_scaled_windows.end();
+    g_scaled_windows.erase(end, g_scaled_windows.end());
+    gone = g_scale_hooks.window_gone;
+  }
+  if (known && gone != nullptr) gone(window);
+  SDL_DestroyWindow(window);
+}
+
 struct Entry {
   const char* name;
   void* address;
@@ -521,6 +626,11 @@ const Entry kByHand[] = {
     ELIXIR_SDL_BY_HAND(SDL_GetTLS),
     ELIXIR_SDL_BY_HAND(SDL_GL_LoadLibrary),
     ELIXIR_SDL_BY_HAND(SDL_Vulkan_LoadLibrary),
+    ELIXIR_SDL_BY_HAND(SDL_Vulkan_CreateSurface),
+    ELIXIR_SDL_BY_HAND(SDL_Vulkan_DestroySurface),
+    ELIXIR_SDL_BY_HAND(SDL_DestroyWindow),
+    ELIXIR_SDL_BY_HAND(SDL_GetWindowPixelDensity),
+    ELIXIR_SDL_BY_HAND(SDL_GetWindowSizeInPixels),
 };
 #undef ELIXIR_SDL_BY_HAND
 
@@ -539,6 +649,39 @@ void SetPreferredAudioDevices(const std::string& playback_name, const std::strin
   g_playback_name = playback_name;
   g_recording_name = recording_name;
   g_recording_allowed = recording_allowed;
+}
+
+void SetWindowScaleHooks(const WindowScaleHooks& hooks) {
+  std::lock_guard<std::mutex> lock(g_scale_lock);
+  g_scale_hooks = hooks;
+}
+
+float WindowRenderScale() {
+  std::lock_guard<std::mutex> lock(g_scale_lock);
+  return g_render_scale;
+}
+
+void SetWindowRenderScale(float scale) {
+  if (!RendersSmaller(scale)) scale = 1.0f;
+  std::vector<ScaledWindow> windows;
+  WindowScaleHooks hooks;
+  {
+    std::lock_guard<std::mutex> lock(g_scale_lock);
+    if (g_render_scale == scale) return;
+    g_render_scale = scale;
+    windows = g_scaled_windows;
+    hooks = g_scale_hooks;
+  }
+  for (const ScaledWindow& entry : windows) {
+    if (hooks.scale_wanted != nullptr) hooks.scale_wanted(entry.window, scale);
+    const float in_effect = hooks.scale_in_effect != nullptr ? hooks.scale_in_effect(entry.window) : 1.0f;
+    SDL_Event event{};
+    event.type = SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED;
+    event.window.windowID = entry.id;
+    event.window.data1 = static_cast<Sint32>(ScaledExtentDown(entry.width, in_effect));
+    event.window.data2 = static_cast<Sint32>(ScaledExtentDown(entry.height, in_effect));
+    SDL_PushEvent(&event);
+  }
 }
 
 void ParkWindowsOffScreen() {

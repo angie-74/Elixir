@@ -18,6 +18,17 @@ void PrepareHostSdl();
 void SetPreferredAudioDevices(const std::string& playback_name, const std::string& recording_name,
                               bool recording_allowed);
 void ParkWindowsOffScreen();
+
+struct WindowScaleHooks {
+  void (*surface_made)(void* window, void* hwnd, void* surface) = nullptr;
+  void (*surface_gone)(void* surface) = nullptr;
+  void (*window_gone)(void* window) = nullptr;
+  void (*scale_wanted)(void* window, float scale) = nullptr;
+  float (*scale_in_effect)(void* window) = nullptr;
+};
+void SetWindowScaleHooks(const WindowScaleHooks& hooks);
+void SetWindowRenderScale(float scale);
+float WindowRenderScale();
 std::size_t RegisterSdlExports(std::unordered_map<std::string, void*>& exports);
 
 }

@@ -158,10 +158,6 @@ int App::FreeWindowNumber() {
 
 void App::RefreshInstanceAccounts() {
   instance_accounts_.clear();
-  if (config_.platform == kPlatformMac) {
-    if (account_picker_.open()) account_picker_.Close();
-    return;
-  }
   for (SavedAccount& account : ListSavedAccounts(paths_.accounts_dir)) {
     const AccountUse use = QueryAccountUse(account.id);
     instance_accounts_.push_back(InstanceAccountRow{std::move(account), use});
@@ -231,8 +227,8 @@ bool App::PlayAccountChoice(int* focus) {
   if (runtime_.running || !PathIsFile(paths_.runtime_exe) || !RobloxReady() || switching_) return false;
   RefreshInstanceAccounts();
   const int count = static_cast<int>(instance_accounts_.size());
-  const std::wstring current = SignedInAccountId(paths_.data_root);
-  const bool unknown = current.empty() && HasSavedSignIn(paths_.data_root);
+  const std::wstring current = SignedInAccountId(paths_.data_root, paths_.mac_client);
+  const bool unknown = current.empty() && HasSavedSignIn(paths_.data_root, paths_.mac_client);
   const bool another = count == 1 && !unknown && instance_accounts_[0].account.id != current;
   if (count < 2 && !another) return false;
   *focus = 0;
