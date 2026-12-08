@@ -5,6 +5,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -55,6 +56,33 @@ bool ReadPropertyListString(std::string_view property_list, std::string_view key
 bool InspectMacArchive(const std::filesystem::path& archive, MacBundle* bundle, std::string* why);
 
 std::string DescribeMacBundle(const MacBundle& bundle);
+
+enum class MacRemoteVerdict { kIntel, kNotIntel, kGone, kUnknown };
+
+struct MacRangeAnswer {
+  bool ok = false;
+  long status = 0;
+  std::string bytes;
+};
+
+using MacRangeReader = std::function<MacRangeAnswer(std::uint64_t offset, std::uint64_t size, bool from_end)>;
+
+inline constexpr std::size_t kMacRemoteTailBytes = 64 * 1024;
+inline constexpr std::size_t kMacRemoteMostDirectoryBytes = 16 * 1024 * 1024;
+inline constexpr std::size_t kMacRemoteProgramBytes = 64 * 1024;
+
+struct MacRemoteArchive {
+  MacRemoteVerdict verdict = MacRemoteVerdict::kUnknown;
+  std::string app;
+  std::string executable;
+  std::string identifier;
+  MachImage image;
+  std::uint64_t entries = 0;
+  std::uint64_t bytes_read = 0;
+  std::string why;
+};
+
+MacRemoteArchive InspectRemoteMacArchive(const MacRangeReader& read);
 
 }
 

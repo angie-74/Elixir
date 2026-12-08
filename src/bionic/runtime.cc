@@ -5,6 +5,7 @@
 #include <windows.h>
 #include <winsock2.h>
 
+#include <atomic>
 #include <cerrno>
 #include <cstdio>
 #include <mutex>
@@ -254,6 +255,16 @@ DWORD WINAPI EndAfterGrace(void* code) {
 }
 
 }
+
+namespace {
+
+std::atomic<bool> g_exact_timed_waits{false};
+
+}
+
+void SetExactTimedWaits(bool exact) noexcept { g_exact_timed_waits.store(exact, std::memory_order_release); }
+
+bool ExactTimedWaits() noexcept { return g_exact_timed_waits.load(std::memory_order_acquire); }
 
 void HostFailFast(unsigned exit_code) noexcept {
   if ((GetErrorMode() & SEM_NOGPFAULTERRORBOX) != 0) TerminateProcess(GetCurrentProcess(), exit_code);

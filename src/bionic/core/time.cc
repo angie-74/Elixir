@@ -168,11 +168,12 @@ int ReadClock(std::int32_t clock_id, guest::Timespec* out) noexcept {
 void PreciseSleep(std::int64_t nanoseconds) noexcept {
   if (nanoseconds <= 0) return;
   const std::int64_t deadline = MonotonicNanoseconds() + nanoseconds;
+  const std::int64_t tail = WaitEndsExactly(nanoseconds) ? kExactWaitTailNs : 50000;
   HANDLE timer = SleepTimer();
   for (;;) {
     const std::int64_t remaining = deadline - MonotonicNanoseconds();
     if (remaining <= 0) break;
-    if (remaining <= 50000 || timer == nullptr) {
+    if (remaining <= tail || timer == nullptr) {
       while (MonotonicNanoseconds() < deadline) {
         if (timer == nullptr && deadline - MonotonicNanoseconds() > 2000000) {
           Sleep(1);
@@ -183,7 +184,8 @@ void PreciseSleep(std::int64_t nanoseconds) noexcept {
       break;
     }
     LARGE_INTEGER due;
-    due.QuadPart = -(remaining / 100 > 0 ? remaining / 100 : 1);
+    const std::int64_t asleep = tail > 50000 ? remaining - tail : remaining;
+    due.QuadPart = -(asleep / 100 > 0 ? asleep / 100 : 1);
     if (!SetWaitableTimerEx(timer, &due, 0, nullptr, nullptr, nullptr, 0)) {
       timer = nullptr;
       continue;

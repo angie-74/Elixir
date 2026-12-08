@@ -200,6 +200,7 @@ int Fail(int code, const std::string& message) {
 }
 
 std::atomic<bool> g_stop_requested{false};
+std::atomic<void (*)() noexcept> g_stop_sink{nullptr};
 
 struct LoadedModule {
   std::string name;
@@ -801,8 +802,17 @@ int RunElixirRuntime(const std::vector<std::string>& arguments) {
       mac_account_use->SetInGame(in_game);
     };
 #endif
+    g_stop_sink.store(&StopMacClient);
+    if (g_stop_requested.load()) {
+      g_stop_sink.store(nullptr);
+      RefuseLinkJoins();
+      EmitEvent(3, "stopped", "before the Mac engine was loaded");
+      return shutdown(kExitOk);
+    }
+    if (options.stop_after_ms) StopMacClientAfter(static_cast<std::uint64_t>(*options.stop_after_ms));
     std::string mac_error;
     const int mac_code = RunMacClient(mac, &mac_error);
+    g_stop_sink.store(nullptr);
     RefuseLinkJoins();
     if (!mac_error.empty()) return shutdown(Fail(kExitPayloadLoad, mac_error));
     EmitEvent(3, "ended", "the Mac engine returned " + std::to_string(mac_code));
@@ -1452,6 +1462,9 @@ int RunElixirRuntime(const std::vector<std::string>& arguments) {
   return shutdown(kExitNotImplemented);
 }
 
-void RequestStop() noexcept { g_stop_requested.store(true); }
+void RequestStop() noexcept {
+  g_stop_requested.store(true);
+  if (const auto sink = g_stop_sink.load()) sink();
+}
 
 }

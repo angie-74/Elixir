@@ -4,15 +4,21 @@
 
 #include <windows.h>
 
+#include <tlhelp32.h>
+
 #include <algorithm>
 #include <atomic>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <functional>
+#include <map>
 #include <mutex>
+#include <string>
 #include <string_view>
 #include <system_error>
 #include <thread>
+#include <vector>
 
 #include "bionic/core/core.h"
 #include "bionic/net.h"
@@ -134,7 +140,10 @@ void RunAtEnd() {
   }
 }
 
+std::atomic<bool> g_stopping{false};
+
 void OnGuestExit() {
+  if (g_stopping.load()) return;
   Log(std::string("mac: Roblox's Mac client ended its own process; ") +
       std::to_string(vulkan::PresentedFrameCount()) + " frame(s) were presented");
   EmitEvent(3, "ended", "the Mac client quit");
@@ -282,6 +291,124 @@ void TallyNetOnSchedule(unsigned long every_ms) {
   }).detach();
 }
 
+std::atomic<bool> g_in_game{false};
+
+struct ThreadTimes {
+  std::uint64_t kernel = 0;
+  std::uint64_t user = 0;
+};
+
+std::uint64_t TicksOf(const FILETIME& time) {
+  return (static_cast<std::uint64_t>(time.dwHighDateTime) << 32) | time.dwLowDateTime;
+}
+
+std::map<DWORD, ThreadTimes> ReadThreadTimes() {
+  std::map<DWORD, ThreadTimes> times;
+  const HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
+  if (snapshot == INVALID_HANDLE_VALUE) return times;
+  THREADENTRY32 entry{};
+  entry.dwSize = sizeof(entry);
+  const DWORD self = GetCurrentProcessId();
+  for (BOOL more = Thread32First(snapshot, &entry); more; more = Thread32Next(snapshot, &entry)) {
+    if (entry.th32OwnerProcessID != self) continue;
+    const HANDLE thread = OpenThread(THREAD_QUERY_LIMITED_INFORMATION, FALSE, entry.th32ThreadID);
+    if (thread == nullptr) continue;
+    FILETIME created{};
+    FILETIME exited{};
+    FILETIME kernel{};
+    FILETIME user{};
+    if (GetThreadTimes(thread, &created, &exited, &kernel, &user)) {
+      times[entry.th32ThreadID] = ThreadTimes{TicksOf(kernel), TicksOf(user)};
+    }
+    CloseHandle(thread);
+  }
+  CloseHandle(snapshot);
+  return times;
+}
+
+std::string ThreadNameOf(DWORD id) {
+  std::string name;
+  const HANDLE thread = OpenThread(THREAD_QUERY_LIMITED_INFORMATION, FALSE, id);
+  if (thread == nullptr) return name;
+  PWSTR text = nullptr;
+  if (SUCCEEDED(GetThreadDescription(thread, &text)) && text != nullptr) {
+    constexpr std::size_t kLongestName = 28;
+    for (const wchar_t* at = text; *at != 0 && name.size() < kLongestName; ++at) {
+      name.push_back(*at >= 0x20 && *at < 0x7f ? static_cast<char>(*at) : '?');
+    }
+    LocalFree(text);
+  }
+  CloseHandle(thread);
+  return name;
+}
+
+void ReportGameLoadOnSchedule() {
+  try {
+    std::thread([] {
+      constexpr DWORD kSettleMs = 8000;
+      constexpr ULONGLONG kSpanMs = 30000;
+      constexpr int kMostReports = 40;
+      constexpr std::size_t kThreadsNamed = 6;
+      for (int reports = 0; reports < kMostReports;) {
+        while (!g_in_game.load()) Sleep(1000);
+        Sleep(kSettleMs);
+        if (!g_in_game.load()) continue;
+        const std::map<DWORD, ThreadTimes> before = ReadThreadTimes();
+        const std::uint64_t frames_before = vulkan::PresentedFrameCount();
+        vulkan::CallTimesReport();
+        const ULONGLONG started = GetTickCount64();
+        bool whole = true;
+        while (GetTickCount64() - started < kSpanMs) {
+          Sleep(500);
+          if (!g_in_game.load()) {
+            whole = false;
+            break;
+          }
+        }
+        if (!whole) continue;
+        const double span_ticks = static_cast<double>(GetTickCount64() - started) * 10000.0;
+        const std::map<DWORD, ThreadTimes> after = ReadThreadTimes();
+        const std::uint64_t frames = vulkan::PresentedFrameCount() - frames_before;
+        struct Busy {
+          DWORD id = 0;
+          double all = 0.0;
+          double kernel = 0.0;
+        };
+        std::vector<Busy> busy;
+        double all = 0.0;
+        double kernel = 0.0;
+        for (const auto& [id, now] : after) {
+          const auto was = before.find(id);
+          const ThreadTimes from = was != before.end() ? was->second : ThreadTimes{};
+          const double in_kernel = static_cast<double>(now.kernel - from.kernel);
+          const double total = in_kernel + static_cast<double>(now.user - from.user);
+          all += total;
+          kernel += in_kernel;
+          busy.push_back(Busy{id, total, in_kernel});
+        }
+        std::sort(busy.begin(), busy.end(), [](const Busy& a, const Busy& b) { return a.all > b.all; });
+        const auto percent = [span_ticks](double ticks) {
+          return std::to_string(static_cast<int>(ticks * 100.0 / span_ticks + 0.5)) + "%";
+        };
+        std::string line = "load: in a game, over " + std::to_string(kSpanMs / 1000) + " s: " +
+                           std::to_string(frames * 1000 / kSpanMs) + " frames a second shown; the program used " +
+                           percent(all) + " of one processor (" + percent(kernel) + " inside Windows) on " +
+                           std::to_string(after.size()) + " threads; busiest:";
+        for (std::size_t i = 0; i < busy.size() && i < kThreadsNamed; ++i) {
+          const std::string name = ThreadNameOf(busy[i].id);
+          line += std::string(i == 0 ? " " : ", ") + (name.empty() ? "thread " + std::to_string(busy[i].id) : name) +
+                  " " + percent(busy[i].all) + " (" + percent(busy[i].kernel) + " inside Windows)";
+        }
+        Log(line);
+        const std::string calls = vulkan::CallTimesReport();
+        if (!calls.empty()) Log("load: " + calls);
+        ++reports;
+      }
+    }).detach();
+  } catch (const std::system_error&) {
+  }
+}
+
 void OnPresence(void* context, mr::RobloxExperiencePresencePhase phase,
                 const mr::RobloxExperienceLaunchRequest* request) {
   auto* tap = static_cast<PresenceTap*>(context);
@@ -290,6 +417,7 @@ void OnPresence(void* context, mr::RobloxExperiencePresencePhase phase,
             : phase == mr::RobloxExperiencePresencePhase::kPlaying ? "in-game"
                                                                     : "left");
   const bool in_game = phase != mr::RobloxExperiencePresencePhase::kBrowsing;
+  g_in_game.store(phase == mr::RobloxExperiencePresencePhase::kPlaying);
   ScaleGames(tap->game_render_scale, tap->game_render_stretch, in_game);
   if (tap->in_game_changed) tap->in_game_changed(in_game);
   if (tap->next.valid()) tap->next.notify(tap->next.context, phase, request);
@@ -489,6 +617,10 @@ int RunMacClient(const MacClientRequest& request, std::string* error) {
   if (const char* after = std::getenv("ELIXIR_MAC_TEST_LINK_AFTER_MS"); after != nullptr && after[0] != 0) {
     TryLinkOnSchedule(std::strtoul(after, nullptr, 10));
   }
+  if (const char* everywhere = std::getenv("ELIXIR_MAC_TEST_LOAD_REPORT"); everywhere != nullptr && everywhere[0] == '1') {
+    g_in_game.store(true);
+  }
+  ReportGameLoadOnSchedule();
   MacPresence presence(mr::RobloxExperiencePresenceObserver{&tap, &OnPresence}, request.user.get());
   OutputReader reader;
   if (!reader.Start(&OnClientLine, &presence)) {
@@ -518,6 +650,29 @@ int RunMacClient(const MacClientRequest& request, std::string* error) {
   if (request.background.Any()) StopBackgroundWatch();
   reader.Stop();
   return result;
+}
+
+void StopMacClient() noexcept {
+  if (g_stopping.exchange(true)) return;
+  try {
+    const std::string frames = std::to_string(vulkan::PresentedFrameCount()) + " frame(s) were presented";
+    Log("mac: stop requested: Roblox's Mac client is ended without its own question; " + frames);
+    RunAtEnd();
+    EmitEvent(3, "stopped", "stop requested; " + frames);
+    FlushHostLog();
+  } catch (...) {
+  }
+  TerminateProcess(GetCurrentProcess(), 0);
+}
+
+void StopMacClientAfter(std::uint64_t milliseconds) {
+  try {
+    std::thread([milliseconds] {
+      Sleep(static_cast<DWORD>(std::min<std::uint64_t>(milliseconds, 24ull * 60 * 60 * 1000)));
+      StopMacClient();
+    }).detach();
+  } catch (const std::system_error&) {
+  }
 }
 
 }

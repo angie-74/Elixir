@@ -91,15 +91,34 @@ void EnsureFineTimerResolution() noexcept {
   });
 }
 
+void SpinBriefly() noexcept {
+  constexpr std::int64_t kBriefNs = 20000;
+  const std::int64_t until = MonotonicNs() + kBriefNs;
+  while (MonotonicNs() < until) YieldProcessor();
+}
+
+int PollUntil(WSAPOLLFD* fds, ULONG count, const Deadline& deadline) noexcept {
+  for (;;) {
+    const int result = WSAPoll(fds, count, 0);
+    if (result != 0 || deadline.Expired()) return result;
+    SpinBriefly();
+  }
+}
+
 void SleepPreciseNs(std::int64_t ns) noexcept {
   if (ns <= 0) return;
+  const bool exact = WaitEndsExactly(ns);
+  const std::int64_t until = MonotonicNs() + ns;
   HANDLE timer = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
   if (timer != nullptr) {
     LARGE_INTEGER due;
-    due.QuadPart = -((ns + 99) / 100);
+    due.QuadPart = -(((exact ? ns - kExactWaitTailNs : ns) + 99) / 100);
     if (SetWaitableTimer(timer, &due, 0, nullptr, nullptr, FALSE)) {
       WaitForSingleObject(timer, INFINITE);
       CloseHandle(timer);
+      if (exact) {
+        while (MonotonicNs() < until) YieldProcessor();
+      }
       return;
     }
     CloseHandle(timer);

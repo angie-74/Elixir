@@ -86,6 +86,15 @@ inline constexpr unsigned kFailFastGraceMilliseconds = 20000;
 [[noreturn]] void HostFailFast(unsigned exit_code) noexcept;
 void DescribeCode(std::uintptr_t address, char* text, std::size_t size) noexcept;
 
+void SetExactTimedWaits(bool exact) noexcept;
+bool ExactTimedWaits() noexcept;
+inline constexpr std::int64_t kExactWaitFromNs = 1500000;
+inline constexpr std::int64_t kExactWaitUpToNs = 200000000;
+inline constexpr std::int64_t kExactWaitTailNs = 600000;
+inline bool WaitEndsExactly(std::int64_t timeout_ns) noexcept {
+  return timeout_ns >= kExactWaitFromNs && timeout_ns <= kExactWaitUpToNs && ExactTimedWaits();
+}
+
 std::string FutexStatisticsReport();
 
 std::string MmStatisticsReport();

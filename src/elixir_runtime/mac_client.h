@@ -64,6 +64,9 @@ bool WriteMacClientFlags(const std::filesystem::path& app_dir, const fflags::Fla
 
 int RunMacClient(const MacClientRequest& request, std::string* error);
 
+void StopMacClient() noexcept;
+void StopMacClientAfter(std::uint64_t milliseconds);
+
 }
 
 #endif

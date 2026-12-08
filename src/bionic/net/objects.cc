@@ -698,6 +698,12 @@ int TimerFdSet(int fd, int flags, const GuestItimerspec* value, GuestItimerspec*
   return 0;
 }
 
+struct ThreadDeadline {
+  std::shared_ptr<TimerFd> timer;
+  bool tried = false;
+};
+thread_local ThreadDeadline t_deadline;
+
 int TimerFdGet(int fd, GuestItimerspec* out) {
   auto timer = ResolveTimer(fd);
   if (timer == nullptr) return -1;
@@ -706,6 +712,34 @@ int TimerFdGet(int fd, GuestItimerspec* out) {
   return 0;
 }
 
+}
+
+SOCKET ArmThreadDeadlineSignal(std::int64_t due_in_ns) noexcept {
+  try {
+    ThreadDeadline& mine = t_deadline;
+    if (!mine.tried) {
+      mine.tried = true;
+      auto timer = std::make_shared<TimerFd>(guest::kCLOCK_MONOTONIC);
+      if (timer->Init()) mine.timer = std::move(timer);
+    }
+    if (mine.timer == nullptr || due_in_ns <= 0) return INVALID_SOCKET;
+    GuestItimerspec value{};
+    value.it_value.tv_sec = due_in_ns / 1000000000;
+    value.it_value.tv_nsec = due_in_ns % 1000000000;
+    mine.timer->Set(false, value, nullptr);
+    return mine.timer->WaitSocket();
+  } catch (...) {
+    return INVALID_SOCKET;
+  }
+}
+
+void DisarmThreadDeadlineSignal() noexcept {
+  try {
+    if (t_deadline.timer == nullptr) return;
+    const GuestItimerspec off{};
+    t_deadline.timer->Set(false, off, nullptr);
+  } catch (...) {
+  }
 }
 
 ELIXIR_BIONIC_FN(int, eventfd)(unsigned int initial, int flags) noexcept {

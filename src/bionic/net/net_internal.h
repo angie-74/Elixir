@@ -520,6 +520,16 @@ inline constexpr std::uint32_t kAlwaysReported = guest::kPOLLERR | guest::kPOLLH
 int PollFds(guest::Pollfd* fds, std::uint64_t count, Deadline deadline) noexcept;
 
 inline constexpr int kSliceMs = 4;
+inline constexpr int kQueueInsideSliceMs = 50;
+
+bool AppendQueueWaitHandles(NetObject* queue, std::vector<WSAPOLLFD>* out);
+SOCKET QueueChangeSocket() noexcept;
+void ConsumeQueueChange() noexcept;
+void CountQueueInsideWaiter(bool waiting) noexcept;
+void SpinBriefly() noexcept;
+SOCKET ArmThreadDeadlineSignal(std::int64_t due_in_ns) noexcept;
+void DisarmThreadDeadlineSignal() noexcept;
+int PollUntil(WSAPOLLFD* fds, ULONG count, const Deadline& deadline) noexcept;
 
 enum class Tally : std::size_t {
   kPoll,

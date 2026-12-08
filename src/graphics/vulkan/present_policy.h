@@ -35,6 +35,9 @@ std::optional<VkPresentModeKHR> ExplicitPresentMode(PresentModePolicy policy);
 
 std::vector<VkPresentModeKHR> FilterPresentModes(PresentModePolicy policy,
                                                  const std::vector<VkPresentModeKHR>& host_modes);
+void SetGuestKnowsCorePresentModesOnly(bool only) noexcept;
+bool GuestKnowsCorePresentModesOnly() noexcept;
+std::vector<VkPresentModeKHR> CorePresentModes(const std::vector<VkPresentModeKHR>& modes);
 const char* PresentModePolicyName(PresentModePolicy policy);
 const char* PresentModeKhrName(VkPresentModeKHR mode);
 

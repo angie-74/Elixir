@@ -273,6 +273,7 @@ struct Recording {
   VkPipelineLayout globals_layout = VK_NULL_HANDLE;
   std::uint32_t globals_offset = 0;
   bool sky_in_pass = false;
+  bool sky_pass_smaller = false;
   VkExtent2D scene_extent{};
 };
 
@@ -1188,6 +1189,7 @@ void NoteWeatherPass(VkCommandBuffer commands, const VkRenderPassBeginInfo* begi
   bool known = false;
   bool gone = false;
   bool scenes = false;
+  bool larger_view = false;
   VkImageLayout last = VK_IMAGE_LAYOUT_UNDEFINED;
   VkImageAspectFlags aspects = 0;
   {
@@ -1199,6 +1201,19 @@ void NoteWeatherPass(VkCommandBuffer commands, const VkRenderPassBeginInfo* begi
       aspects = DepthAspects(image->second.format);
       const auto held = state.frame_depths.find(Key(begin->framebuffer));
       uses = held != state.frame_depths.end() && held->second == Key(recording.depth);
+      if (!uses && held != state.frame_depths.end() && !recording.depth_lent) {
+        const auto extent = state.frame_extents.find(Key(begin->framebuffer));
+        const std::uint64_t largest =
+            static_cast<std::uint64_t>(recording.scene_extent.width) * recording.scene_extent.height;
+        larger_view = extent != state.frame_extents.end() && largest != 0 &&
+                      static_cast<std::uint64_t>(extent->second.width) * extent->second.height > largest;
+        if (larger_view) {
+          SayOnceLocked(state, Format("sky: a picture with a sky in it (%u x %u) came before a larger one with a depth "
+                                      "picture of its own (%u x %u); the larger one is taken for the game's view",
+                                      recording.scene_extent.width, recording.scene_extent.height,
+                                      extent->second.width, extent->second.height));
+        }
+      }
       if (uses) {
         const auto info = state.passes.find(Key(begin->renderPass));
         known = info != state.passes.end() && info->second.depth >= 0;
@@ -1213,7 +1228,7 @@ void NoteWeatherPass(VkCommandBuffer commands, const VkRenderPassBeginInfo* begi
       }
     }
   }
-  if (gone) {
+  if (gone || larger_view) {
     recording.depth = VK_NULL_HANDLE;
     recording.depth_lent = false;
     return;
@@ -2489,8 +2504,27 @@ void NoteSkyInPassLocked(Shaders& state, VkCommandBuffer commands) {
   Recording& recording = RecordingFor(commands);
   recording.sky_in_pass = true;
   const auto extent = state.frame_extents.find(Key(recording.frame));
-  if (extent != state.frame_extents.end()) recording.scene_extent = extent->second;
-  if (!state.depth_wanted || recording.depth != VK_NULL_HANDLE) return;
+  const VkExtent2D seen = extent != state.frame_extents.end() ? extent->second : VkExtent2D{};
+  const std::uint64_t area = static_cast<std::uint64_t>(seen.width) * seen.height;
+  const std::uint64_t largest =
+      static_cast<std::uint64_t>(recording.scene_extent.width) * recording.scene_extent.height;
+  recording.sky_pass_smaller = area != 0 && area < largest;
+  if (recording.sky_pass_smaller) {
+    SayOnceLocked(state, Format("sky: a smaller picture with a sky in it (%u x %u) is not taken for the game's view "
+                                "(%u x %u)",
+                                seen.width, seen.height, recording.scene_extent.width, recording.scene_extent.height));
+    return;
+  }
+  const bool larger = largest != 0 && area > largest;
+  if (extent != state.frame_extents.end()) recording.scene_extent = seen;
+  if (!state.depth_wanted) return;
+  if (recording.depth != VK_NULL_HANDLE) {
+    if (!larger || recording.depth_lent) return;
+    SayOnceLocked(state, Format("sky: the game's view (%u x %u) comes after a smaller picture with a sky in it; its "
+                                "depth picture is the one read",
+                                seen.width, seen.height));
+    recording.depth = VK_NULL_HANDLE;
+  }
   const auto held = state.frame_depths.find(Key(recording.frame));
   const auto pass = state.passes.find(Key(recording.pass));
   if (held == state.frame_depths.end() || pass == state.passes.end() || pass->second.depth < 0) return;
@@ -2577,6 +2611,8 @@ void MatchLightLocked(Shaders& state, unsigned char* block, VkDeviceSize room) {
 
 void CommitScene(VkCommandBuffer commands, Recording* recording) {
   recording->sky_in_pass = false;
+  const bool smaller = recording->sky_pass_smaller;
+  recording->sky_pass_smaller = false;
   if (!g_scene_watch.load(std::memory_order_relaxed)) return;
   const VkDescriptorSet set = recording->globals_set;
   if (set == VK_NULL_HANDLE) return;
@@ -2595,7 +2631,7 @@ void CommitScene(VkCommandBuffer commands, Recording* recording) {
   if (state.trace) TraceSceneValuesLocked(state, commands, recording->globals_layout, memory, block);
   if (state.fog_known) MatchFogLocked(state, block);
   if (state.light_match.on) MatchLightLocked(state, block, room);
-  if (state.scene_on) {
+  if (state.scene_on && !smaller) {
     recording->scene = block;
     recording->scene_memory = memory;
   }
@@ -2772,7 +2808,8 @@ bool SkyShaderIsKnown(std::string_view name, const ShaderInterface& shader, std:
     return globals != nullptr && globals->offsets.size() >= std::size(kGlobalsOffsets) &&
            std::equal(std::begin(kGlobalsOffsets), std::end(kGlobalsOffsets), globals->offsets.begin());
   };
-  if (vertex && shader.inputs != attributes) {
+  const std::vector<ShaderVarying> used_attributes = {{0, 3}, {4, 2}};
+  if (vertex && shader.inputs != attributes && !(atmosphere && shader.inputs == used_attributes)) {
     *why = "its vertices are laid out differently";
   } else if (vertex && shader.outputs != between) {
     *why = "it hands other values to the pixel shader";

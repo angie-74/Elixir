@@ -5,6 +5,7 @@
 #include <windows.h>
 
 #include <cstdio>
+#include <cstdlib>
 #include <string>
 #include <unordered_map>
 
@@ -19,6 +20,7 @@
 #include "bionic/runtime.h"
 #include "graphics/vulkan/extension_policy.h"
 #include "graphics/vulkan/guest_vulkan.h"
+#include "graphics/vulkan/present_policy.h"
 #include "mac/host_exports.h"
 #include "mac/root_certificates.h"
 #include "mac/sdl_bridge.h"
@@ -113,7 +115,21 @@ int RunEngine(const EngineHost& host, std::string* error) {
   }
   bionic::InstallSyntheticLibraries(table);
   {
+    const char* loose = std::getenv("ELIXIR_MAC_TEST_LOOSE_WAITS");
+    const bool exact = loose == nullptr || loose[0] != '1';
+    bionic::SetExactTimedWaits(exact);
+    if (host.note != nullptr) {
+      host.note(exact ? "waits: a sleep or a timed wait of 1.5 ms or more ends at the time asked for; its last 0.6 ms "
+                        "is spent watching the clock"
+                      : "waits: test switch: timed waits end when Windows' timer next ticks");
+    }
+  }
+  {
     vulkan::ShowHostSurfaceExtension(true);
+    {
+      const char* exact = std::getenv("ELIXIR_MAC_TEST_EXACT_PRESENT_MODES");
+      vulkan::SetGuestKnowsCorePresentModesOnly(exact == nullptr || exact[0] != '1');
+    }
     std::unordered_map<std::string, void*> exports;
     vulkan::RegisterVulkanExports(exports);
     linker::load_library("libvulkan.so", exports);
@@ -137,6 +153,7 @@ int RunEngine(const EngineHost& host, std::string* error) {
     scale_hooks.stretch_in_effect = [](void* window) { return vulkan::WindowRenderScaleInEffect(window).stretch(); };
     SetWindowScaleHooks(scale_hooks);
     std::unordered_map<std::string, void*> exports;
+    SetSdlNote(host.note);
     RegisterSdlExports(exports);
     linker::load_library(kSdlLibraryName, exports);
   }

@@ -7,11 +7,14 @@
 #include "graphics/vulkan/present_policy.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cstdlib>
 #include <cstring>
 
 namespace elixir::vulkan {
 namespace {
+
+std::atomic<bool> g_core_modes_only{false};
 
 std::string_view EnvironmentOr(const char* name, const char* fallback) {
   const char* value = std::getenv(name);
@@ -66,6 +69,26 @@ std::vector<VkPresentModeKHR> FilterPresentModes(PresentModePolicy policy,
     if (supported(preferred[i])) return {preferred[i]};
   }
   return host_modes;
+}
+
+void SetGuestKnowsCorePresentModesOnly(bool only) noexcept {
+  g_core_modes_only.store(only, std::memory_order_release);
+}
+
+bool GuestKnowsCorePresentModesOnly() noexcept { return g_core_modes_only.load(std::memory_order_acquire); }
+
+std::vector<VkPresentModeKHR> CorePresentModes(const std::vector<VkPresentModeKHR>& modes) {
+  std::vector<VkPresentModeKHR> core;
+  for (const VkPresentModeKHR mode : modes) {
+    const VkPresentModeKHR shown = mode == VK_PRESENT_MODE_FIFO_LATEST_READY_KHR ? VK_PRESENT_MODE_MAILBOX_KHR : mode;
+    if (shown != VK_PRESENT_MODE_IMMEDIATE_KHR && shown != VK_PRESENT_MODE_MAILBOX_KHR &&
+        shown != VK_PRESENT_MODE_FIFO_KHR && shown != VK_PRESENT_MODE_FIFO_RELAXED_KHR) {
+      continue;
+    }
+    if (std::find(core.begin(), core.end(), shown) == core.end()) core.push_back(shown);
+  }
+  if (core.empty()) core.push_back(VK_PRESENT_MODE_FIFO_KHR);
+  return core;
 }
 
 std::optional<VkPresentModeKHR> ExplicitPresentMode(PresentModePolicy policy) {

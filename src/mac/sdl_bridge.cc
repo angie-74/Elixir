@@ -7,6 +7,7 @@
 #include <windows.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <map>
 #include <mutex>
@@ -507,6 +508,20 @@ std::mutex g_scale_lock;
 elixir::mac::WindowScaleHooks g_scale_hooks;
 std::vector<ScaledWindow> g_scaled_windows;
 std::map<SDL_Window*, SDL_Rect> g_mouse_rects;
+std::atomic<void (*)(const std::string&)> g_sdl_note{nullptr};
+
+void NotePointerHold(const SDL_Rect* rect) {
+  static std::atomic<bool> held{false};
+  static std::atomic<int> said{0};
+  constexpr int kMostLines = 24;
+  const bool hold = rect != nullptr && rect->w == 1 && rect->h == 1;
+  if (held.exchange(hold) == hold) return;
+  const auto note = g_sdl_note.load();
+  if (note == nullptr || said.fetch_add(1) >= kMostLines) return;
+  note(hold ? "pointer: held at " + std::to_string(rect->x) + ", " + std::to_string(rect->y) +
+                  " of the window while the Mac client keeps it in place"
+            : std::string("pointer: free again"));
+}
 float g_render_scale = 1.0f;
 float g_render_stretch = 1.0f;
 
@@ -713,6 +728,7 @@ SDL_Rect WiderRect(const SDL_Rect& rect, float stretch) {
 }
 
 ELIXIR_SYSV bool elixir_sdl_SDL_SetWindowMouseRect(SDL_Window* window, const SDL_Rect* rect) {
+  NotePointerHold(rect);
   {
     std::lock_guard<std::mutex> lock(g_scale_lock);
     if (rect != nullptr) {
@@ -858,6 +874,8 @@ const Entry kByHand[] = {
 }
 
 namespace elixir::mac {
+
+void SetSdlNote(void (*note)(const std::string& line)) { g_sdl_note.store(note); }
 
 void PrepareHostSdl() {
   SDL_SetMainReady();

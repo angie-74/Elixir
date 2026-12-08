@@ -33,6 +33,7 @@ float WindowRenderScale();
 float WindowRenderStretch();
 float WindowScaleInEffect(void* window);
 float WindowStretchInEffect(void* window);
+void SetSdlNote(void (*note)(const std::string& line));
 void* WindowHandle(void* window);
 void* FirstWindowHandle();
 void WakeEventLoop();

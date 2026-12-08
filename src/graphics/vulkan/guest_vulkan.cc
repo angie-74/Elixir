@@ -1424,8 +1424,9 @@ ELIXIR_SYSV VkResult elixir_vk_intercept_vkGetPhysicalDeviceSurfacePresentModesK
       [&](uint32_t* count, VkPresentModeKHR* out) { return query(physicalDevice, surface, count, out); },
       &host);
   if (result != VK_SUCCESS) return result;
-  return CopyEnumeration(vk::FilterPresentModes(vk::CachedPresentModePolicy(), host),
-                         pPresentModeCount, pPresentModes);
+  std::vector<VkPresentModeKHR> shown = vk::FilterPresentModes(vk::CachedPresentModePolicy(), host);
+  if (vk::GuestKnowsCorePresentModesOnly()) shown = vk::CorePresentModes(shown);
+  return CopyEnumeration(shown, pPresentModeCount, pPresentModes);
 }
 
 ELIXIR_SYSV VkResult elixir_vk_intercept_vkCreateSwapchainKHR(VkDevice device,

@@ -25,7 +25,7 @@ constexpr std::uint32_t kOutBits = guest::kEPOLLOUT | guest::kEPOLLWRNORM | gues
 constexpr std::uint32_t kFlagET = guest::kEPOLLET;
 constexpr std::uint32_t kFlagOneShot = guest::kEPOLLONESHOT;
 constexpr int kMaxNesting = 4;
-constexpr int kNestedSliceMs = 50;
+constexpr int kNestedSliceMs = kQueueInsideSliceMs;
 constexpr int kNestedMissesBeforeSlicing = 3;
 
 struct Interest {
@@ -65,7 +65,8 @@ class Epoll final : public NetObject, public Waker, public std::enable_shared_fr
   int Wait(guest::EpollEvent* events, int max_events, Deadline deadline);
 
   bool Reaches(const NetObject* target, int depth);
-  void AppendWaitHandles(std::vector<WSAPOLLFD>* out, int depth);
+  bool AppendWaitHandles(std::vector<WSAPOLLFD>* out, int depth);
+  void MarkInside() noexcept { nested_.store(true, std::memory_order_seq_cst); }
 
  private:
   struct Snapshot {
@@ -123,39 +124,99 @@ EpollScratch& ScratchFor(int depth) {
 
 thread_local int t_scan_depth = 0;
 thread_local int t_nested_misses = 0;
+thread_local bool t_exact_wait = false;
 
-void Epoll::AppendWaitHandles(std::vector<WSAPOLLFD>* out, int depth) {
-  std::vector<std::shared_ptr<Epoll>> children;
+bool Epoll::AppendWaitHandles(std::vector<WSAPOLLFD>* out, int depth) {
+  struct Member {
+    Target target;
+    std::uint32_t events;
+    std::uint32_t reported;
+    std::uint64_t in_edges;
+    std::uint64_t out_edges;
+    std::int64_t available;
+    bool muted;
+  };
+  std::vector<Member> members;
   {
     std::lock_guard<std::mutex> guard(lock_);
+    members.reserve(interests_.size());
     for (const auto& [fd, in] : interests_) {
       if (in.disabled) continue;
-      const std::uint32_t want = (in.events & kEventBits) | kAlways;
-      const bool et = (in.events & kFlagET) != 0;
-      const std::uint32_t armed = et ? want & ~in.reported : want;
-      if (in.target.kind == vfs::FdKind::kSocket) {
-        if (in.muted || (armed & (kInBits | kOutBits)) == 0) continue;
-        WSAPOLLFD pfd{};
-        pfd.fd = reinterpret_cast<SOCKET>(in.target.handle);
-        pfd.events = ToWsaEvents(armed);
-        if (pfd.events != 0) out->push_back(pfd);
-        continue;
-      }
-      if (in.target.kind != vfs::FdKind::kEvent || in.target.object == nullptr || in.target.object.get() == this) {
-        continue;
-      }
-      const SOCKET wait = WaitHandleFor(in.target, armed);
-      if (wait != INVALID_SOCKET) {
-        WSAPOLLFD pfd{};
-        pfd.fd = wait;
-        pfd.events = POLLRDNORM;
-        out->push_back(pfd);
-      } else if (in.target.object->type() == ObjectType::kEpoll && depth < kMaxNesting) {
-        children.push_back(std::static_pointer_cast<Epoll>(in.target.object));
-      }
+      members.push_back(Member{in.target, in.events, in.reported, in.in_edges, in.out_edges, in.available, in.muted});
     }
   }
-  for (const auto& child : children) child->AppendWaitHandles(out, depth + 1);
+  bool unwaitable = false;
+  for (Member& member : members) {
+    const std::uint32_t want = (member.events & kEventBits) | kAlways;
+    const bool et = (member.events & kFlagET) != 0;
+    std::uint32_t reported = member.reported;
+    Target& target = member.target;
+    if (target.kind == vfs::FdKind::kSocket) {
+      const SOCKET s = reinterpret_cast<SOCKET>(target.handle);
+      if (member.muted || (et && (reported & (kInBits | kOutBits)) != 0)) {
+        WSAPOLLFD sample{};
+        sample.fd = s;
+        sample.events = ToWsaEvents(want);
+        if (sample.events != 0) WSAPoll(&sample, 1, 0);
+        const std::uint32_t level = FromWsaRevents(sample.revents, target.sock.get());
+        if (et && (reported & kInBits) != 0) {
+          bool rearm = (level & (guest::kEPOLLIN | guest::kEPOLLRDNORM)) == 0;
+          if (!rearm && target.sock != nullptr && target.sock->phase.load() != SockPhase::kListening) {
+            const std::int64_t queued = QueuedBytes(s);
+            if (queued > member.available && member.available >= 0) rearm = true;
+          }
+          if (rearm) reported &= ~kInBits;
+        }
+        if (et && (level & kOutBits) == 0) reported &= ~kOutBits;
+        const std::uint32_t still = et ? want & ~reported : want;
+        if ((level & still) == 0 && sample.revents != 0) {
+          unwaitable = true;
+          continue;
+        }
+      }
+      const std::uint32_t armed = et ? want & ~reported : want;
+      if ((armed & (kInBits | kOutBits)) == 0) continue;
+      WSAPOLLFD pfd{};
+      pfd.fd = s;
+      pfd.events = ToWsaEvents(armed);
+      if (pfd.events != 0) out->push_back(pfd);
+      continue;
+    }
+    if (target.kind == vfs::FdKind::kEvent && target.object != nullptr && target.object.get() == this) continue;
+    if (target.kind == vfs::FdKind::kEvent && target.object != nullptr &&
+        target.object->type() == ObjectType::kEpoll) {
+      if (depth >= kMaxNesting ||
+          static_cast<Epoll*>(target.object.get())->AppendWaitHandles(out, depth + 1)) {
+        unwaitable = true;
+      }
+      continue;
+    }
+    bool slice = false;
+    const std::uint32_t level = ObjectOrFileReadiness(target, want, &slice);
+    if (et && target.object != nullptr) {
+      if ((reported & kInBits) != 0 && target.object->InEdges() != member.in_edges) reported &= ~kInBits;
+      if ((reported & kOutBits) != 0 && target.object->OutEdges() != member.out_edges) reported &= ~kOutBits;
+    }
+    if (et) {
+      if ((level & kInBits) == 0) reported &= ~kInBits;
+      if ((level & kOutBits) == 0) reported &= ~kOutBits;
+    }
+    const std::uint32_t armed = et ? want & ~reported : want;
+    if (et && (reported & kInBits) != 0 && (want & kInBits) != 0) {
+      unwaitable = true;
+      continue;
+    }
+    const SOCKET wait = WaitHandleFor(target, armed);
+    if (wait != INVALID_SOCKET) {
+      WSAPOLLFD pfd{};
+      pfd.fd = wait;
+      pfd.events = POLLRDNORM;
+      out->push_back(pfd);
+    } else if (slice) {
+      unwaitable = true;
+    }
+  }
+  return unwaitable;
 }
 
 void Epoll::ApplyEdgeRearm(Snapshot& snap) {
@@ -302,10 +363,15 @@ int Epoll::Scan(guest::EpollEvent* events, int max_events, int wait_ms_limit, bo
       WakeFlag* const changed = NestedChange();
       if (changed != nullptr) {
         nested_waiter.Count();
-        static_cast<Epoll*>(target.object.get())->AppendWaitHandles(&scratch.wsa, depth + 1);
+        const bool unwaitable =
+            static_cast<Epoll*>(target.object.get())->AppendWaitHandles(&scratch.wsa, depth + 1);
         scratch.wsa_owner.resize(scratch.wsa.size(), i);
         nested_waited = true;
         Note(Tally::kNestedWait);
+        if (unwaitable) {
+          needs_slice = true;
+          slice_reason = " (a queue inside it holds something that has no wake or was told about and not read)";
+        }
       } else if (slice) {
         needs_slice = true;
         slice_reason = " (a queue inside it has nothing to wait on)";
@@ -358,6 +424,24 @@ int Epoll::Scan(guest::EpollEvent* events, int max_events, int wait_ms_limit, bo
   }
 
   int wait_ms = immediate > 0 ? 0 : deadline.WaitMs();
+  bool to_the_deadline = false;
+  SOCKET deadline_signal = INVALID_SOCKET;
+  if (consume && t_exact_wait && immediate == 0 && wait_ms_limit < 0 && !deadline.infinite()) {
+    const std::int64_t left = deadline.RemainingNs();
+    if (left > kExactWaitTailNs) deadline_signal = ArmThreadDeadlineSignal(left - kExactWaitTailNs);
+    if (deadline_signal != INVALID_SOCKET) {
+      wait_ms = static_cast<int>(left / 1000000) + 2;
+    } else {
+      wait_ms = left > kExactWaitTailNs ? static_cast<int>((left - kExactWaitTailNs) / 1000000) : 0;
+      to_the_deadline = wait_ms == 0 && left > 0;
+    }
+  }
+  struct Disarm {
+    bool armed;
+    ~Disarm() {
+      if (armed) DisarmThreadDeadlineSignal();
+    }
+  } disarm{deadline_signal != INVALID_SOCKET};
   if (wait_ms_limit >= 0 && (wait_ms < 0 || wait_ms > wait_ms_limit)) wait_ms = wait_ms_limit;
   if (nested_waited && (wait_ms < 0 || wait_ms > kNestedSliceMs)) wait_ms = kNestedSliceMs;
   if (needs_slice && (wait_ms < 0 || wait_ms > kSliceMs)) {
@@ -387,10 +471,20 @@ int Epoll::Scan(guest::EpollEvent* events, int max_events, int wait_ms_limit, bo
     scratch.wsa.push_back(pfd);
     scratch.wsa_owner.push_back(SIZE_MAX);
   }
+  if (deadline_signal != INVALID_SOCKET) {
+    WSAPOLLFD pfd{};
+    pfd.fd = deadline_signal;
+    pfd.events = POLLRDNORM;
+    scratch.wsa.push_back(pfd);
+    scratch.wsa_owner.push_back(SIZE_MAX);
+  }
   if (!scratch.wsa.empty()) {
     if (wait_ms > 0) EnsureFineTimerResolution();
     Note(Tally::kWsaPoll);
-    if (WSAPoll(scratch.wsa.data(), static_cast<ULONG>(scratch.wsa.size()), wait_ms) < 0) {
+    const int polled = to_the_deadline
+                           ? PollUntil(scratch.wsa.data(), static_cast<ULONG>(scratch.wsa.size()), deadline)
+                           : WSAPoll(scratch.wsa.data(), static_cast<ULONG>(scratch.wsa.size()), wait_ms);
+    if (polled < 0) {
       const int error = WSAGetLastError();
       return Fail(error == WSAENOBUFS ? guest::kENOMEM : ErrnoFromWinsock(error));
     }
@@ -618,6 +712,11 @@ int Epoll::Wait(guest::EpollEvent* events, int max_events, Deadline deadline) {
     ~Leave() { waiters.fetch_sub(1, std::memory_order_acq_rel); }
   } leave{waiters_};
   const BlockedWaiterScope interruptible(deadline.Expired() ? nullptr : static_cast<Waker*>(this));
+  struct Exactly {
+    bool before = t_exact_wait;
+    ~Exactly() { t_exact_wait = before; }
+  } exactly;
+  t_exact_wait = !deadline.infinite() && WaitEndsExactly(deadline.RemainingNs());
   for (;;) {
     const int count = Scan(events, max_events, -1, true, deadline);
     if (count != 0) return count;
@@ -663,6 +762,30 @@ int TimespecDeadline(const guest::Timespec* ts, Deadline* out) {
   return 0;
 }
 
+}
+
+bool AppendQueueWaitHandles(NetObject* queue, std::vector<WSAPOLLFD>* out) {
+  if (queue == nullptr || queue->type() != ObjectType::kEpoll) return true;
+  auto* const epoll = static_cast<Epoll*>(queue);
+  epoll->MarkInside();
+  return epoll->AppendWaitHandles(out, 1);
+}
+
+SOCKET QueueChangeSocket() noexcept {
+  WakeFlag* const changed = NestedChange();
+  return changed != nullptr ? changed->get() : INVALID_SOCKET;
+}
+
+void ConsumeQueueChange() noexcept {
+  if (WakeFlag* const changed = NestedChange(); changed != nullptr) changed->ConsumeIfRaised();
+}
+
+void CountQueueInsideWaiter(bool waiting) noexcept {
+  if (waiting) {
+    g_nested_waiters.fetch_add(1, std::memory_order_seq_cst);
+  } else {
+    g_nested_waiters.fetch_sub(1, std::memory_order_seq_cst);
+  }
 }
 
 ELIXIR_BIONIC_FN(int, epoll_create)(int size) noexcept {

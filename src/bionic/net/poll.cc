@@ -260,6 +260,20 @@ int PollFds(guest::Pollfd* fds, std::uint64_t count, Deadline deadline) noexcept
     }
     const BlockedWaiterScope interruptible(interrupt);
     constexpr std::size_t kInterruptOwner = SIZE_MAX;
+    constexpr std::size_t kChangeOwner = SIZE_MAX - 1;
+    constexpr std::size_t kDeadlineOwner = SIZE_MAX - 2;
+    const bool exact = !deadline.infinite() && WaitEndsExactly(deadline.RemainingNs());
+    struct QueueWaiter {
+      bool counted = false;
+      void Count() {
+        if (counted) return;
+        counted = true;
+        CountQueueInsideWaiter(true);
+      }
+      ~QueueWaiter() {
+        if (counted) CountQueueInsideWaiter(false);
+      }
+    } queue_waiter;
     scratch.muted.assign(n, 0);
     struct Clear {
       PollScratch& scratch;
@@ -275,6 +289,7 @@ int PollFds(guest::Pollfd* fds, std::uint64_t count, Deadline deadline) noexcept
     for (;;) {
       int ready = 0;
       bool needs_slice = false;
+      bool queue_inside = false;
       scratch.wsa.clear();
       scratch.owners.clear();
       scratch.sample.clear();
@@ -307,12 +322,24 @@ int PollFds(guest::Pollfd* fds, std::uint64_t count, Deadline deadline) noexcept
           }
           continue;
         }
-        const std::uint32_t now_ready = ObjectOrFileReadiness(target, events, &needs_slice);
+        bool slice_here = false;
+        const std::uint32_t now_ready = ObjectOrFileReadiness(target, events, &slice_here);
         if (now_ready != 0) {
           fds[i].revents = static_cast<std::int16_t>(now_ready);
           ++ready;
           continue;
         }
+        if (slice_here && target.kind == vfs::FdKind::kEvent && target.object != nullptr &&
+            target.object->type() == ObjectType::kEpoll && (events & kIn) != 0 &&
+            QueueChangeSocket() != INVALID_SOCKET) {
+          queue_waiter.Count();
+          const std::size_t before = scratch.wsa.size();
+          if (AppendQueueWaitHandles(target.object.get(), &scratch.wsa)) needs_slice = true;
+          for (std::size_t k = before; k < scratch.wsa.size(); ++k) scratch.owners.emplace_back(i, Slot::kObject);
+          queue_inside = true;
+          continue;
+        }
+        if (slice_here) needs_slice = true;
         const SOCKET wait = WaitHandleFor(target, events);
         if (wait != INVALID_SOCKET) {
           WSAPOLLFD pfd{};
@@ -349,11 +376,44 @@ int PollFds(guest::Pollfd* fds, std::uint64_t count, Deadline deadline) noexcept
       }
 
       int wait_ms = ready > 0 ? 0 : deadline.WaitMs();
+      bool to_the_deadline = false;
+      SOCKET deadline_signal = INVALID_SOCKET;
+      if (exact && ready == 0) {
+        const std::int64_t left = deadline.RemainingNs();
+        if (left > kExactWaitTailNs) deadline_signal = ArmThreadDeadlineSignal(left - kExactWaitTailNs);
+        if (deadline_signal != INVALID_SOCKET) {
+          wait_ms = static_cast<int>(left / 1000000) + 2;
+        } else {
+          wait_ms = left > kExactWaitTailNs ? static_cast<int>((left - kExactWaitTailNs) / 1000000) : 0;
+          to_the_deadline = wait_ms == 0 && left > 0;
+        }
+      }
+      struct Disarm {
+        bool armed;
+        ~Disarm() {
+          if (armed) DisarmThreadDeadlineSignal();
+        }
+      } disarm{deadline_signal != INVALID_SOCKET};
+      if (deadline_signal != INVALID_SOCKET) {
+        WSAPOLLFD pfd{};
+        pfd.fd = deadline_signal;
+        pfd.events = POLLRDNORM;
+        scratch.wsa.push_back(pfd);
+        scratch.owners.emplace_back(kDeadlineOwner, Slot::kSocket);
+      }
+      if (queue_inside && (wait_ms < 0 || wait_ms > kQueueInsideSliceMs)) wait_ms = kQueueInsideSliceMs;
       if (needs_slice && (wait_ms < 0 || wait_ms > kSliceMs)) {
         wait_ms = kSliceMs;
         Note(Tally::kPollSlice);
       }
-      if (interruptible.active() && wait_ms != 0) {
+      if (queue_inside && (wait_ms != 0 || to_the_deadline)) {
+        WSAPOLLFD pfd{};
+        pfd.fd = QueueChangeSocket();
+        pfd.events = POLLRDNORM;
+        scratch.wsa.push_back(pfd);
+        scratch.owners.emplace_back(kChangeOwner, Slot::kSocket);
+      }
+      if (interruptible.active() && (wait_ms != 0 || to_the_deadline)) {
         WSAPOLLFD pfd{};
         pfd.fd = interrupt->get();
         pfd.events = POLLRDNORM;
@@ -374,7 +434,9 @@ int PollFds(guest::Pollfd* fds, std::uint64_t count, Deadline deadline) noexcept
       }
       if (wait_ms > 0) EnsureFineTimerResolution();
       Note(Tally::kWsaPoll);
-      const int result = WSAPoll(scratch.wsa.data(), static_cast<ULONG>(scratch.wsa.size()), wait_ms);
+      const int result = to_the_deadline
+                             ? PollUntil(scratch.wsa.data(), static_cast<ULONG>(scratch.wsa.size()), deadline)
+                             : WSAPoll(scratch.wsa.data(), static_cast<ULONG>(scratch.wsa.size()), wait_ms);
       if (result < 0) {
         const int error = WSAGetLastError();
         return Fail(error == WSAENOBUFS ? guest::kENOMEM : ErrnoFromWinsock(error));
@@ -387,6 +449,11 @@ int PollFds(guest::Pollfd* fds, std::uint64_t count, Deadline deadline) noexcept
           interrupt->Consume();
           continue;
         }
+        if (i == kChangeOwner) {
+          ConsumeQueueChange();
+          continue;
+        }
+        if (i == kDeadlineOwner) continue;
         Target& target = scratch.targets[i];
         const auto events = static_cast<std::uint32_t>(static_cast<std::uint16_t>(fds[i].events));
         std::uint32_t got = 0;

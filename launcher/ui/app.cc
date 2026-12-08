@@ -2185,17 +2185,22 @@ void App::StopRuntime() {
   }
   runtime_.stopping = true;
   const DWORD pid = runtime_.pid;
-  SendRuntimeStop(runtime_.ipc_pipe);
-  RunInBackground([process, pid]() -> std::function<void()> {
-    EnumWindows(
-        [](HWND window, LPARAM target) -> BOOL {
-          DWORD owner = 0;
-          GetWindowThreadProcessId(window, &owner);
-          if (owner == static_cast<DWORD>(target)) PostMessageW(window, WM_CLOSE, 0, 0);
-          return TRUE;
-        },
-        static_cast<LPARAM>(pid));
-    if (WaitForSingleObject(process, 5000) == WAIT_TIMEOUT) TerminateProcess(process, kStoppedByLauncherExitCode);
+  const bool asked = SendRuntimeStop(runtime_.ipc_pipe);
+  const bool ends_itself = asked && config_.platform == kPlatformMac;
+  RunInBackground([process, pid, ends_itself]() -> std::function<void()> {
+    if (!ends_itself) {
+      EnumWindows(
+          [](HWND window, LPARAM target) -> BOOL {
+            DWORD owner = 0;
+            GetWindowThreadProcessId(window, &owner);
+            if (owner == static_cast<DWORD>(target)) PostMessageW(window, WM_CLOSE, 0, 0);
+            return TRUE;
+          },
+          static_cast<LPARAM>(pid));
+    }
+    if (WaitForSingleObject(process, ends_itself ? 8000 : 5000) == WAIT_TIMEOUT) {
+      TerminateProcess(process, kStoppedByLauncherExitCode);
+    }
     CloseHandle(process);
     return nullptr;
   });

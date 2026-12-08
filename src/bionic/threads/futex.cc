@@ -8,6 +8,7 @@
 
 #include <cstdio>
 
+#include "bionic/runtime.h"
 #include "bionic/threads/thread_internal.h"
 #include "bionic/wake_trace.h"
 #include "platform/windows/guest_tls.h"
@@ -160,14 +161,29 @@ Spin SpinFirst(volatile std::int32_t* word, std::int32_t expected, std::int64_t 
 }
 
 WordWait SleepUntil(volatile std::int32_t* word, std::int32_t expected, std::int64_t deadline,
-                    std::int64_t remaining) noexcept {
+                    std::int64_t remaining, bool exact) noexcept {
   auto* address = const_cast<std::int32_t*>(word);
   const PreciseWaitFn precise = g_precise_wait;
+  const std::uint32_t* wakes = WakeCountOf(word);
+  const std::uint32_t wakes_before = __atomic_load_n(wakes, __ATOMIC_RELAXED);
+  const std::int64_t tail = exact && precise != nullptr ? kExactWaitTailNs : kSpinToDeadlineNs;
+  bool slept = false;
   while (remaining > 0) {
     bool timed_out = false;
+    if (remaining <= tail && (slept || tail > kSpinToDeadlineNs)) {
+      while (internal::MonotonicNowNs() < deadline) {
+        if (__atomic_load_n(word, __ATOMIC_RELAXED) != expected ||
+            __atomic_load_n(wakes, __ATOMIC_RELAXED) != wakes_before) {
+          return WordWait::kWoken;
+        }
+        YieldProcessor();
+      }
+      break;
+    }
     if (precise != nullptr) {
       LARGE_INTEGER timeout;
-      timeout.QuadPart = -((remaining + 99) / 100);
+      const std::int64_t asleep = tail > kSpinToDeadlineNs ? remaining - tail : remaining;
+      timeout.QuadPart = -((asleep + 99) / 100);
       timed_out = precise(address, &expected, sizeof(expected), &timeout) == kStatusTimeout;
     } else {
       const std::uint64_t ms = (static_cast<std::uint64_t>(remaining) + 999999) / 1000000;
@@ -175,15 +191,8 @@ WordWait SleepUntil(volatile std::int32_t* word, std::int32_t expected, std::int
       timed_out = !WaitOnAddress(address, &expected, sizeof(expected), wait_ms) && GetLastError() == ERROR_TIMEOUT;
     }
     if (!timed_out) return WordWait::kWoken;
+    slept = true;
     remaining = deadline - internal::MonotonicNowNs();
-    if (remaining <= 0) break;
-    if (remaining <= kSpinToDeadlineNs) {
-      while (internal::MonotonicNowNs() < deadline) {
-        if (__atomic_load_n(word, __ATOMIC_RELAXED) != expected) return WordWait::kWoken;
-        YieldProcessor();
-      }
-      break;
-    }
   }
   return WordWait::kTimedOut;
 }
@@ -243,7 +252,8 @@ WordWait WaitOnWord(volatile std::int32_t* word, std::int32_t expected, std::int
   if (timeout_ns < 0) {
     WaitOnAddress(const_cast<std::int32_t*>(word), &expected, sizeof(expected), INFINITE);
   } else {
-    result = SleepUntil(word, expected, entered + timeout_ns, timeout_ns - (slept_from - entered));
+    result = SleepUntil(word, expected, entered + timeout_ns, timeout_ns - (slept_from - entered),
+                        WaitEndsExactly(timeout_ns));
   }
   const std::int64_t slept = internal::MonotonicNowNs() - slept_from;
   CountSleep(slept);
