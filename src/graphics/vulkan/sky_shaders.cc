@@ -2809,11 +2809,13 @@ bool SkyShaderIsKnown(std::string_view name, const ShaderInterface& shader, std:
            std::equal(std::begin(kGlobalsOffsets), std::end(kGlobalsOffsets), globals->offsets.begin());
   };
   const std::vector<ShaderVarying> used_attributes = {{0, 3}, {4, 2}};
+  const std::vector<ShaderVarying> place_alone = {{0, 2}};
+  const bool colour_unread = translated && classic_fragment && Contains(name, "Linear") && !Contains(name, "VColor");
   if (vertex && shader.inputs != attributes && !(atmosphere && shader.inputs == used_attributes)) {
     *why = "its vertices are laid out differently";
   } else if (vertex && shader.outputs != between) {
     *why = "it hands other values to the pixel shader";
-  } else if (!vertex && shader.inputs != between) {
+  } else if (!vertex && shader.inputs != between && !(colour_unread && shader.inputs == place_alone)) {
     *why = "it takes other values from the vertex shader";
   } else if (!vertex && shader.outputs != std::vector<ShaderVarying>{{0, 4}}) {
     *why = "it writes something other than one colour";
