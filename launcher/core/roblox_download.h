@@ -64,6 +64,8 @@ struct GitHubApiFailure {
 
 GitHubApiFailure DescribeGitHubApiFailure(const GitHubApiResponse& response, std::int64_t received_at);
 
+GitHubApiResponse FetchGitHubApi(const std::wstring& path, const std::atomic<bool>* cancel);
+
 struct RobloxReleaseList {
   bool ok = false;
   bool pinned = false;

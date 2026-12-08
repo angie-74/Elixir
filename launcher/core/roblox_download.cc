@@ -481,6 +481,15 @@ GitHubApiResponse GetGitHubReleases(const wchar_t* path, const std::atomic<bool>
 
 }
 
+GitHubApiResponse FetchGitHubApi(const std::wstring& path, const std::atomic<bool>* cancel) {
+  if (path.empty() || path.front() != L'/' || path.size() > 512) {
+    GitHubApiResponse refused;
+    refused.error = "not a path on api.github.com";
+    return refused;
+  }
+  return GetGitHubReleases(path.c_str(), cancel);
+}
+
 RobloxReleaseList LatestRobloxVersionFromGitHubResponse(const GitHubApiResponse& response, std::int64_t received_at) {
   RobloxReleaseList list;
   if (!response.error.empty() || response.status != 200) {

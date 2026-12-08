@@ -214,6 +214,8 @@ App::~App() {
   if (roblox_version_.pending) *roblox_version_.pending = true;
   if (roblox_update_.cancel) *roblox_update_.cancel = true;
   if (roblox_list_.cancel) *roblox_list_.cancel = true;
+  if (mac_list_.cancel) *mac_list_.cancel = true;
+  if (mac_list_.check_cancel) *mac_list_.check_cancel = true;
   if (hwnd_ != nullptr) DestroyWindow(hwnd_);
   for (int waited = 0; BackgroundWorkers().load() > 0 && waited < 10000; waited += 5) Sleep(5);
   if (runtime_.process != nullptr) CloseHandle(runtime_.process);

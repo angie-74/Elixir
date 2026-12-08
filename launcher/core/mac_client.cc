@@ -219,6 +219,10 @@ bool MacClientReady(const LauncherConfig& config, const LauncherPaths& paths) {
          MacEngineInstalled(mac, config.mac.engine) && MacSystemFilesPresent(mac);
 }
 
+bool MacEngineStale(const LauncherConfig& config) {
+  return MacSupportAvailable() && config.mac.present() && config.mac.engine != MacEngineId();
+}
+
 std::wstring MacClientResourcesDirectory(const std::wstring& install_dir) {
   return JoinPath(JoinPath(JoinPath(install_dir, kMacBundleName), L"Contents"), L"Resources");
 }
@@ -379,8 +383,41 @@ void RemoveOtherMacEngines(const MacPaths& paths, std::string_view keep) {
   for (const std::wstring& folder : stale) DeleteDirectoryTree(folder);
 }
 
+update::MacRemoteArchive InspectMacClientArchive(std::string_view upload, const std::atomic<bool>* cancel) {
+  update::MacClientVersion version;
+  version.upload = std::string(upload);
+  const std::string url =
+      update::MacArchiveUrl(version, update::MacProduct::kPlayer, update::MacArchitecture::kIntel);
+  if (url.empty()) {
+    update::MacRemoteArchive refused;
+    refused.why = "that is not the name of a Roblox download";
+    return refused;
+  }
+  const update::MacRangeReader read = [&url, cancel](std::uint64_t offset, std::uint64_t size, bool from_end) {
+    update::MacRangeAnswer answer;
+    if (size == 0 || size > update::kMacRemoteMostDirectoryBytes || Cancelled(cancel)) return answer;
+    mocktail::update::HttpTransferRequest request;
+    request.url = url;
+    request.allowed_hosts = update::MacArchiveHosts();
+    request.headers = {from_end ? "Range: bytes=-" + std::to_string(size)
+                                : "Range: bytes=" + std::to_string(offset) + "-" + std::to_string(offset + size - 1)};
+    request.maximum_bytes = static_cast<std::size_t>(size);
+    request.transfer_timeout_ms = 60000;
+    request.maximum_attempts = 2;
+    request.cancel = cancel;
+    mocktail::update::HttpBytesResult got = mocktail::update::DownloadBytes(request);
+    answer.status = got.status_code;
+    if (!got || got.status_code != 206) return answer;
+    answer.ok = true;
+    answer.bytes = std::move(got.bytes);
+    return answer;
+  };
+  return update::InspectRemoteMacArchive(read);
+}
+
 MacInstallResult InstallMacClient(const LauncherPaths& paths, const MacInstalled& current,
-                                  const MacProgressCallback& progress, const std::atomic<bool>* cancel) {
+                                  const MacProgressCallback& progress, const std::atomic<bool>* cancel,
+                                  const update::MacClientVersion* wanted) {
   MacInstallResult result;
   constexpr int kSteps = 4;
   const auto report = [&](MacStage stage, int step, std::uint64_t done, std::uint64_t total) {
@@ -407,10 +444,22 @@ MacInstallResult InstallMacClient(const LauncherPaths& paths, const MacInstalled
   }
 
   report(MacStage::kChecking, 1, 0, 0);
-  const MacLatest latest = FetchLatestMacClient(cancel);
-  if (Cancelled(cancel)) return stopped();
-  if (!latest.ok) return fail(latest.error);
-  AppendLog(&result.log, "Roblox's macOS client is " + latest.version + " (" + latest.upload + ")");
+  MacLatest latest;
+  if (wanted != nullptr) {
+    if (!update::IsMacUploadName(wanted->upload)) {
+      AppendLog(&result.log, "refused the chosen version: it has no usable name for the download");
+      return fail(T(L"This isn’t Roblox’s macOS client."));
+    }
+    latest.ok = true;
+    latest.version = wanted->version;
+    latest.upload = wanted->upload;
+    AppendLog(&result.log, "chosen: Roblox's macOS client " + latest.version + " (" + latest.upload + ")");
+  } else {
+    latest = FetchLatestMacClient(cancel);
+    if (Cancelled(cancel)) return stopped();
+    if (!latest.ok) return fail(latest.error);
+    AppendLog(&result.log, "Roblox's macOS client is " + latest.version + " (" + latest.upload + ")");
+  }
 
   const std::vector<std::string>& github = RobloxAssetHosts();
   if (!MacEngineInstalled(mac, engine)) {
@@ -464,11 +513,22 @@ MacInstallResult InstallMacClient(const LauncherPaths& paths, const MacInstalled
   }
   std::string version = latest.version;
   if (!client_present) {
-    update::MacClientVersion wanted;
-    wanted.version = latest.version;
-    wanted.upload = latest.upload;
+    if (wanted != nullptr) {
+      const update::MacRemoteArchive remote = InspectMacClientArchive(latest.upload, cancel);
+      if (Cancelled(cancel)) return stopped();
+      AppendLog(&result.log, "the archive read by ranges (" + std::to_string(remote.bytes_read) + " bytes): " + remote.why);
+      if (remote.verdict == update::MacRemoteVerdict::kGone) {
+        return fail(TF(L"Roblox {0} is no longer available. Nothing was changed.", Utf8ToWide(latest.version)));
+      }
+      if (remote.verdict == update::MacRemoteVerdict::kNotIntel) {
+        return fail(T(L"This isn’t Roblox’s macOS client."));
+      }
+    }
+    update::MacClientVersion archive_of;
+    archive_of.version = latest.version;
+    archive_of.upload = latest.upload;
     const std::string url =
-        update::MacArchiveUrl(wanted, update::MacProduct::kPlayer, update::MacArchitecture::kIntel);
+        update::MacArchiveUrl(archive_of, update::MacProduct::kPlayer, update::MacArchitecture::kIntel);
     const std::wstring archive = JoinPath(mac.downloads, Utf8ToWide(FileNameOfUrl(url)));
     mocktail::update::HttpTransferRequest request;
     request.url = url;
@@ -510,7 +570,12 @@ MacInstallResult InstallMacClient(const LauncherPaths& paths, const MacInstalled
   result.installed.install_dir = WideToUtf8(install_dir);
   result.installed.engine = engine;
   result.installed.installed_at = UtcIsoTimestamp();
-  RemoveOtherMacClients(mac, result.installed, current);
+  const bool same_client = current.present() && current.upload == result.installed.upload;
+  if (same_client) {
+    AppendLog(&result.log, "Roblox " + version + " stays as it is; it runs on engine " + engine + " from now on");
+  } else {
+    RemoveOtherMacClients(mac, result.installed, current);
+  }
   RemoveOtherMacEngines(mac, engine);
   result.ok = true;
   return result;

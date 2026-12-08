@@ -75,6 +75,20 @@ bool App::MacUpdateBeforePlaying() {
     ShowToast(T(L"Roblox is being updated. Press Play again in a moment."));
     return true;
   }
+  if (MacEngineStale(config_) && !mac_install_.engine_refresh_failed &&
+      (!options_.test_mode || options_.mac_install_version_runner)) {
+    play_after_roblox_install_ = true;
+    Navigate(Page::kInstall);
+    StartMacEngineRefresh();
+    if (MacInstallRunning()) {
+      if (hwnd_ != nullptr && !options_.offscreen && !options_.test_mode) {
+        ShowWindow(hwnd_, SW_SHOWNORMAL);
+        SetForegroundWindow(hwnd_);
+      }
+      return true;
+    }
+    play_after_roblox_install_ = false;
+  }
   if (options_.test_mode && !options_.mac_latest_probe) return false;
   const bool just_checked = mac_install_.checked_for_play;
   mac_install_.checked_for_play = false;
@@ -108,20 +122,42 @@ bool App::MacUpdateBeforePlaying() {
   return true;
 }
 
-void App::StartMacInstall() {
+std::string App::NewestMacUploadKnown() const {
+  if (mac_install_.latest.ok && !mac_install_.latest.upload.empty()) return mac_install_.latest.upload;
+  if (!mac_list_.list.latest_upload.empty()) return mac_list_.list.latest_upload;
+  return mac_list_.list.versions.empty() ? std::string() : mac_list_.list.versions.front().upload;
+}
+
+void App::StartMacEngineRefresh() {
+  if (!MacEngineStale(config_)) return;
+  if (options_.test_mode && !options_.mac_install_version_runner) return;
+  update::MacClientVersion installed;
+  installed.version = config_.mac.version;
+  installed.upload = config_.mac.upload;
+  StartMacInstall(&installed);
+  if (MacInstallRunning()) mac_install_.engine_only = true;
+}
+
+void App::StartMacInstall(const update::MacClientVersion* wanted) {
   if (MacInstallRunning() || PackageWorkRunning() || cache_.clearing || runtime_.running) return;
+  mac_install_.engine_only = false;
   mac_install_.stage = MacInstallFlow::Stage::kRunning;
   mac_install_.phase = MacStage::kChecking;
   mac_install_.percent = -1;
   mac_install_.error.clear();
   mac_install_.installed_now = false;
+  mac_install_.chosen = wanted != nullptr;
+  mac_install_.newest_at_start = wanted != nullptr ? NewestMacUploadKnown() : std::string();
   mac_install_.cancel = std::make_shared<std::atomic<bool>>(false);
   const auto cancel = mac_install_.cancel;
   const auto runner = options_.mac_install_runner;
+  const auto version_runner = options_.mac_install_version_runner;
+  const std::optional<update::MacClientVersion> chosen =
+      wanted != nullptr ? std::optional<update::MacClientVersion>(*wanted) : std::nullopt;
   const LauncherPaths paths = paths_;
   const MacInstalled current = config_.mac;
   HWND hwnd = hwnd_;
-  RunInBackground([this, paths, current, cancel, runner, hwnd]() -> std::function<void()> {
+  RunInBackground([this, paths, current, cancel, runner, version_runner, chosen, hwnd]() -> std::function<void()> {
     struct Shown {
       MacStage stage = MacStage::kChecking;
       int percent = -2;
@@ -140,8 +176,14 @@ void App::StartMacInstall() {
         Invalidate();
       });
     };
-    MacInstallResult result =
-        runner ? runner(paths, current, progress, cancel.get()) : InstallMacClient(paths, current, progress, cancel.get());
+    MacInstallResult result;
+    if (chosen) {
+      result = version_runner ? version_runner(paths, current, *chosen, progress, cancel.get())
+                              : InstallMacClient(paths, current, progress, cancel.get(), &*chosen);
+    } else {
+      result = runner ? runner(paths, current, progress, cancel.get())
+                      : InstallMacClient(paths, current, progress, cancel.get());
+    }
     return [this, result = std::move(result), cancel] {
       if (mac_install_.cancel != cancel) return;
       FinishMacInstall(result);
@@ -156,27 +198,55 @@ void App::FinishMacInstall(const MacInstallResult& result) {
   mac_install_.percent = -1;
   const bool play = play_after_roblox_install_;
   play_after_roblox_install_ = false;
+  const bool chosen = mac_install_.chosen;
+  const bool engine_only = mac_install_.engine_only;
+  const std::string newest = mac_install_.newest_at_start;
+  mac_install_.chosen = false;
+  mac_install_.engine_only = false;
+  mac_install_.newest_at_start.clear();
   if (!result.log.empty()) AppendMacInstallLog(result.log);
   if (result.cancelled) {
+    if (engine_only) mac_install_.engine_refresh_failed = true;
     Invalidate();
     return;
   }
   if (!result.ok) {
     mac_install_.stage = MacInstallFlow::Stage::kFailed;
     mac_install_.error = result.error.empty() ? std::wstring(T(L"Couldn’t update Roblox.")) : result.error;
+    if (engine_only) {
+      mac_install_.engine_refresh_failed = true;
+      if (play) {
+        play_from_menu_ = true;
+        Play();
+      }
+    }
+    Invalidate();
+    return;
+  }
+  if (engine_only) {
+    config_.mac = result.installed;
+    SaveConfig();
+    mac_install_.installed_now = false;
+    if (play) {
+      play_from_menu_ = true;
+      Play();
+    }
     Invalidate();
     return;
   }
   const bool changed = !result.already_current;
   if (config_.mac.present() && config_.mac.upload != result.installed.upload) config_.mac_previous = config_.mac;
   if (config_.mac_previous.upload == result.installed.upload) config_.mac_previous = MacInstalled{};
-  config_.mac_skipped.clear();
+  const bool older_on_purpose = chosen && !newest.empty() && newest != result.installed.upload;
+  config_.mac_skipped = older_on_purpose ? newest : std::string();
   config_.mac = result.installed;
   SaveConfig();
-  mac_install_.latest.ok = true;
-  mac_install_.latest.version = result.installed.version;
-  mac_install_.latest.upload = result.installed.upload;
-  mac_install_.latest.error.clear();
+  if (!older_on_purpose) {
+    mac_install_.latest.ok = true;
+    mac_install_.latest.version = result.installed.version;
+    mac_install_.latest.upload = result.installed.upload;
+    mac_install_.latest.error.clear();
+  }
   mac_install_.checked_tick = GetTickCount64();
   mac_install_.installed_now = changed;
   if (play) {
@@ -228,6 +298,72 @@ void App::RollBackMac() {
   mac_install_.installed_now = false;
   ShowToast(TF(L"Back on Roblox {0}.", Utf8ToWide(previous.version)));
   Invalidate();
+}
+
+void App::LoadMacVersions() {
+  using Stage = MacVersionListView::Stage;
+  if (mac_list_.stage == Stage::kLoading) return;
+  const auto probe = options_.mac_versions_probe;
+  if (options_.test_mode && !probe) return;
+  mac_list_.stage = Stage::kLoading;
+  mac_list_.cancel = std::make_shared<std::atomic<bool>>(false);
+  const auto cancel = mac_list_.cancel;
+  const LauncherPaths paths = paths_;
+  RunInBackground([this, cancel, probe, paths]() -> std::function<void()> {
+    MacVersionList list = probe ? probe() : FetchMacVersionList(paths, cancel.get());
+    return [this, list = std::move(list), cancel]() mutable {
+      if (mac_list_.cancel != cancel) return;
+      mac_list_.cancel.reset();
+      for (MacListedVersion& version : list.versions) {
+        if (version.checked) continue;
+        for (const MacListedVersion& before : mac_list_.list.versions) {
+          if (before.upload != version.upload || !before.checked) continue;
+          if (before.verdict != update::MacRemoteVerdict::kGone) continue;
+          version.checked = true;
+          version.verdict = before.verdict;
+        }
+      }
+      mac_list_.list = std::move(list);
+      mac_list_.stage = mac_list_.list.ok ? Stage::kListed : Stage::kFailed;
+      Invalidate();
+    };
+  });
+  Invalidate();
+}
+
+void App::CheckMacVersionRow(const std::string& upload) {
+  if (mac_list_.checking) return;
+  const auto probe = options_.mac_archive_probe;
+  if (options_.test_mode && !probe) return;
+  mac_list_.checking = true;
+  if (!mac_list_.check_cancel) mac_list_.check_cancel = std::make_shared<std::atomic<bool>>(false);
+  const auto cancel = mac_list_.check_cancel;
+  const LauncherPaths paths = paths_;
+  RunInBackground([this, probe, paths, upload, cancel]() -> std::function<void()> {
+    const update::MacRemoteVerdict verdict = probe ? probe(upload) : CheckMacVersionArchive(paths, upload, cancel.get());
+    return [this, upload, verdict] {
+      mac_list_.checking = false;
+      for (MacListedVersion& version : mac_list_.list.versions) {
+        if (version.upload != upload) continue;
+        version.checked = true;
+        version.verdict = verdict;
+      }
+      Invalidate();
+    };
+  });
+}
+
+void App::InstallSelectedMacVersion() {
+  if (MacInstallRunning() || PackageWorkRunning() || cache_.clearing || runtime_.running) return;
+  if (!MacSupportAvailable()) return;
+  for (const MacListedVersion& version : mac_list_.list.versions) {
+    if (version.upload != mac_list_.selected) continue;
+    update::MacClientVersion wanted;
+    wanted.version = version.version;
+    wanted.upload = version.upload;
+    StartMacInstall(&wanted);
+    return;
+  }
 }
 
 void App::AppendMacInstallLog(const std::string& log) {
@@ -308,9 +444,15 @@ float App::BuildMacInstall(Ui& ui, float x, float y, float width) {
   } else {
     status = T(L"Check for a newer version of Roblox.");
   }
+  const bool newer_known = latest.ok && installed && latest.upload != config_.mac.upload;
+  const bool engine_stale = installed && MacEngineStale(config_);
+  const bool engine_alone = engine_stale && !newer_known;
+  if (engine_alone && !running && !failed && !mac_install_.checking) {
+    status = T(L"An update for the macOS client is ready.");
+  }
   const std::wstring title = installed ? TF(L"Installed Roblox {0}", Utf8ToWide(config_.mac.version))
                                        : std::wstring(T(L"Roblox isn’t installed"));
-  const bool offer_install = can_install && (!installed || newer || failed);
+  const bool offer_install = can_install && (!installed || newer || failed || engine_stale);
   const std::wstring& label = running ? T(L"Cancel")
                               : offer_install ? (installed ? T(L"Update now") : T(L"Download and install"))
                                               : T(L"Check now");
@@ -330,7 +472,14 @@ float App::BuildMacInstall(Ui& ui, float x, float y, float width) {
   } else if (offer_install) {
     if (ui.Button(L"mac.install.start", control, label, ButtonStyle::kStandard, !other_work, icon,
                   title + L". " + status)) {
-      Defer([this] { StartMacInstall(); });
+      Defer([this, engine_alone] {
+        mac_install_.engine_refresh_failed = false;
+        if (engine_alone) {
+          StartMacEngineRefresh();
+        } else {
+          StartMacInstall();
+        }
+      });
     }
   } else if (ui.Button(L"mac.install.check", control, label, ButtonStyle::kStandard,
                        can_install && !mac_install_.checking, icon, title + L". " + status)) {
@@ -355,6 +504,7 @@ float App::BuildMacInstall(Ui& ui, float x, float y, float width) {
                T(L"Press Play to start.")) +
         16.0f;
   }
+  if (can_install) y = BuildMacVersions(ui, x, y + 8.0f, width) + 16.0f;
   return y;
 }
 

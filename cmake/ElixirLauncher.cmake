@@ -28,6 +28,7 @@ add_library(elixir_launcher_core STATIC
   ${ELIXIR_LAUNCHER_DIR}/core/json.cc
   ${ELIXIR_LAUNCHER_DIR}/core/link_request.cc
   ${ELIXIR_LAUNCHER_DIR}/core/mac_client.cc
+  ${ELIXIR_LAUNCHER_DIR}/core/mac_versions.cc
   ${ELIXIR_LAUNCHER_DIR}/core/paths.cc
   ${ELIXIR_LAUNCHER_DIR}/core/mods.cc
   ${ELIXIR_LAUNCHER_DIR}/core/notices.cc
@@ -222,6 +223,7 @@ if(BUILD_TESTING)
     ${_elixir_launcher_tests}/instance_test.cc
     ${_elixir_launcher_tests}/link_request_test.cc
     ${_elixir_launcher_tests}/mac_client_test.cc
+    ${_elixir_launcher_tests}/mac_versions_test.cc
     ${_elixir_launcher_tests}/instances_test.cc
     ${_elixir_launcher_tests}/shared_settings_test.cc
     ${_elixir_launcher_tests}/i18n_test.cc

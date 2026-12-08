@@ -37,6 +37,7 @@
 #include "core/instances.h"
 #include "core/link_request.h"
 #include "core/mac_client.h"
+#include "core/mac_versions.h"
 #include "core/roblox_download.h"
 #include "core/roblox_links.h"
 #include "core/roblox_update.h"
@@ -132,6 +133,11 @@ struct AppOptions {
   std::function<MacInstallResult(const LauncherPaths&, const MacInstalled&, const MacProgressCallback&,
                                  const std::atomic<bool>*)>
       mac_install_runner;
+  std::function<MacInstallResult(const LauncherPaths&, const MacInstalled&, const update::MacClientVersion&,
+                                 const MacProgressCallback&, const std::atomic<bool>*)>
+      mac_install_version_runner;
+  std::function<MacVersionList()> mac_versions_probe;
+  std::function<update::MacRemoteVerdict(const std::string&)> mac_archive_probe;
   std::function<RobloxUpdateOutcome(const RobloxUpdateRequest&, const RobloxUpdateProgressCallback&,
                                     const std::atomic<bool>*)>
       roblox_update_runner;
@@ -598,16 +604,38 @@ class App final : public AccessibilityHost {
     bool checked_for_play = false;
     ULONGLONG checked_tick = 0;
     MacLatest latest;
+    bool chosen = false;
+    std::string newest_at_start;
+    bool engine_only = false;
+    bool engine_refresh_failed = false;
+  };
+  struct MacVersionListView {
+    enum class Stage { kIdle, kLoading, kListed, kFailed };
+    Stage stage = Stage::kIdle;
+    MacVersionList list;
+    std::string selected;
+    bool show_all = false;
+    bool asked = false;
+    bool checking = false;
+    std::shared_ptr<std::atomic<bool>> cancel;
+    std::shared_ptr<std::atomic<bool>> check_cancel;
   };
   bool MacUpdateBeforePlaying();
   MacInstallFlow mac_install_;
+  MacVersionListView mac_list_;
+  void LoadMacVersions();
+  void CheckMacVersionRow(const std::string& upload);
+  void InstallSelectedMacVersion();
+  std::string NewestMacUploadKnown() const;
+  float BuildMacVersions(Ui& ui, float x, float y, float width);
   bool RobloxReady() const;
   bool MacOffered() const;
   bool MacInstallRunning() const { return mac_install_.stage == MacInstallFlow::Stage::kRunning; }
   void ChoosePlatform(int index);
   std::wstring MacInstallStatus() const;
   void CheckMacVersion();
-  void StartMacInstall();
+  void StartMacInstall(const update::MacClientVersion* wanted = nullptr);
+  void StartMacEngineRefresh();
   void FinishMacInstall(const MacInstallResult& result);
   void AskRollBackMac();
   void RollBackMac();

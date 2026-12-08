@@ -11,6 +11,7 @@
 
 #include "core/config.h"
 #include "core/paths.h"
+#include "update/mac_deployment.h"
 
 namespace elixir::launcher {
 
@@ -49,6 +50,7 @@ std::wstring MacSystemFilePath(const MacPaths& paths, const MacFile& file);
 bool MacEngineInstalled(const MacPaths& paths, std::string_view engine);
 bool MacSystemFilesPresent(const MacPaths& paths);
 bool MacClientReady(const LauncherConfig& config, const LauncherPaths& paths);
+bool MacEngineStale(const LauncherConfig& config);
 
 std::wstring MacClientResourcesDirectory(const std::wstring& install_dir);
 bool RobloxIsInstalled(const LauncherConfig& config, const LauncherPaths& paths);
@@ -83,8 +85,11 @@ struct MacInstallResult {
   MacInstalled installed;
 };
 
+update::MacRemoteArchive InspectMacClientArchive(std::string_view upload, const std::atomic<bool>* cancel);
+
 MacInstallResult InstallMacClient(const LauncherPaths& paths, const MacInstalled& current,
-                                  const MacProgressCallback& progress, const std::atomic<bool>* cancel);
+                                  const MacProgressCallback& progress, const std::atomic<bool>* cancel,
+                                  const update::MacClientVersion* wanted = nullptr);
 
 struct MacUnpackResult {
   bool ok = false;

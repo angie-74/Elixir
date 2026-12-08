@@ -868,6 +868,110 @@ float App::BuildRobloxVersions(Ui& ui, float x, float y, float width) {
   return ui.EndCard(card, cy);
 }
 
+float App::BuildMacVersions(Ui& ui, float x, float y, float width) {
+  using Stage = MacVersionListView::Stage;
+  using Verdict = update::MacRemoteVerdict;
+  y = SectionTitle(ui, x, y, width, T(L"Roblox versions"));
+  const float cx = x + theme::kCardPadding;
+  const float cw = width - 2.0f * theme::kCardPadding;
+  const int card = ui.BeginCard(x, y, width);
+  float cy = y + 12.0f;
+  if (!mac_list_.asked && mac_list_.stage == Stage::kIdle) {
+    mac_list_.asked = true;
+    Defer([this] { LoadMacVersions(); });
+  }
+  const MacVersionList& list = mac_list_.list;
+  std::vector<const MacListedVersion*> rows;
+  for (const MacListedVersion& version : list.versions) {
+    if (version.checked && version.verdict == Verdict::kNotIntel) continue;
+    rows.push_back(&version);
+  }
+  const bool loading = mac_list_.stage == Stage::kLoading;
+  const bool installed = MacClientReady(config_, paths_);
+
+  std::wstring note;
+  if (loading && rows.empty()) {
+    note = T(L"Loading versions…");
+  } else if (mac_list_.stage == Stage::kFailed || (list.stale && !list.error.empty())) {
+    note = list.error.empty() ? T(L"Couldn’t get the list of versions.") : list.error;
+    const std::int64_t now = UnixNow();
+    if (list.retry_at > now) note = TF(L"{0} Try again at {1}.", note, FormatLocalClockTime(list.retry_at, now));
+  }
+  if (!note.empty()) {
+    const bool retry = !loading;
+    const float retry_width = retry ? ui.ButtonWidth(T(L"Retry"), glyph::kRefresh) : 0.0f;
+    const float note_width = cw - (retry ? retry_width + 16.0f : 0.0f);
+    const float note_height = ui.TextHeight(note, TextStyle::kSecondary, note_width);
+    const float row_height = std::max(note_height, retry ? theme::kButtonHeight : 0.0f);
+    const float top = cy + 6.0f;
+    ui.Text(cx, top + (row_height - note_height) / 2.0f, note_width, note, TextStyle::kSecondary, theme::kTextSecondary);
+    ui.Label(D2D1::RectF(cx, top, cx + note_width, top + row_height), note);
+    if (retry &&
+        ui.Button(L"mac.versions.retry", D2D1::RectF(cx + cw - retry_width, top, cx + cw, top + theme::kButtonHeight),
+                  T(L"Retry"), ButtonStyle::kStandard, true, glyph::kRefresh)) {
+      Defer([this] { LoadMacVersions(); });
+    }
+    cy = top + row_height + 8.0f;
+  }
+
+  if (!rows.empty()) {
+    constexpr int kVersionGroup = 9202;
+    constexpr std::size_t kShownAtFirst = 5;
+    const std::size_t shown = mac_list_.show_all ? rows.size() : std::min(rows.size(), kShownAtFirst);
+    const MacListedVersion* chosen = nullptr;
+    const MacListedVersion* unchecked = nullptr;
+    for (std::size_t i = 0; i < shown; ++i) {
+      const MacListedVersion& version = *rows[i];
+      if (!version.checked && unchecked == nullptr) unchecked = &version;
+      const bool is_installed = installed && config_.mac.upload == version.upload;
+      const bool gone = version.checked && version.verdict == Verdict::kGone;
+      const bool newest =
+          version.checked && version.verdict == Verdict::kIntel && version.upload == list.latest_upload;
+      const std::wstring& trailing =
+          is_installed ? T(L"Installed") : gone ? T(L"Unavailable") : newest ? T(L"Latest") : T(L"");
+      if (ui.ListItem(L"mac.versions.item." + std::to_wstring(i), D2D1::RectF(cx - 8.0f, cy, cx + cw + 8.0f, cy + 54.0f),
+                      version.upload == mac_list_.selected, L"Roblox " + Utf8ToWide(version.version),
+                      ReleaseDay(version.published_at), trailing, glyph::kPackage, kVersionGroup,
+                      IDR_ROBLOX_DOWNLOAD_PACKAGE_PNG)) {
+        mac_list_.selected = version.upload;
+      }
+      if (version.upload == mac_list_.selected) chosen = &version;
+      cy += 56.0f;
+    }
+    const bool can_check = !options_.test_mode || static_cast<bool>(options_.mac_archive_probe);
+    if (unchecked != nullptr && !mac_list_.checking && can_check) {
+      const std::string upload = unchecked->upload;
+      Defer([this, upload] { CheckMacVersionRow(upload); });
+    }
+    if (rows.size() > kShownAtFirst) {
+      if (ui.Link(L"mac.versions.more", cx, cy + 4.0f,
+                  mac_list_.show_all ? T(L"Show fewer") : TF(L"Show all {0} versions", rows.size()))) {
+        mac_list_.show_all = !mac_list_.show_all;
+        if (!mac_list_.show_all) {
+          bool still_shown = false;
+          for (std::size_t i = 0; i < std::min(rows.size(), kShownAtFirst); ++i) {
+            still_shown = still_shown || rows[i]->upload == mac_list_.selected;
+          }
+          if (!still_shown) mac_list_.selected.clear();
+        }
+      }
+      cy += 30.0f;
+    }
+    cy += 8.0f;
+    const bool chosen_installed = chosen != nullptr && installed && chosen->upload == config_.mac.upload;
+    const bool chosen_gone = chosen != nullptr && chosen->checked && chosen->verdict == Verdict::kGone;
+    const bool other_work = PackageWorkRunning() || cache_.clearing || runtime_.running || MacInstallRunning();
+    const float install_width = ui.ButtonWidth(T(L"Download and install"), glyph::kDownload);
+    if (ui.Button(L"mac.versions.install", D2D1::RectF(cx, cy, cx + install_width, cy + theme::kButtonHeight),
+                  T(L"Download and install"), ButtonStyle::kStandard,
+                  chosen != nullptr && !chosen_installed && !chosen_gone && !other_work, glyph::kDownload)) {
+      Defer([this] { InstallSelectedMacVersion(); });
+    }
+    cy += theme::kButtonHeight;
+  }
+  return ui.EndCard(card, cy);
+}
+
 float App::BuildRobloxUpdates(Ui& ui, float x, float y, float width) {
   y = SectionTitle(ui, x, y, width, T(L"Roblox updates"));
   const float cx = x + theme::kCardPadding;
