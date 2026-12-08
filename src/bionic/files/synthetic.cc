@@ -6,6 +6,7 @@
 #include <tlhelp32.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cstdarg>
 #include <cstdio>
 #include <cstring>
@@ -15,6 +16,7 @@
 #include "bionic/core/core.h"
 #include "bionic/files/files.h"
 #include "bionic/files/files_internal.h"
+#include "bionic/runtime.h"
 
 #pragma comment(lib, "advapi32.lib")
 
@@ -649,7 +651,78 @@ std::string DevicePathToGuest(const std::wstring& device_path, const std::vector
   return WideToUtf8(device_path);
 }
 
+constexpr ULONGLONG kMapsKeptMs = 30000;
+
+struct MapsKept {
+  std::mutex lock;
+  std::mutex building;
+  std::atomic<bool> keep{false};
+  std::uint64_t generation = 0;
+  ULONGLONG made_ms = 0;
+  std::string text;
+  std::atomic<std::uint64_t> built{0};
+  std::atomic<std::uint64_t> reused{0};
+  std::atomic<std::uint64_t> build_us{0};
+  std::atomic<std::uint64_t> longest_us{0};
+};
+
+MapsKept& KeptMaps() {
+  static MapsKept* kept = new MapsKept();
+  return *kept;
+}
+
+bool TakeKeptMaps(std::uint64_t generation, std::string* text) {
+  MapsKept& kept = KeptMaps();
+  std::lock_guard<std::mutex> guard(kept.lock);
+  if (kept.text.empty() || kept.generation != generation || GetTickCount64() - kept.made_ms >= kMapsKeptMs) return false;
+  *text = kept.text;
+  return true;
+}
+
+std::string BuildMaps();
+
+std::string TimedBuildMaps(MapsKept& kept) {
+  LARGE_INTEGER frequency;
+  LARGE_INTEGER from;
+  LARGE_INTEGER to;
+  QueryPerformanceFrequency(&frequency);
+  QueryPerformanceCounter(&from);
+  std::string text = BuildMaps();
+  QueryPerformanceCounter(&to);
+  const std::uint64_t took_us =
+      static_cast<std::uint64_t>((to.QuadPart - from.QuadPart) * 1000000 / std::max<LONGLONG>(frequency.QuadPart, 1));
+  kept.built.fetch_add(1, std::memory_order_relaxed);
+  kept.build_us.fetch_add(took_us, std::memory_order_relaxed);
+  if (took_us > kept.longest_us.load(std::memory_order_relaxed)) {
+    kept.longest_us.store(took_us, std::memory_order_relaxed);
+  }
+  return text;
+}
+
 std::string Maps() {
+  MapsKept& kept = KeptMaps();
+  if (!kept.keep.load(std::memory_order_relaxed)) return TimedBuildMaps(kept);
+  const std::uint64_t generation = GuestMapGeneration();
+  std::string text;
+  if (TakeKeptMaps(generation, &text)) {
+    kept.reused.fetch_add(1, std::memory_order_relaxed);
+    return text;
+  }
+  std::lock_guard<std::mutex> one_at_a_time(kept.building);
+  const std::uint64_t now = GuestMapGeneration();
+  if (TakeKeptMaps(now, &text)) {
+    kept.reused.fetch_add(1, std::memory_order_relaxed);
+    return text;
+  }
+  text = TimedBuildMaps(kept);
+  std::lock_guard<std::mutex> guard(kept.lock);
+  kept.generation = now;
+  kept.made_ms = GetTickCount64();
+  kept.text = text;
+  return text;
+}
+
+std::string BuildMaps() {
   std::vector<std::pair<std::wstring, std::wstring>> devices;
   wchar_t drives[512];
   const DWORD drives_length = GetLogicalDriveStringsW(511, drives);
@@ -996,16 +1069,34 @@ std::uint64_t SynthFsType(const std::string& guest) {
 void RegisterMappedSegment(const MappedSegment& segment) {
   if (segment.end <= segment.start) return;
   SegmentRegistry& registry = Segments();
-  std::lock_guard<std::mutex> guard(registry.lock);
-  registry.segments.push_back(segment);
+  {
+    std::lock_guard<std::mutex> guard(registry.lock);
+    registry.segments.push_back(segment);
+  }
+  NoteGuestMapChange();
 }
 
 void UnregisterMappedRange(std::uintptr_t start, std::uintptr_t end) {
   SegmentRegistry& registry = Segments();
-  std::lock_guard<std::mutex> guard(registry.lock);
-  registry.segments.erase(std::remove_if(registry.segments.begin(), registry.segments.end(),
-                                         [&](const MappedSegment& s) { return s.start < end && s.end > start; }),
-                          registry.segments.end());
+  {
+    std::lock_guard<std::mutex> guard(registry.lock);
+    registry.segments.erase(std::remove_if(registry.segments.begin(), registry.segments.end(),
+                                           [&](const MappedSegment& s) { return s.start < end && s.end > start; }),
+                            registry.segments.end());
+  }
+  NoteGuestMapChange();
+}
+
+void KeepProcMaps(bool keep) noexcept { KeptMaps().keep.store(keep, std::memory_order_relaxed); }
+
+MapsUse TakeMapsUse() noexcept {
+  MapsKept& kept = KeptMaps();
+  MapsUse use;
+  use.built = kept.built.exchange(0, std::memory_order_relaxed);
+  use.reused = kept.reused.exchange(0, std::memory_order_relaxed);
+  use.build_us = kept.build_us.exchange(0, std::memory_order_relaxed);
+  use.longest_us = kept.longest_us.exchange(0, std::memory_order_relaxed);
+  return use;
 }
 
 }

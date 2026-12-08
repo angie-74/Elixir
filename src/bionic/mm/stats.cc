@@ -5,6 +5,7 @@
 #include <string>
 
 #include "bionic/mm/mm_internal.h"
+#include "bionic/runtime.h"
 #include "bionic/wake_trace.h"
 
 namespace elixir::bionic::mm {
@@ -25,6 +26,7 @@ constexpr const char* kNames[] = {"mmap", "munmap", "mprotect", "madvise"};
 }
 
 void NoteMmCall(MmOp op, std::int64_t ns) noexcept {
+  if (op != MmOp::kMadvise) NoteGuestMapChange();
   OpCounters& counters = g_ops[static_cast<int>(op)];
   const std::uint64_t value = ns > 0 ? static_cast<std::uint64_t>(ns) : 0;
   counters.calls.fetch_add(1, std::memory_order_relaxed);

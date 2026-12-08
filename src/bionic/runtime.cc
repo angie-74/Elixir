@@ -259,12 +259,17 @@ DWORD WINAPI EndAfterGrace(void* code) {
 namespace {
 
 std::atomic<bool> g_exact_timed_waits{false};
+std::atomic<std::uint64_t> g_guest_map_generation{1};
 
 }
 
 void SetExactTimedWaits(bool exact) noexcept { g_exact_timed_waits.store(exact, std::memory_order_release); }
 
 bool ExactTimedWaits() noexcept { return g_exact_timed_waits.load(std::memory_order_acquire); }
+
+void NoteGuestMapChange() noexcept { g_guest_map_generation.fetch_add(1, std::memory_order_relaxed); }
+
+std::uint64_t GuestMapGeneration() noexcept { return g_guest_map_generation.load(std::memory_order_relaxed); }
 
 void HostFailFast(unsigned exit_code) noexcept {
   if ((GetErrorMode() & SEM_NOGPFAULTERRORBOX) != 0) TerminateProcess(GetCurrentProcess(), exit_code);

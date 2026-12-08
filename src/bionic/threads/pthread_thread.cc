@@ -42,6 +42,7 @@
 #include <string>
 
 #include "bionic/core/core.h"
+#include "bionic/runtime.h"
 #include "bionic/threads/thread_internal.h"
 #include "platform/windows/guest_tls.h"
 
@@ -234,6 +235,7 @@ DWORD WINAPI GuestThreadMain(void* parameter) {
   ULONG guarantee = kStackGuarantee;
   SetThreadStackGuarantee(&guarantee);
   RecordStackLimits(thread);
+  elixir::bionic::NoteGuestMapChange();
   __atomic_store_n(&thread->started, 1, __ATOMIC_RELEASE);
   FutexWake(&thread->started, true);
   FlsSetValue(g_exit_fls, thread);
@@ -245,6 +247,7 @@ DWORD WINAPI GuestThreadMain(void* parameter) {
   } else {
     result = thread->start_routine(thread->start_routine_arg);
   }
+  elixir::bionic::NoteGuestMapChange();
   FinishCurrentThread(thread, result);
   return 0;
 }

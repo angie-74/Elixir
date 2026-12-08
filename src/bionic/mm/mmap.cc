@@ -868,7 +868,7 @@ ELIXIR_BIONIC_FN(int, mprotect)(void* address, elixir::abi::g_size length, int p
 extern "C" ELIXIR_SYSV ELIXIR_ASM_CALLED void* elixir_bionic_mremap_v(void* old_address, elixir::abi::g_size old_size,
                                                     elixir::abi::g_size new_size, int flags,
                                                     elixir::abi::SysvVaList* rest) noexcept {
-  return mm::Guarded(mm::MapFailed(), [&] {
+  void* const moved = mm::Guarded(mm::MapFailed(), [&] {
     std::uintptr_t new_address = 0;
     if ((flags & (mm::kMREMAP_FIXED | mm::kMREMAP_DONTUNMAP)) != 0) {
       elixir::abi::SysvVaCursor cursor(rest);
@@ -876,6 +876,8 @@ extern "C" ELIXIR_SYSV ELIXIR_ASM_CALLED void* elixir_bionic_mremap_v(void* old_
     }
     return mm::DoMremap(reinterpret_cast<std::uintptr_t>(old_address), old_size, new_size, flags, new_address);
   });
+  elixir::bionic::NoteGuestMapChange();
+  return moved;
 }
 ELIXIR_SYSV_VARIADIC_THUNK(elixir_bionic_mremap, elixir_bionic_mremap_v, 4)
 

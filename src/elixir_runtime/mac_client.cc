@@ -21,8 +21,11 @@
 #include <vector>
 
 #include "bionic/core/core.h"
+#include "bionic/files/files.h"
 #include "bionic/net.h"
+#include "bionic/runtime.h"
 #include "elixir/core_api.h"
+#include "elixir_runtime/frame_times.h"
 #include "elixir_runtime/host_log.h"
 #include "elixir_runtime/mac_presence.h"
 #include "elixir_runtime/text.h"
@@ -81,9 +84,52 @@ void ScaleGames(float scale, float stretch, bool in_game) {
   DrawAtScale(wanted_scale, wanted_stretch);
 }
 
+constexpr std::int64_t kFrameStopUs = 25000;
+
+struct FramePace {
+  std::atomic<std::int64_t> last_us{0};
+  std::atomic<std::int64_t> longest_us{0};
+  std::atomic<std::uint32_t> stops{0};
+  FrameTimes times;
+};
+FramePace g_pace;
+
+std::int64_t NowMicroseconds() {
+  static const std::int64_t frequency = [] {
+    LARGE_INTEGER value{};
+    QueryPerformanceFrequency(&value);
+    return value.QuadPart > 0 ? value.QuadPart : 1;
+  }();
+  LARGE_INTEGER counter{};
+  QueryPerformanceCounter(&counter);
+  return counter.QuadPart / frequency * 1000000 + counter.QuadPart % frequency * 1000000 / frequency;
+}
+
+void NoteFramePace() {
+  const std::int64_t now = NowMicroseconds();
+  const std::int64_t last = g_pace.last_us.exchange(now, std::memory_order_relaxed);
+  if (last == 0) return;
+  const std::int64_t gap = now - last;
+  g_pace.times.Add(gap);
+  if (gap > g_pace.longest_us.load(std::memory_order_relaxed)) g_pace.longest_us.store(gap, std::memory_order_relaxed);
+  if (gap >= kFrameStopUs) g_pace.stops.fetch_add(1, std::memory_order_relaxed);
+}
+
+std::string TakeFramePace() {
+  const std::int64_t longest = g_pace.longest_us.exchange(0, std::memory_order_relaxed);
+  const std::uint32_t stops = g_pace.stops.exchange(0, std::memory_order_relaxed);
+  const std::string times = DescribeFrameTimes(g_pace.times.Take());
+  if (longest == 0) return {};
+  std::string text = "load: frames: the longest wait between two was " + std::to_string(longest / 1000) + " ms; " +
+                     std::to_string(stops) + " wait(s) of " + std::to_string(kFrameStopUs / 1000) + " ms or more";
+  if (!times.empty()) text += "; " + times;
+  return text;
+}
+
 void OnPresent(VkResult result) {
   PaceBackgroundFrame();
   if (result != VK_SUCCESS && result != VK_SUBOPTIMAL_KHR) return;
+  NoteFramePace();
   if (g_first_frame.exchange(true)) return;
   const ULONGLONG elapsed = GetTickCount64() - g_started_ms.load();
   Log("first frame presented " + std::to_string(elapsed) + " ms after the Mac engine was started");
@@ -356,6 +402,9 @@ void ReportGameLoadOnSchedule() {
         const std::map<DWORD, ThreadTimes> before = ReadThreadTimes();
         const std::uint64_t frames_before = vulkan::PresentedFrameCount();
         vulkan::CallTimesReport();
+        TakeFramePace();
+        bionic::files::TakeMapsUse();
+        bionic::MmStatisticsReport();
         const ULONGLONG started = GetTickCount64();
         bool whole = true;
         while (GetTickCount64() - started < kSpanMs) {
@@ -402,6 +451,15 @@ void ReportGameLoadOnSchedule() {
         Log(line);
         const std::string calls = vulkan::CallTimesReport();
         if (!calls.empty()) Log("load: " + calls);
+        const std::string pace = TakeFramePace();
+        if (!pace.empty()) Log(pace);
+        const bionic::files::MapsUse maps = bionic::files::TakeMapsUse();
+        const std::string mapping = bionic::MmStatisticsReport();
+        if (maps.built + maps.reused > 0 || !mapping.empty()) {
+          Log("load: memory map: read " + std::to_string(maps.built + maps.reused) + " time(s) by Roblox's side, built anew " +
+              std::to_string(maps.built) + " time(s) in " + std::to_string(maps.build_us / 1000) + " ms (the longest " +
+              std::to_string(maps.longest_us / 1000) + " ms)" + (mapping.empty() ? std::string() : "; " + mapping));
+        }
         ++reports;
       }
     }).detach();
@@ -601,6 +659,7 @@ int RunMacClient(const MacClientRequest& request, std::string* error) {
   host.stage = &Stage;
   host.note = &Note;
 
+  bionic::files::KeepProcMaps(true);
   Log("mac: Roblox's Mac client in " + NativeUtf8(request.app_dir) + ", engine " + NativeUtf8(request.engine) +
       ", home " + NativeUtf8(request.home));
   PresenceTap tap;

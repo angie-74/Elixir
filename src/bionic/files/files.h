@@ -59,6 +59,15 @@ struct MappedSegment {
 void RegisterMappedSegment(const MappedSegment& segment);
 void UnregisterMappedRange(std::uintptr_t start, std::uintptr_t end);
 
+struct MapsUse {
+  std::uint64_t built = 0;
+  std::uint64_t reused = 0;
+  std::uint64_t build_us = 0;
+  std::uint64_t longest_us = 0;
+};
+MapsUse TakeMapsUse() noexcept;
+void KeepProcMaps(bool keep) noexcept;
+
 void SetProcTrace(bool enabled) noexcept;
 
 }

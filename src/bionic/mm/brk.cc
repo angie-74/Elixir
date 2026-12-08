@@ -138,6 +138,7 @@ namespace guest = elixir::bionic::guest;
 using elixir::bionic::SetGuestErrno;
 
 ELIXIR_BIONIC_FN(int, brk)(void* end_data) noexcept {
+  elixir::bionic::NoteGuestMapChange();
   return mm::Guarded(-1, [&] {
     const auto requested = reinterpret_cast<std::uintptr_t>(end_data);
     mm::g_bionic_brk.store(mm::KernelBrk(requested));
@@ -161,6 +162,7 @@ ELIXIR_BIONIC_FN(void*, sbrk)(std::intptr_t increment) noexcept {
     }
     const std::uintptr_t desired = old_brk + static_cast<std::uintptr_t>(increment);
     mm::g_bionic_brk.store(mm::KernelBrk(desired));
+    elixir::bionic::NoteGuestMapChange();
     if (mm::g_bionic_brk.load() < desired) {
       SetGuestErrno(guest::kENOMEM);
       return reinterpret_cast<void*>(-1);
