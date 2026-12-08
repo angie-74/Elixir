@@ -26,8 +26,10 @@
 #include "bionic/runtime.h"
 #include "elixir/core_api.h"
 #include "elixir_runtime/frame_times.h"
+#include "elixir_runtime/graphics_share.h"
 #include "elixir_runtime/host_log.h"
 #include "elixir_runtime/mac_presence.h"
+#include "elixir_runtime/process_tuning.h"
 #include "elixir_runtime/text.h"
 #include "graphics/vulkan/guest_vulkan.h"
 #include "mac/engine_host.h"
@@ -126,10 +128,29 @@ std::string TakeFramePace() {
   return text;
 }
 
+constexpr ULONGLONG kFrontCheckMs = 200;
+std::atomic<ULONGLONG> g_front_checked_ms{0};
+std::atomic<bool> g_always_in_front{false};
+
+void FollowTheWindowInFront() {
+  const ULONGLONG now = GetTickCount64();
+  ULONGLONG checked = g_front_checked_ms.load(std::memory_order_relaxed);
+  const bool check = now - checked >= kFrontCheckMs &&
+                     g_front_checked_ms.compare_exchange_strong(checked, now, std::memory_order_relaxed);
+  if (check) {
+    SetWindowInFront(g_always_in_front.load(std::memory_order_relaxed) || !AnotherProgramIsInFront(!WindowInFront()));
+  }
+  FollowWindowInGamesClass();
+  if (!check) return;
+  const std::string note = TakeGamesClassNote();
+  if (!note.empty()) Log(note);
+}
+
 void OnPresent(VkResult result) {
   PaceBackgroundFrame();
   if (result != VK_SUCCESS && result != VK_SUBOPTIMAL_KHR) return;
   NoteFramePace();
+  FollowTheWindowInFront();
   if (g_first_frame.exchange(true)) return;
   const ULONGLONG elapsed = GetTickCount64() - g_started_ms.load();
   Log("first frame presented " + std::to_string(elapsed) + " ms after the Mac engine was started");
@@ -393,10 +414,15 @@ void ReportGameLoadOnSchedule() {
     std::thread([] {
       constexpr DWORD kSettleMs = 8000;
       constexpr ULONGLONG kSpanMs = 30000;
-      constexpr int kMostReports = 40;
       constexpr std::size_t kThreadsNamed = 6;
-      for (int reports = 0; reports < kMostReports;) {
+      GraphicsShareMeter graphics;
+      bool metered = false;
+      for (;;) {
         while (!g_in_game.load()) Sleep(1000);
+        if (!metered) {
+          graphics.Start();
+          metered = true;
+        }
         Sleep(kSettleMs);
         if (!g_in_game.load()) continue;
         const std::map<DWORD, ThreadTimes> before = ReadThreadTimes();
@@ -405,14 +431,19 @@ void ReportGameLoadOnSchedule() {
         TakeFramePace();
         bionic::files::TakeMapsUse();
         bionic::MmStatisticsReport();
+        graphics.TakeShares();
         const ULONGLONG started = GetTickCount64();
         bool whole = true;
+        unsigned looks = 0;
+        unsigned looks_in_front = 0;
         while (GetTickCount64() - started < kSpanMs) {
           Sleep(500);
           if (!g_in_game.load()) {
             whole = false;
             break;
           }
+          ++looks;
+          if (WindowInFront()) ++looks_in_front;
         }
         if (!whole) continue;
         const double span_ticks = static_cast<double>(GetTickCount64() - started) * 10000.0;
@@ -449,6 +480,13 @@ void ReportGameLoadOnSchedule() {
                   " " + percent(busy[i].all) + " (" + percent(busy[i].kernel) + " inside Windows)";
         }
         Log(line);
+        if (looks > 0) {
+          const unsigned span_s = static_cast<unsigned>(kSpanMs / 1000);
+          Log("load: window: in front for " + std::to_string((looks_in_front * span_s + looks / 2) / looks) + " of " +
+              std::to_string(span_s) + " s");
+        }
+        const std::string card = GraphicsShareReport(AverageGraphicsShare(graphics.TakeShares()));
+        if (!card.empty()) Log("load: " + card);
         const std::string calls = vulkan::CallTimesReport();
         if (!calls.empty()) Log("load: " + calls);
         const std::string pace = TakeFramePace();
@@ -460,7 +498,6 @@ void ReportGameLoadOnSchedule() {
               std::to_string(maps.built) + " time(s) in " + std::to_string(maps.build_us / 1000) + " ms (the longest " +
               std::to_string(maps.longest_us / 1000) + " ms)" + (mapping.empty() ? std::string() : "; " + mapping));
         }
-        ++reports;
       }
     }).detach();
   } catch (const std::system_error&) {
@@ -698,6 +735,9 @@ int RunMacClient(const MacClientRequest& request, std::string* error) {
     Log(DescribeBackgroundOptions(request.background));
     StartBackgroundWatch(request.background, &mac::SetProcessAudioMuted);
   }
+  wchar_t held_in_front[4] = {};
+  g_always_in_front.store(GetEnvironmentVariableW(L"ELIXIR_TEST_WINDOW_IN_FRONT", held_in_front, 4) == 1 &&
+                          held_in_front[0] == L'1');
   g_started_ms.store(GetTickCount64());
   vulkan::SetPresentHook(&OnPresent);
   g_at_end = request.at_end;
@@ -706,6 +746,7 @@ int RunMacClient(const MacClientRequest& request, std::string* error) {
   const int result = mac::RunEngineOnItsOwnThread(host, error);
   RunAtEnd();
   vulkan::SetPresentHook(nullptr);
+  SetWindowInFront(false);
   if (request.background.Any()) StopBackgroundWatch();
   reader.Stop();
   return result;

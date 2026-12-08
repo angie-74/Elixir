@@ -48,6 +48,13 @@ std::string Narrow(const std::wstring& text) {
 
 int Whole(double percent) { return static_cast<int>(std::lround(std::max(0.0, percent))); }
 
+void KeepTheLargest(std::vector<GraphicsProgramUse>* programs) {
+  std::sort(programs->begin(), programs->end(), [](const GraphicsProgramUse& a, const GraphicsProgramUse& b) {
+    return a.percent != b.percent ? a.percent > b.percent : a.name < b.name;
+  });
+  if (programs->size() > kGraphicsShareMostNames) programs->resize(kGraphicsShareMostNames);
+}
+
 std::map<std::uint32_t, std::string> RunningPrograms() {
   std::map<std::uint32_t, std::string> names;
   const HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
@@ -139,12 +146,32 @@ GraphicsShare SumGraphicsShare(const std::vector<GraphicsEngineUse>& uses, std::
   for (const auto& item : by_name) {
     if (item.second >= kGraphicsShareNamedFrom) share.largest.push_back(GraphicsProgramUse{item.first, item.second});
   }
-  std::sort(share.largest.begin(), share.largest.end(), [](const GraphicsProgramUse& a, const GraphicsProgramUse& b) {
-    return a.percent != b.percent ? a.percent > b.percent : a.name < b.name;
-  });
-  if (share.largest.size() > kGraphicsShareMostNames) share.largest.resize(kGraphicsShareMostNames);
+  KeepTheLargest(&share.largest);
   share.known = true;
   return share;
+}
+
+GraphicsShare AverageGraphicsShare(const std::vector<GraphicsShare>& shares) {
+  GraphicsShare average;
+  std::map<std::string, double> by_name;
+  double count = 0.0;
+  for (const GraphicsShare& share : shares) {
+    if (!share.known) continue;
+    count += 1.0;
+    average.own += share.own;
+    average.others += share.others;
+    for (const GraphicsProgramUse& program : share.largest) by_name[program.name] += program.percent;
+  }
+  if (count == 0.0) return average;
+  average.own /= count;
+  average.others /= count;
+  for (const auto& item : by_name) {
+    const double percent = item.second / count;
+    if (percent >= kGraphicsShareNamedFrom) average.largest.push_back(GraphicsProgramUse{item.first, percent});
+  }
+  KeepTheLargest(&average.largest);
+  average.known = true;
+  return average;
 }
 
 std::string GraphicsShareReport(const GraphicsShare& share) {
@@ -196,6 +223,13 @@ class GraphicsShareMeter::Impl {
     std::lock_guard<std::mutex> lock(mutex_);
     std::string taken;
     taken.swap(report_);
+    return taken;
+  }
+
+  std::vector<GraphicsShare> TakeShares() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    std::vector<GraphicsShare> taken;
+    taken.swap(shares_);
     return taken;
   }
 
@@ -253,6 +287,8 @@ class GraphicsShareMeter::Impl {
         if (report.empty()) continue;
         std::lock_guard<std::mutex> lock(mutex_);
         report_ = std::move(report);
+        if (shares_.size() >= kGraphicsSharesKept) shares_.erase(shares_.begin());
+        shares_.push_back(share);
         reports_.fetch_add(1);
       }
     }
@@ -265,6 +301,7 @@ class GraphicsShareMeter::Impl {
   unsigned interval_ms_ = 10000;
   std::mutex mutex_;
   std::string report_;
+  std::vector<GraphicsShare> shares_;
   std::atomic<std::uint64_t> reports_{0};
 };
 
@@ -274,6 +311,7 @@ GraphicsShareMeter::~GraphicsShareMeter() = default;
 void GraphicsShareMeter::Start(unsigned interval_ms) { impl_->Start(interval_ms); }
 void GraphicsShareMeter::Stop() { impl_->Stop(); }
 std::string GraphicsShareMeter::TakeReport() { return impl_->Take(); }
+std::vector<GraphicsShare> GraphicsShareMeter::TakeShares() { return impl_->TakeShares(); }
 std::uint64_t GraphicsShareMeter::reports() const { return impl_->reports(); }
 
 }
