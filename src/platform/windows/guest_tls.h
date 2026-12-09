@@ -111,6 +111,8 @@ std::uint64_t FsRestoreCount() noexcept;
 std::uint64_t StackChangeCount() noexcept;
 std::uint64_t DebuggerNotesOnOtherStacks() noexcept;
 std::uintptr_t FirstDebuggerNoteFrom() noexcept;
+void KeepStackFaultReportLast() noexcept;
+std::uint64_t FaultsNoHandlerCouldReach() noexcept;
 
 }
 

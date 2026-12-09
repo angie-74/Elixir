@@ -42,6 +42,7 @@ bool InstallExceptionTrace(const std::wstring& path);
 
 void ReportFatalException(const void* exception_pointers, const char* reason) noexcept;
 void ReportHandledException(const void* exception_pointers, const char* reason) noexcept;
+bool ReportExceptionFromAWriterThread(const void* exception_pointers, const char* reason) noexcept;
 
 }
 

@@ -24,7 +24,31 @@ namespace {
 std::mutex g_lock;
 CrashReporterOptions g_options;
 bool g_installed = false;
+std::atomic<bool> g_reports_wanted{false};
 LPTOP_LEVEL_EXCEPTION_FILTER g_previous_filter = nullptr;
+
+std::string ThreadLabel(HANDLE thread) {
+  using GetThreadDescriptionFn = HRESULT(WINAPI*)(HANDLE, PWSTR*);
+  static const auto get_description = reinterpret_cast<GetThreadDescriptionFn>(
+      reinterpret_cast<void*>(GetProcAddress(GetModuleHandleW(L"kernelbase.dll"), "GetThreadDescription")));
+  if (get_description == nullptr) return {};
+  PWSTR wide = nullptr;
+  if (FAILED(get_description(thread, &wide)) || wide == nullptr) return {};
+  char narrow[192] = {};
+  if (wide[0] != L'\0') WideCharToMultiByte(CP_UTF8, 0, wide, -1, narrow, sizeof(narrow) - 1, nullptr, nullptr);
+  LocalFree(wide);
+  return narrow[0] != '\0' ? std::string(" \"") + narrow + "\"" : std::string();
+}
+
+std::string ThreadLabelOf(DWORD thread_id) {
+  const HANDLE thread = OpenThread(THREAD_QUERY_LIMITED_INFORMATION, FALSE, thread_id);
+  if (thread == nullptr) return {};
+  std::string label = ThreadLabel(thread);
+  CloseHandle(thread);
+  return label;
+}
+
+std::string FormatReport(const EXCEPTION_POINTERS* pointers, DWORD thread_id);
 
 const char* ExceptionName(DWORD code) {
   switch (code) {
@@ -128,8 +152,9 @@ struct ReportTurn {
   }
 };
 
-void WriteReport(EXCEPTION_POINTERS* pointers, const std::string& reason, bool fatal) {
+void WriteReport(EXCEPTION_POINTERS* pointers, const std::string& reason, bool fatal, DWORD raised_on = 0) {
   const DWORD self = GetCurrentThreadId();
+  if (raised_on == 0) raised_on = self;
   DWORD writer = 0;
   for (int waited_ms = 0; !g_report_writer.compare_exchange_strong(writer, self); waited_ms += 10) {
     if (writer == self || waited_ms >= kReportTurnWaitMs) return;
@@ -148,7 +173,7 @@ void WriteReport(EXCEPTION_POINTERS* pointers, const std::string& reason, bool f
   }
   if (options.directory.empty()) options.directory = DefaultCrashDirectory();
   if (!EnsureDirectory(options.directory)) {
-    std::string report = FormatCrashReport(pointers);
+    std::string report = FormatReport(pointers, raised_on);
     if (!reason.empty()) report = "reason: " + reason + "\n" + report;
     std::fputs(report.c_str(), stderr);
     std::fflush(stderr);
@@ -156,7 +181,7 @@ void WriteReport(EXCEPTION_POINTERS* pointers, const std::string& reason, bool f
     return;
   }
   const std::wstring base = options.directory + L"\\crash-" + Timestamp();
-  std::string report = FormatCrashReport(pointers);
+  std::string report = FormatReport(pointers, raised_on);
   if (!reason.empty()) {
     const std::size_t first_line = report.find('\n');
     report.insert(first_line == std::string::npos ? report.size() : first_line + 1, "reason: " + reason + "\n");
@@ -172,7 +197,7 @@ void WriteReport(EXCEPTION_POINTERS* pointers, const std::string& reason, bool f
     HANDLE dump = CreateFileW((base + L".dmp").c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS,
                               FILE_ATTRIBUTE_NORMAL, nullptr);
     if (dump != INVALID_HANDLE_VALUE) {
-      MINIDUMP_EXCEPTION_INFORMATION exception{GetCurrentThreadId(), pointers, FALSE};
+      MINIDUMP_EXCEPTION_INFORMATION exception{raised_on, pointers, FALSE};
       const auto type = static_cast<MINIDUMP_TYPE>(MiniDumpWithThreadInfo | MiniDumpWithIndirectlyReferencedMemory |
                                                    MiniDumpWithUnloadedModules | MiniDumpWithProcessThreadData);
       MiniDumpWriteDump(GetCurrentProcess(), GetCurrentProcessId(), dump, type, &exception, nullptr, nullptr);
@@ -230,6 +255,33 @@ void OnInvalidParameter(const wchar_t*, const wchar_t*, const wchar_t*, unsigned
   ReportAndExit("CRT invalid parameter");
 }
 
+struct ReportRequest {
+  EXCEPTION_POINTERS* pointers;
+  const char* reason;
+  DWORD raised_on;
+};
+constexpr DWORD kWriterThreadWaitMs = 20000;
+
+DWORD WINAPI WriteRequestedReport(void* raw) {
+  const auto* request = static_cast<const ReportRequest*>(raw);
+  try {
+    WriteReport(request->pointers, request->reason != nullptr ? request->reason : "", false, request->raised_on);
+  } catch (...) {
+  }
+  return 0;
+}
+
+}
+
+bool ReportExceptionFromAWriterThread(const void* exception_pointers, const char* reason) noexcept {
+  if (!g_reports_wanted.load(std::memory_order_acquire)) return false;
+  ReportRequest request{static_cast<EXCEPTION_POINTERS*>(const_cast<void*>(exception_pointers)), reason,
+                        GetCurrentThreadId()};
+  const HANDLE writer = CreateThread(nullptr, 0, &WriteRequestedReport, &request, 0, nullptr);
+  if (writer == nullptr) return false;
+  WaitForSingleObject(writer, kWriterThreadWaitMs);
+  CloseHandle(writer);
+  return true;
 }
 
 void ReportFatalException(const void* exception_pointers, const char* reason) noexcept {
@@ -256,7 +308,12 @@ std::wstring DefaultCrashDirectory() {
 }
 
 std::string FormatCrashReport(const void* exception_pointers) {
-  const auto* pointers = static_cast<const EXCEPTION_POINTERS*>(exception_pointers);
+  return FormatReport(static_cast<const EXCEPTION_POINTERS*>(exception_pointers), GetCurrentThreadId());
+}
+
+namespace {
+
+std::string FormatReport(const EXCEPTION_POINTERS* pointers, DWORD thread_id) {
   const EXCEPTION_RECORD* record = pointers->ExceptionRecord;
   const CONTEXT* context = pointers->ContextRecord;
   Symbolizer symbolizer;
@@ -269,7 +326,7 @@ std::string FormatCrashReport(const void* exception_pointers) {
   std::string out;
   Append(out, "Elixir crash report\n");
   if (!version.empty()) Append(out, "version: %s\n", version.c_str());
-  Append(out, "process: %lu thread: %lu\n", GetCurrentProcessId(), GetCurrentThreadId());
+  Append(out, "process: %lu thread: %lu%s\n", GetCurrentProcessId(), thread_id, ThreadLabelOf(thread_id).c_str());
   Append(out, "exception: 0x%08lx %s at %p\n", record->ExceptionCode, ExceptionName(record->ExceptionCode),
          record->ExceptionAddress);
   if (record->ExceptionCode == EXCEPTION_ACCESS_VIOLATION && record->NumberParameters >= 2) {
@@ -341,6 +398,8 @@ std::string FormatCrashReport(const void* exception_pointers) {
   return out;
 }
 
+}
+
 std::string DescribeAddress(std::uintptr_t address) {
   Symbolizer symbolizer;
   {
@@ -386,23 +445,6 @@ std::string FormatThreadSnapshot(void* thread_handle, int most_entries) {
     ++found;
   }
   return out;
-}
-
-namespace {
-
-std::string ThreadLabel(HANDLE thread) {
-  using GetThreadDescriptionFn = HRESULT(WINAPI*)(HANDLE, PWSTR*);
-  static const auto get_description = reinterpret_cast<GetThreadDescriptionFn>(
-      reinterpret_cast<void*>(GetProcAddress(GetModuleHandleW(L"kernelbase.dll"), "GetThreadDescription")));
-  if (get_description == nullptr) return {};
-  PWSTR wide = nullptr;
-  if (FAILED(get_description(thread, &wide)) || wide == nullptr) return {};
-  char narrow[192] = {};
-  if (wide[0] != L'\0') WideCharToMultiByte(CP_UTF8, 0, wide, -1, narrow, sizeof(narrow) - 1, nullptr, nullptr);
-  LocalFree(wide);
-  return narrow[0] != '\0' ? std::string(" \"") + narrow + "\"" : std::string();
-}
-
 }
 
 std::string FormatProcessSnapshot(void* first_thread_handle) {
@@ -495,6 +537,7 @@ bool InstallCrashReporter(const CrashReporterOptions& options) {
     _set_invalid_parameter_handler(&OnInvalidParameter);
     g_installed = true;
   }
+  g_reports_wanted.store(true, std::memory_order_release);
   return true;
 }
 

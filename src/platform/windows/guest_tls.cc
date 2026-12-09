@@ -2,6 +2,7 @@
 // Licensed under the Apache License, Version 2.0
 #include "platform/windows/guest_tls.h"
 
+#include "platform/windows/crash_reporter.h"
 #include "platform/windows/raw_syscall_trap.h"
 
 #include <windows.h>
@@ -10,6 +11,7 @@
 #include <intrin.h>
 
 #include <algorithm>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
@@ -348,6 +350,56 @@ LONG CALLBACK StackLimitsContinueHandler(EXCEPTION_POINTERS* info) {
   return EXCEPTION_CONTINUE_SEARCH;
 }
 
+constexpr int kNoFaultReport = 0;
+constexpr int kFaultReportBeingWritten = 1;
+constexpr int kFaultReportWritten = 2;
+constexpr int kFaultReportWaitMs = 25000;
+std::atomic<int> g_stack_fault_report{kNoFaultReport};
+std::atomic<DWORD> g_stack_fault_thread{0};
+std::atomic<std::uint64_t> g_faults_without_a_handler{0};
+SRWLOCK g_last_handler_lock = SRWLOCK_INIT;
+PVOID g_last_handler = nullptr;
+
+LONG CALLBACK NoHandlerInReachHandler(EXCEPTION_POINTERS* info) {
+  const auto* block = reinterpret_cast<const NT_TIB*>(NtCurrentTeb());
+  const auto limit = reinterpret_cast<std::uintptr_t>(block->StackLimit);
+  const auto base = reinterpret_cast<std::uintptr_t>(block->StackBase);
+  const auto stack_pointer = static_cast<std::uintptr_t>(info->ContextRecord->Rsp);
+  if (stack_pointer >= limit && stack_pointer <= base) return EXCEPTION_CONTINUE_SEARCH;
+  g_faults_without_a_handler.fetch_add(1, std::memory_order_relaxed);
+  const DWORD self = GetCurrentThreadId();
+  int state = kNoFaultReport;
+  if (!g_stack_fault_report.compare_exchange_strong(state, kFaultReportBeingWritten, std::memory_order_acq_rel)) {
+    if (g_stack_fault_thread.load(std::memory_order_acquire) == self) return EXCEPTION_CONTINUE_SEARCH;
+    for (int waited_ms = 0; state == kFaultReportBeingWritten && waited_ms < kFaultReportWaitMs; waited_ms += 10) {
+      Sleep(10);
+      state = g_stack_fault_report.load(std::memory_order_acquire);
+    }
+    return EXCEPTION_CONTINUE_SEARCH;
+  }
+  g_stack_fault_thread.store(self, std::memory_order_release);
+  char reason[320];
+  std::snprintf(reason, sizeof(reason),
+                "raised with the stack pointer at %llx, outside the stack Windows knows for this thread (%llx to %llx). "
+                "Windows calls no further handler from there and ends the process with the exception's code",
+                static_cast<unsigned long long>(stack_pointer), static_cast<unsigned long long>(limit),
+                static_cast<unsigned long long>(base));
+  const bool written = ReportExceptionFromAWriterThread(info, reason);
+  g_stack_fault_report.store(written ? kFaultReportWritten : kNoFaultReport, std::memory_order_release);
+  return EXCEPTION_CONTINUE_SEARCH;
+}
+
+}
+
+void KeepStackFaultReportLast() noexcept {
+  AcquireSRWLockExclusive(&g_last_handler_lock);
+  if (g_last_handler != nullptr) RemoveVectoredExceptionHandler(g_last_handler);
+  g_last_handler = AddVectoredExceptionHandler(0, NoHandlerInReachHandler);
+  ReleaseSRWLockExclusive(&g_last_handler_lock);
+}
+
+std::uint64_t FaultsNoHandlerCouldReach() noexcept {
+  return g_faults_without_a_handler.load(std::memory_order_relaxed);
 }
 
 GuestThreadState* CreateGuestThreadState() {
@@ -436,6 +488,7 @@ bool InitializeGuestTls(std::size_t static_tls_capacity) {
   if (g_veh_handle == nullptr) return false;
   if (AddVectoredExceptionHandler(1, StackLimitsHandler) == nullptr) return false;
   if (AddVectoredContinueHandler(0, StackLimitsContinueHandler) == nullptr) return false;
+  KeepStackFaultReportLast();
   BuildResumeCode();
   g_available = true;
   return true;

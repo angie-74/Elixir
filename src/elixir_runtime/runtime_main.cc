@@ -610,6 +610,10 @@ int RunElixirRuntime(const std::vector<std::string>& arguments) {
             "of Roblox's own, the first from " + platform::DescribeAddress(platform::FirstDebuggerNoteFrom()) +
             "; they were let through");
       }
+      if (const std::uint64_t unreached = platform::FaultsNoHandlerCouldReach()) {
+        Log("stacks: " + std::to_string(unreached) + " exception(s) reached the end of Elixir's handlers on a stack " +
+            "Windows does not know and the process went on, so a handler of another program's took them");
+      }
       const ::elixir::platform::RawSyscallStats raw = ::elixir::platform::GetRawSyscallStats();
       std::string direct = ::elixir::bionic::RawSyscallSummary();
       if (raw.known_functions != 0 || !direct.empty()) {

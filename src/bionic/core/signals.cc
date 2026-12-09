@@ -1006,6 +1006,7 @@ void InstallFaultHandling() noexcept {
       }
     }
     AddVectoredExceptionHandler(0, SignalVectoredHandler);
+    platform::KeepStackFaultReportLast();
   });
 }
 
