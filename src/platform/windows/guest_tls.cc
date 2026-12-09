@@ -247,9 +247,69 @@ void ReturnToOwnStack() noexcept {
   block->StackLimit = reinterpret_cast<void*>(own.limit);
 }
 
-LONG CALLBACK StackLimitsHandler(EXCEPTION_POINTERS*) {
+constexpr DWORD kDebuggerLine = 0x40010006;
+constexpr DWORD kDebuggerWideLine = 0x4001000A;
+constexpr DWORD kDebuggerThreadName = 0x406D1388;
+
+struct CodeRange {
+  std::uintptr_t begin = 0;
+  std::uintptr_t end = 0;
+};
+CodeRange g_windows_core[3];
+std::atomic<std::uint64_t> g_debugger_notes{0};
+std::atomic<std::uintptr_t> g_debugger_note_from{0};
+
+void FindWindowsCore() noexcept {
+  const wchar_t* const names[] = {L"ntdll.dll", L"kernelbase.dll", L"kernel32.dll"};
+  for (int i = 0; i < 3; ++i) {
+    const auto base = reinterpret_cast<std::uintptr_t>(GetModuleHandleW(names[i]));
+    if (base == 0) continue;
+    const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
+    const auto* headers = reinterpret_cast<const IMAGE_NT_HEADERS*>(base + static_cast<std::uintptr_t>(dos->e_lfanew));
+    g_windows_core[i].begin = base;
+    g_windows_core[i].end = base + headers->OptionalHeader.SizeOfImage;
+  }
+}
+
+bool InWindowsCore(std::uintptr_t address) noexcept {
+  for (const CodeRange& range : g_windows_core) {
+    if (address >= range.begin && address < range.end) return true;
+  }
+  return false;
+}
+
+std::uintptr_t WhoAskedWindows(const CONTEXT& raised_at) noexcept {
+  CONTEXT context = raised_at;
+  for (int depth = 0; depth < 8; ++depth) {
+    const auto at = static_cast<std::uintptr_t>(context.Rip);
+    if (!InWindowsCore(at)) return at;
+    DWORD64 image = 0;
+    const PRUNTIME_FUNCTION function = RtlLookupFunctionEntry(context.Rip, &image, nullptr);
+    if (function == nullptr) return 0;
+    void* data = nullptr;
+    DWORD64 frame = 0;
+    RtlVirtualUnwind(UNW_FLAG_NHANDLER, image, context.Rip, function, &context, &data, &frame, nullptr);
+    if (context.Rip == 0) return 0;
+  }
+  return 0;
+}
+
+LONG CALLBACK StackLimitsHandler(EXCEPTION_POINTERS* info) {
   ReturnToOwnStack();
-  return EXCEPTION_CONTINUE_SEARCH;
+  const EXCEPTION_RECORD* record = info->ExceptionRecord;
+  const DWORD code = record->ExceptionCode;
+  if (code != kDebuggerLine && code != kDebuggerWideLine && code != kDebuggerThreadName) return EXCEPTION_CONTINUE_SEARCH;
+  if ((record->ExceptionFlags & EXCEPTION_NONCONTINUABLE) != 0) return EXCEPTION_CONTINUE_SEARCH;
+  const auto* block = reinterpret_cast<const NT_TIB*>(NtCurrentTeb());
+  const auto stack_pointer = static_cast<std::uintptr_t>(info->ContextRecord->Rsp);
+  if (stack_pointer >= reinterpret_cast<std::uintptr_t>(block->StackLimit) &&
+      stack_pointer <= reinterpret_cast<std::uintptr_t>(block->StackBase)) {
+    return EXCEPTION_CONTINUE_SEARCH;
+  }
+  if (g_debugger_notes.fetch_add(1, std::memory_order_relaxed) == 0) {
+    g_debugger_note_from.store(WhoAskedWindows(*info->ContextRecord), std::memory_order_relaxed);
+  }
+  return EXCEPTION_CONTINUE_EXECUTION;
 }
 
 LONG CALLBACK StackLimitsContinueHandler(EXCEPTION_POINTERS* info) {
@@ -371,6 +431,7 @@ bool InitializeGuestTls(std::size_t static_tls_capacity) {
   g_modules = new std::vector<ModuleSlot>(1);
   g_fls_index = FlsAlloc(OnFiberLocalStorageExit);
   if (g_fls_index == FLS_OUT_OF_INDEXES) return false;
+  FindWindowsCore();
   g_veh_handle = AddVectoredExceptionHandler(1, FsRestoreHandler);
   if (g_veh_handle == nullptr) return false;
   if (AddVectoredExceptionHandler(1, StackLimitsHandler) == nullptr) return false;
@@ -384,6 +445,8 @@ bool GuestTlsAvailable() noexcept { return g_available; }
 std::uintptr_t GuestStackGuard() noexcept { return g_stack_guard; }
 std::uint64_t FsRestoreCount() noexcept { return g_restores.load(std::memory_order_relaxed); }
 std::uint64_t StackChangeCount() noexcept { return g_stack_changes.load(std::memory_order_relaxed); }
+std::uint64_t DebuggerNotesOnOtherStacks() noexcept { return g_debugger_notes.load(std::memory_order_relaxed); }
+std::uintptr_t FirstDebuggerNoteFrom() noexcept { return g_debugger_note_from.load(std::memory_order_relaxed); }
 GuestThreadState* CurrentGuestThread() noexcept { return t_current; }
 
 __declspec(noinline) void CommitAdoptedThreadStack() noexcept {

@@ -605,6 +605,11 @@ int RunElixirRuntime(const std::vector<std::string>& arguments) {
         Log("stacks: Roblox ran code on stacks of its own; Windows was told " + std::to_string(stack_changes) +
             " time(s) which stack a thread was on before the thread went on after a fault");
       }
+      if (const std::uint64_t notes = platform::DebuggerNotesOnOtherStacks()) {
+        Log("stacks: " + std::to_string(notes) + " note(s) meant for a debugger were raised while code ran on a stack " +
+            "of Roblox's own, the first from " + platform::DescribeAddress(platform::FirstDebuggerNoteFrom()) +
+            "; they were let through");
+      }
       const ::elixir::platform::RawSyscallStats raw = ::elixir::platform::GetRawSyscallStats();
       std::string direct = ::elixir::bionic::RawSyscallSummary();
       if (raw.known_functions != 0 || !direct.empty()) {

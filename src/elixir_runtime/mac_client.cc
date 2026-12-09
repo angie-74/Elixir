@@ -37,6 +37,7 @@
 #include "mac/process_audio.h"
 #include "mac/sdl_bridge.h"
 #include "platform/windows/crash_reporter.h"
+#include "platform/windows/guest_tls.h"
 #include "runtime/mod_paths.h"
 
 namespace elixir::runtime {
@@ -417,6 +418,7 @@ void ReportGameLoadOnSchedule() {
       constexpr std::size_t kThreadsNamed = 6;
       GraphicsShareMeter graphics;
       bool metered = false;
+      std::uint64_t notes_said = 0;
       for (;;) {
         while (!g_in_game.load()) Sleep(1000);
         if (!metered) {
@@ -497,6 +499,13 @@ void ReportGameLoadOnSchedule() {
           Log("load: memory map: read " + std::to_string(maps.built + maps.reused) + " time(s) by Roblox's side, built anew " +
               std::to_string(maps.built) + " time(s) in " + std::to_string(maps.build_us / 1000) + " ms (the longest " +
               std::to_string(maps.longest_us / 1000) + " ms)" + (mapping.empty() ? std::string() : "; " + mapping));
+        }
+        const std::uint64_t notes = platform::DebuggerNotesOnOtherStacks();
+        if (notes != notes_said) {
+          notes_said = notes;
+          Log("stacks: " + std::to_string(notes) + " note(s) meant for a debugger were raised so far while code ran on " +
+              "a stack of Roblox's own, the first from " + platform::DescribeAddress(platform::FirstDebuggerNoteFrom()) +
+              "; they were let through");
         }
       }
     }).detach();
