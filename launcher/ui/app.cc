@@ -360,6 +360,11 @@ void App::ChooseLaunchAction(LaunchMenuAction action) {
     BringToFront();
     return;
   }
+  if (action == LaunchMenuAction::kActivity) {
+    Navigate(Page::kActivity);
+    BringToFront();
+    return;
+  }
   if (account_picker_.open()) {
     if (account_picker_.OpenForMs() >= static_cast<double>(GetDoubleClickTime())) account_picker_.Close();
     return;

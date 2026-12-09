@@ -12,9 +12,10 @@
 
 namespace elixir::launcher::ui {
 
-enum class LaunchMenuAction { kLaunch, kConfigure, kClose };
+enum class LaunchMenuAction { kLaunch, kActivity, kConfigure, kClose };
 inline constexpr int kLaunchMenuPlayId = 1001;
 inline constexpr int kLaunchMenuConfigureId = 1002;
+inline constexpr int kLaunchMenuActivityId = 1003;
 
 class LaunchMenu {
  public:

@@ -18,7 +18,11 @@ namespace {
 constexpr int kTitleId = 1010;
 constexpr int kVersionId = 1011;
 constexpr int kClientWidth = 486;
-constexpr int kClientHeight = 150;
+constexpr int kClientHeight = 206;
+constexpr int kStackedClientHeight = 260;
+constexpr int kRowHeight = 48;
+constexpr int kRowStep = 56;
+constexpr int kRowsHeight = kRowStep * 2 + kRowHeight;
 constexpr int kStackThreshold = 370;
 constexpr DWORD kWindowStyle = WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_CLIPCHILDREN;
 constexpr DWORD kExStyle = WS_EX_APPWINDOW;
@@ -82,8 +86,8 @@ bool LaunchMenu::Create(std::function<void(LaunchMenuAction)> on_action, int sho
   dialog.header.cy = 80;
   if (!CreateDialogIndirectParamW(GetModuleHandleW(nullptr), &dialog.header, nullptr, DialogProc,
                                   reinterpret_cast<LPARAM>(this))) return false;
-  if (!GetDlgItem(hwnd_, kTitleId) || !GetDlgItem(hwnd_, kVersionId) ||
-      !GetDlgItem(hwnd_, kLaunchMenuPlayId) || !GetDlgItem(hwnd_, kLaunchMenuConfigureId)) {
+  if (!GetDlgItem(hwnd_, kTitleId) || !GetDlgItem(hwnd_, kVersionId) || !GetDlgItem(hwnd_, kLaunchMenuPlayId) ||
+      !GetDlgItem(hwnd_, kLaunchMenuActivityId) || !GetDlgItem(hwnd_, kLaunchMenuConfigureId)) {
     DestroyWindow(hwnd_);
     return false;
   }
@@ -101,7 +105,7 @@ bool LaunchMenu::Create(std::function<void(LaunchMenuAction)> on_action, int sho
   SetDpi(GetDpiForWindow(hwnd_));
   const int work_width = work.right - work.left;
   const int work_height = work.bottom - work.top;
-  const int client_height = work_width < Px(kStackThreshold + 16, dpi_) ? 204 : kClientHeight;
+  const int client_height = work_width < Px(kStackThreshold + 16, dpi_) ? kStackedClientHeight : kClientHeight;
   RECT frame{0, 0, Px(kClientWidth, dpi_), Px(client_height, dpi_)};
   AdjustWindowRectExForDpi(&frame, kWindowStyle, FALSE, kExStyle, dpi_);
   const int width = std::min(work_width, static_cast<int>(frame.right - frame.left));
@@ -145,6 +149,7 @@ INT_PTR LaunchMenu::OnMessage(UINT message, WPARAM wparam, LPARAM lparam) {
       child(kTitleId, L"STATIC", L"Elixir", SS_LEFT | SS_NOPREFIX);
       child(kVersionId, L"STATIC", TF(L"Version {0}", L"" ELIXIR_VERSION).c_str(), SS_LEFTNOWORDWRAP | SS_NOPREFIX);
       child(kLaunchMenuPlayId, L"BUTTON", T(L"Launch Roblox").c_str(), WS_TABSTOP | WS_GROUP | BS_DEFPUSHBUTTON);
+      child(kLaunchMenuActivityId, L"BUTTON", T(L"Activity").c_str(), WS_TABSTOP | BS_PUSHBUTTON);
       child(kLaunchMenuConfigureId, L"BUTTON", T(L"Configure settings").c_str(), WS_TABSTOP | BS_PUSHBUTTON);
       SendMessageW(hwnd_, DM_SETDEFID, kLaunchMenuPlayId, 0);
       SetAppearance();
@@ -183,7 +188,8 @@ INT_PTR LaunchMenu::OnMessage(UINT message, WPARAM wparam, LPARAM lparam) {
     case WM_NOTIFY: {
       const auto* header = reinterpret_cast<NMHDR*>(lparam);
       if (!high_contrast_ && header->code == NM_CUSTOMDRAW &&
-          (header->idFrom == kLaunchMenuPlayId || header->idFrom == kLaunchMenuConfigureId)) {
+          (header->idFrom == kLaunchMenuPlayId || header->idFrom == kLaunchMenuActivityId ||
+           header->idFrom == kLaunchMenuConfigureId)) {
         const auto& draw = *reinterpret_cast<const NMCUSTOMDRAW*>(lparam);
         if (draw.dwDrawStage == CDDS_PREPAINT && PrepareIcons()) {
           DrawAction(draw);
@@ -199,6 +205,7 @@ INT_PTR LaunchMenu::OnMessage(UINT message, WPARAM wparam, LPARAM lparam) {
       const int id = LOWORD(wparam);
       if (message == WM_CLOSE || id == IDCANCEL) action = LaunchMenuAction::kClose;
       else if (id == kLaunchMenuPlayId && HIWORD(wparam) == BN_CLICKED) action = LaunchMenuAction::kLaunch;
+      else if (id == kLaunchMenuActivityId && HIWORD(wparam) == BN_CLICKED) action = LaunchMenuAction::kActivity;
       else if (id == kLaunchMenuConfigureId && HIWORD(wparam) == BN_CLICKED) action = LaunchMenuAction::kConfigure;
       else return FALSE;
       auto callback = on_action_;
@@ -226,7 +233,7 @@ void LaunchMenu::SetDpi(UINT dpi) {
   SetFont(button_font_, 14, FW_NORMAL, dpi_, L"Segoe UI");
   SendDlgItemMessageW(hwnd_, kTitleId, WM_SETFONT, reinterpret_cast<WPARAM>(title_font_), TRUE);
   SendDlgItemMessageW(hwnd_, kVersionId, WM_SETFONT, reinterpret_cast<WPARAM>(version_font_), TRUE);
-  for (int id : {kLaunchMenuPlayId, kLaunchMenuConfigureId}) {
+  for (int id : {kLaunchMenuPlayId, kLaunchMenuActivityId, kLaunchMenuConfigureId}) {
     SendDlgItemMessageW(hwnd_, id, WM_SETFONT, reinterpret_cast<WPARAM>(button_font_), TRUE);
   }
   SetIcon(brand_icon_, Px(60, dpi_));
@@ -253,10 +260,11 @@ void LaunchMenu::Layout() {
   move(kTitleId, brand_left + 72, brand_top + 5, 92, 33);
   move(kVersionId, brand_left + 73, brand_top + 39, 106, 20);
   const int left = stacked ? 16 : width * 44 / 100;
-  const int row_top = stacked ? 82 : (height - 104) / 2;
+  const int row_top = stacked ? 82 : (height - kRowsHeight) / 2;
   const int row_width = std::max(0, width - left - 16);
-  move(kLaunchMenuPlayId, left, row_top, row_width, 48);
-  move(kLaunchMenuConfigureId, left, row_top + 56, row_width, 48);
+  move(kLaunchMenuPlayId, left, row_top, row_width, kRowHeight);
+  move(kLaunchMenuActivityId, left, row_top + kRowStep, row_width, kRowHeight);
+  move(kLaunchMenuConfigureId, left, row_top + kRowStep * 2, row_width, kRowHeight);
   InvalidateRect(hwnd_, nullptr, TRUE);
 }
 
