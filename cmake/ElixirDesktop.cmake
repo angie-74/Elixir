@@ -29,8 +29,9 @@ add_custom_command(
   COMMAND "${CMAKE_COMMAND}" -E copy_if_different ${_desktop_config} "${_client}"
   COMMAND "${CMAKE_COMMAND}" -E copy_directory "${_desktop}/src" "${_client}/src"
   COMMAND "${CMAKE_COMMAND}" -E copy_directory "${_desktop}/public" "${_client}/public"
+  COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${ELIXIR_BRANDING_DIR}/elixir-icon-256.png" "${_client}/public/elixir.png"
   COMMAND "${CMAKE_COMMAND}" -E chdir "${_client}" "${ELIXIR_NODE}" "${ELIXIR_NPM_CLI}" run build
-  DEPENDS "${_npm_stamp}" ${_desktop_config} ${_desktop_web}
+  DEPENDS "${_npm_stamp}" ${_desktop_config} ${_desktop_web} "${ELIXIR_BRANDING_DIR}/elixir-icon-256.png"
   VERBATIM)
 
 set(_tauri "${_desktop}/src-tauri")

@@ -194,7 +194,7 @@ button.pill:hover {background-color:rgb(33 33 39 / .66); color:white; box-shadow
 .description p {margin-top:5px; font-size:13px; gap:7px; white-space:nowrap; overflow:hidden}
 .description h2, .description h3 {white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
 .stage.no-game {min-height:68%; padding-bottom:6vh}
-.empty-art {height:100%; overflow:hidden; background:radial-gradient(ellipse at 73% 57%,#9885c7 0,#544c85 29%,#2b2643 49%,#11101c 86%)}
+.empty-art {height:100%; overflow:hidden; background:radial-gradient(ellipse at 73% 57%,#a8a8a8 0,#595959 29%,#303030 49%,#101010 86%)}
 .empty-art img {position:absolute; width:min(44vw,65vh); top:54%; left:73%; transform:translate(-50%,-50%) rotate(8deg); filter:drop-shadow(24px 40px 40px #0008); opacity:.8}
 .subpage {height:100%; display:flex; flex-direction:column; padding:0 var(--panel-pad); animation:enter .22s var(--ease)}
 .page-head {gap:10px; min-height:80px; padding-right:48px}

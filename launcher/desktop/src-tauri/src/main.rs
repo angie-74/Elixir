@@ -201,7 +201,10 @@ fn main() -> ExitCode {
     let result = tauri::Builder::default()
         .manage(bridge)
         .setup(move |app| {
+            let icon = image::load_from_memory(include_bytes!("../../dist/elixir.png"))?.into_rgba8();
+            let (width, height) = icon.dimensions();
             let window = WebviewWindowBuilder::from_config(app, &app.config().app.windows[0])?
+                .icon(tauri::image::Image::new_owned(icon.into_raw(), width, height))?
                 .on_navigation(|url| {
                     matches!(
                         (url.scheme(), url.host_str()),
