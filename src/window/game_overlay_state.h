@@ -7,6 +7,7 @@
 
 #include "graphics/shader_names.h"
 #include "window/crosshair_style.h"
+#include "window/hud_settings.h"
 
 namespace elixir {
 
@@ -16,6 +17,7 @@ struct GameOverlayState {
   bool reflect_everything = false;
   bool animations = true;
   CrosshairStyle crosshair;
+  HudSettings hud;
   std::string sky;
   std::array<bool, kShaderCount> checked{};
   ShaderStrengths strength = [] {

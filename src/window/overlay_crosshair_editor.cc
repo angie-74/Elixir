@@ -153,28 +153,20 @@ void Canvas::Line(float x, float y, float right, float bottom, UINT32 color, flo
 }
 
 void Canvas::Card(Box box, float radius) {
-  for (int i = 6; i > 0; --i) {
-    const float blur = 2.8f * i;
-    const float offset = 2 + blur * .5f;
-    Fill({box.left - blur, box.top + offset - blur, box.right + blur, box.bottom + offset + blur},
-         radius + blur, 0, .046f);
-  }
-  Fill(box, radius, CardColor, radius >= 26 ? .61f : .74f);
-  Outline(box, radius);
-  target->PushAxisAlignedClip({box.left, box.top - 1, box.right, box.top + radius}, D2D1_ANTIALIAS_MODE_ALIASED);
-  Outline(box, radius, .075f);
-  target->PopAxisAlignedClip();
+  Fill({box.left - 5, box.top, box.right + 5, box.bottom + 10}, radius + 5, 0, .026f);
+  Fill({box.left - 2, box.top, box.right + 2, box.bottom + 4}, radius + 2, 0, .043f);
+  Fill(box, radius, CardColor, .66f);
+  Outline(box, radius, .12f);
 }
 
 void Canvas::Pill(Box box, float radius) {
-  Fill(box, radius, 0, .25f);
-  Outline(box, radius, .105f);
+  Fill(box, radius, 0, .17f);
+  Outline(box, radius, .065f);
 }
 
 void Canvas::Chip(Box box, float radius) {
-  Fill({box.left - 1, box.top + 1, box.right + 1, box.bottom + 2}, radius + 1, 0, .18f);
-  Fill(box, radius, 0xffffff, .90f);
-  Outline(box, radius, .38f);
+  Fill({box.left, box.top + 1, box.right, box.bottom + 1}, radius, 0, .09f);
+  Fill(box, radius, White, .94f);
 }
 
 void Canvas::Mark(float x, float y, float progress, UINT32 color) {
@@ -210,10 +202,9 @@ void Canvas::Slider(float x, float y, float width, float value, float active, fl
   const float radius = (8.f + active) * (1 + hover * .06f - press * .12f);
   const auto track = Bounds(x, y - 3, width, 6);
   Fill(track, 3, White, .14f);
-  Outline(track, 3, .036f);
   if (thumb > x) Fill(Bounds(x, y - 3, thumb - x, 6), 3, 0xf2f2f5, .28f + .72f * active);
   if (hover > 0) Dot(thumb, y, radius + 5, White, .08f * hover);
-  Dot(thumb, y + 1.5f, radius + 1, 0, .28f);
+  Dot(thumb, y + 1, radius + .5f, 0, .17f);
   Dot(thumb, y, radius, 0xd4d4dc, .68f + .32f * active);
   Dot(thumb, y - .6f, radius - .55f, 0xfafafb, .07f + .91f * active);
 }

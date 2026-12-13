@@ -20,6 +20,8 @@ add_library(elixir_vulkan STATIC
   "${ELIXIR_VULKAN_SRC}/post_chain.cc"
   "${ELIXIR_VULKAN_SRC}/sky_maps.cc"
   "${ELIXIR_VULKAN_SRC}/sky_shaders.cc"
+  "${ELIXIR_VULKAN_SRC}/overlay_blur.cc"
+  "${ELIXIR_VULKAN_SRC}/overlay_blur_pass.cc"
   "${ELIXIR_VULKAN_SRC}/window_size_pass.cc"
 )
 elixir_target(elixir_vulkan)

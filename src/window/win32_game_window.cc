@@ -682,6 +682,7 @@ void GameWindow::Destroy() {
     overlay_ping_.SetOpen(false);
     overlay_sampling_ = false;
     crosshair_hud_.Close();
+    metrics_hud_.Close();
     overlay_->Close();
     overlay_.reset();
     overlay_preview_ = {};
@@ -1089,7 +1090,7 @@ mwindow::WindowSurfaceSnapshot GameWindow::SurfaceSnapshot() const {
 }
 
 void GameWindow::EnableOverlay(GameOverlayState initial, GameOverlay::Callback preview,
-                               GameOverlay::Callback save, std::uint64_t (*frames)()) {
+                               GameOverlay::Callback save, std::uint64_t (*frames)(), GameOverlay::Blur blur) {
   if (!IsOverlayShortcut(initial.hotkey, initial.modifiers)) {
     initial.hotkey = VK_F2;
     initial.modifiers = 0;
@@ -1098,21 +1099,32 @@ void GameWindow::EnableOverlay(GameOverlayState initial, GameOverlay::Callback p
   overlay_preview_ = std::move(preview);
   overlay_save_ = std::move(save);
   overlay_frames_ = frames;
-  overlay_ = std::make_unique<GameOverlay>();
+  overlay_at_ = MonotonicNs();
+  overlay_before_ = frames ? frames() : 0;
+  overlay_ = std::make_unique<GameOverlay>(blur);
 }
 
 bool GameWindow::OverlayKey(UINT message, WPARAM key, LPARAM bits) {
   if (!overlay_ || (message != WM_KEYDOWN && message != WM_SYSKEYDOWN) ||
-      key != overlay_state_.hotkey || overlay_->IsOpen()) return false;
+      (key != overlay_state_.hotkey && key != 'H') || overlay_->IsOpen()) return false;
   const auto down = [](int vk) { return (GetKeyState(vk) & 0x8000) != 0; };
   const UINT mods = (down(VK_SHIFT) ? MOD_SHIFT : 0) | (down(VK_CONTROL) ? MOD_CONTROL : 0) |
                     (down(VK_MENU) ? MOD_ALT : 0);
-  if (mods != overlay_state_.modifiers || down(VK_LWIN) || down(VK_RWIN)) return false;
+  if (down(VK_LWIN) || down(VK_RWIN)) return false;
+  if (key != overlay_state_.hotkey || mods != overlay_state_.modifiers) {
+    if (!IsHudShortcut(static_cast<UINT>(key), mods) || !overlay_state_.hud.Any()) return false;
+    if ((bits & (1LL << 30)) == 0) {
+      overlay_state_.hud.visible = !overlay_state_.hud.visible;
+      if (!overlay_state_.hud.visible) metrics_hud_.Close();
+      metrics_at_ = 0;
+      if (overlay_save_) overlay_save_(overlay_state_);
+    }
+    return true;
+  }
   if ((bits & (1LL << 30)) != 0) return true;
-  overlay_at_ = MonotonicNs();
-  overlay_before_ = overlay_frames_ ? overlay_frames_() : 0;
-  overlay_fps_ = 0;
   crosshair_hud_.Close();
+  metrics_hud_.Close();
+  metrics_at_ = 0;
   const bool held_focus = focused_;
   if (held_focus) OnFocus(false);
   const auto apply = [this](const GameOverlayState& next) {
@@ -1120,7 +1132,7 @@ bool GameWindow::OverlayKey(UINT message, WPARAM key, LPARAM bits) {
         next.sky_light != overlay_state_.sky_light || next.checked != overlay_state_.checked ||
         next.strength != overlay_state_.strength || next.reflect_everything != overlay_state_.reflect_everything;
     if (!edited && next.hotkey == overlay_state_.hotkey && next.modifiers == overlay_state_.modifiers &&
-        next.crosshair == overlay_state_.crosshair) return;
+        next.crosshair == overlay_state_.crosshair && next.hud == overlay_state_.hud) return;
     overlay_state_ = next;
     if (edited && overlay_preview_) overlay_preview_(next);
     overlay_write_at_ = MonotonicNs() + 300000000;
@@ -1137,29 +1149,43 @@ bool GameWindow::OverlayKey(UINT message, WPARAM key, LPARAM bits) {
 void GameWindow::TickOverlay() {
   if (!overlay_) return;
   const bool open = overlay_->IsOpen();
-  const bool sample = open && !options_.offscreen && IsWindowVisible(overlay_->hwnd()) && !IsIconic(hwnd_);
-  if (sample != overlay_sampling_) {
-    overlay_sampling_ = sample;
-    overlay_ping_.SetOpen(sample);
+  const auto& hud = overlay_state_.hud;
+  const auto now = pump_started_ns_;
+  double rate = -1;
+  if (overlay_frames_ && now - overlay_at_ >= OverlayFrameHistory::interval_ms * 1000000ULL) {
+    const auto frames = overlay_frames_();
+    if (frames > 0 && frames >= overlay_before_ && !IsIconic(hwnd_) && IsWindowVisible(hwnd_)) {
+      rate = static_cast<double>(frames - overlay_before_) * 1.0e9 / static_cast<double>(now - overlay_at_);
+    }
+    overlay_at_ = now;
+    overlay_before_ = frames;
+    if (open && overlay_region_) overlay_->SetRegion(overlay_region_());
+  }
+  const bool pinned_ping = hud.visible && hud.enabled[static_cast<int>(HudMetric::Ping)];
+  const bool refresh_hud = !open && !options_.offscreen && hud.visible && hud.Any() && now >= metrics_at_;
+  if (open || refresh_hud || (overlay_sampling_ && !pinned_ping)) {
+    const bool sample = !options_.offscreen && !IsIconic(hwnd_) &&
+        (open ? IsWindowVisible(overlay_->hwnd())
+              : pinned_ping && IsWindowVisible(hwnd_) && GetForegroundWindow() == hwnd_);
+    if (sample != overlay_sampling_) {
+      overlay_sampling_ = sample;
+      overlay_ping_.SetOpen(sample);
+    }
   }
   if (!open) {
+    if (rate >= 0) overlay_->Tick(rate);
     if (overlay_state_.crosshair.enabled && !options_.offscreen) crosshair_hud_.Update(hwnd_, overlay_state_.crosshair);
+    if (refresh_hud) {
+      metrics_at_ = now + 33000000;
+      metrics_hud_.Update(hwnd_, hud, overlay_->History(), overlay_sampling_ ? overlay_ping_.Milliseconds() : -1);
+    }
     return;
   }
-  const auto now = MonotonicNs();
   if (overlay_write_at_ && now >= overlay_write_at_) {
     if (overlay_save_) overlay_save_(overlay_state_);
     overlay_write_at_ = 0;
   }
-  if (overlay_frames_ && now - overlay_at_ >= 500000000) {
-    if (overlay_region_) overlay_->SetRegion(overlay_region_());
-    const auto frames = overlay_frames_();
-    overlay_fps_ = frames >= overlay_before_
-        ? static_cast<double>(frames - overlay_before_) * 1.0e9 / static_cast<double>(now - overlay_at_) : 0;
-    overlay_at_ = now;
-    overlay_before_ = frames;
-  }
-  overlay_->Tick(overlay_fps_, sample ? overlay_ping_.Milliseconds() : -1);
+  overlay_->Tick(rate, overlay_sampling_ ? overlay_ping_.Milliseconds() : -1);
 }
 
 bool GameWindow::Pump() {

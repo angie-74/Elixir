@@ -8,14 +8,16 @@
 #include <string>
 
 #include "window/game_overlay_state.h"
+#include "window/overlay_frame_history.h"
 
 namespace elixir {
 
 class GameOverlay final {
  public:
   using Callback = std::function<void(const GameOverlayState&)>;
+  using Blur = void (*)(float);
 
-  GameOverlay();
+  explicit GameOverlay(Blur blur = nullptr);
   ~GameOverlay();
   GameOverlay(const GameOverlay&) = delete;
   GameOverlay& operator=(const GameOverlay&) = delete;
@@ -25,11 +27,14 @@ class GameOverlay final {
   bool IsOpen() const;
   bool CapturingKey() const;
   void SetRegion(const std::wstring& value);
-  void Tick(double fps = 0.0, double ping_ms = -1.0);
+  void Tick(double fps = -1.0, double ping_ms = -1.0);
+  const OverlayFrameHistory& History() const { return history_; }
   HWND hwnd() const;
 
  private:
   struct Impl;
+  Blur blur_ = nullptr;
+  OverlayFrameHistory history_;
   std::unique_ptr<Impl> impl_;
 };
 

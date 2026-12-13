@@ -33,7 +33,8 @@ The launcher hides when the first game frame appears and returns when you exit. 
 
 - Choose a sky by its thumbnail or adjust color, lighting and motion. Changes apply immediately and save automatically. Some effects require compatible Vulkan shaders and scene depth.
 - Start with a crosshair preset, customize its lines, dot and outline, or select a local PNG, JPEG or BMP under **Image & offset**.
-- **Ping** measures internet latency to [Cloudflare's 1.1.1.1](https://developers.cloudflare.com/1.1.1.1/ip-addresses/) every two seconds while the bar is visible. Game server latency can differ. A dash means a reply is pending or unavailable.
+- In **HUD**, pin FPS, internet ping, frame time or a clock. Select **Arrange widgets** to drag each one into position. Press **Ctrl+Shift+H** to hide or restore the widgets without losing your layout.
+- **Ping** measures internet latency to [Cloudflare's 1.1.1.1](https://developers.cloudflare.com/1.1.1.1/ip-addresses/) every two seconds while the bar or ping widget is visible. Game server latency can differ. A dash means a reply is pending or unavailable.
 - **Settings → Integrations → Show estimated server region** is off by default. When enabled, Elixir sends the place and server IDs of confirmed public games to [RoValra](https://rovalra.com/). Estimates depend on coverage.
 
 ## Build

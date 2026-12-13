@@ -44,7 +44,10 @@ endif()
 add_library(elixir_window STATIC
   src/window/game_overlay.cc
   src/window/game_overlay_ping.cc
+  src/window/hud_widget_painter.cc
+  src/window/metrics_hud.cc
   src/window/overlay_crosshair_editor.cc
+  src/window/overlay_surface.cc
   src/window/crosshair_hud.cc
   src/window/window_pointer_capture_owner.cc
   src/window/window_text_input_owner.cc
@@ -67,7 +70,7 @@ target_include_directories(elixir_window PUBLIC
   "${CMAKE_SOURCE_DIR}/src/window/sdl3_compat")
 target_link_libraries(elixir_window
   PUBLIC elixir_fflags nlohmann_json::nlohmann_json
-  PRIVATE user32 gdi32 imm32 dwmapi d2d1 dwrite ole32 windowscodecs comdlg32 iphlpapi elixir_overlay_settings)
+  PRIVATE user32 gdi32 imm32 dwmapi d2d1 dwrite d3d11 dxgi dcomp ole32 windowscodecs comdlg32 iphlpapi elixir_overlay_settings)
 include("${CMAKE_CURRENT_LIST_DIR}/ElixirSkyThumbnails.cmake")
 
 add_library(elixir_input_runtime STATIC
@@ -171,6 +174,7 @@ if(BUILD_TESTING)
   elixir_gtest(elixir_window_input_test
     tests/windows/window/game_overlay_test.cc
     tests/windows/window/game_overlay_ping_test.cc
+    tests/windows/window/metrics_hud_test.cc
     tests/windows/window/crosshair_hud_test.cc
     tests/windows/window/keyboard_mapping_test.cc
     tests/windows/window/gamepad_mapping_test.cc

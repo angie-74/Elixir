@@ -1,6 +1,7 @@
 // Copyright 2026 Elixir Project Authors
 // Licensed under the Apache License, Version 2.0
 #include "graphics/vulkan/window_size_pass.h"
+#include "graphics/vulkan/overlay_blur_internal.h"
 
 #include <algorithm>
 #include <atomic>
@@ -583,6 +584,7 @@ ELIXIR_SYSV VkResult elixir_vk_intercept_vkGetSwapchainImagesKHR(VkDevice device
 
 ELIXIR_SYSV void elixir_vk_intercept_vkDestroySwapchainKHR(VkDevice device, VkSwapchainKHR swapchain,
                                                            const VkAllocationCallbacks*) {
+  vk::ForgetBlurSwapchain(device, swapchain);
   if (vk::WindowSizePassActive()) vk::ForgetWindowSizeSwapchain(swapchain);
   ELIXIR_VK_HOST(vkDestroySwapchainKHR)(device, swapchain, nullptr);
 }

@@ -25,6 +25,7 @@
 #include "window/game_overlay.h"
 #include "window/game_overlay_ping.h"
 #include "window/crosshair_hud.h"
+#include "window/metrics_hud.h"
 #include "window/main_thread_command_gate.h"
 #include "window/platform_event_observer.h"
 #include "window/present_observer.h"
@@ -173,7 +174,7 @@ class GameWindow final {
 
   bool Pump();
   void EnableOverlay(GameOverlayState initial, GameOverlay::Callback preview, GameOverlay::Callback save,
-                     std::uint64_t (*frames)());
+                     std::uint64_t (*frames)(), GameOverlay::Blur blur = nullptr);
   void SetRegionSource(std::function<std::wstring()> region) { overlay_region_ = std::move(region); }
   HWND overlay_hwnd() const { return overlay_ ? overlay_->hwnd() : nullptr; }
   std::uint64_t PaceInputPump();
@@ -317,10 +318,11 @@ class GameWindow final {
   std::uint64_t (*overlay_frames_)() = nullptr;
   std::uint64_t overlay_at_ = 0;
   std::uint64_t overlay_before_ = 0;
-  double overlay_fps_ = 0;
   std::function<std::wstring()> overlay_region_;
   GameOverlayPing overlay_ping_;
   CrosshairHud crosshair_hud_;
+  MetricsHud metrics_hud_;
+  std::uint64_t metrics_at_ = 0;
   bool overlay_sampling_ = false;
   std::uint64_t overlay_write_at_ = 0;
   HWND hwnd_ = nullptr;

@@ -21,6 +21,7 @@
 #include "graphics/vulkan/etc2_emulation.h"
 #include "graphics/vulkan/extension_policy.h"
 #include "graphics/vulkan/generated/vk_sysv_thunks.h"
+#include "graphics/vulkan/overlay_blur_internal.h"
 #include "graphics/vulkan/present_policy.h"
 #include "graphics/vulkan/present_scaling.h"
 #include "graphics/vulkan/sky_shaders.h"
@@ -230,6 +231,16 @@ void RememberSurfaceWindow(VkSurfaceKHR surface, const void* anative_window) {
 void ForgetSurfaceWindow(VkSurfaceKHR surface) {
   std::lock_guard<std::mutex> lock(WindowMutex());
   SurfaceWindows().erase(reinterpret_cast<std::uint64_t>(surface));
+}
+
+bool IsGameSurface(VkSurfaceKHR surface) {
+  std::lock_guard<std::mutex> lock(WindowMutex());
+  const auto owner = SurfaceWindows().find(reinterpret_cast<std::uint64_t>(surface));
+  if (owner == SurfaceWindows().end()) return false;
+  const auto window = Windows().find(owner->second);
+  DWORD process = 0;
+  return window != Windows().end() && window->second.hwnd &&
+         GetWindowThreadProcessId(window->second.hwnd, &process) && process == GetCurrentProcessId();
 }
 
 RenderScale SurfaceRenderScale(VkSurfaceKHR surface, bool* rounds_down = nullptr) {
@@ -1255,6 +1266,7 @@ ELIXIR_SYSV VkResult elixir_vk_intercept_vkCreateDevice(VkPhysicalDevice physica
 ELIXIR_SYSV void elixir_vk_intercept_vkDestroyDevice(VkDevice device,
                                                      const VkAllocationCallbacks* ) {
   if (device == VK_NULL_HANDLE) return;
+  vk::ForgetBlurDevice(device);
   State& state = GetState();
   PFN_vkDestroyDevice destroy = nullptr;
   std::unique_ptr<vk::DeviceRecord> record;
@@ -1443,6 +1455,8 @@ ELIXIR_SYSV VkResult elixir_vk_intercept_vkCreateSwapchainKHR(VkDevice device,
       host_info = *pCreateInfo;
     }
   }
+  const bool blur = physical_device && vk::IsGameSurface(host_info.surface) &&
+                    vk::EnableOverlayBlur(physical_device, &host_info);
   VkSwapchainPresentScalingCreateInfoKHR scaling{};
   VkExtent2D window_extent{};
   bool stretched = false;
@@ -1510,6 +1524,9 @@ ELIXIR_SYSV VkResult elixir_vk_intercept_vkCreateSwapchainKHR(VkDevice device,
       created = create(device, &host_info, nullptr, pSwapchain);
     }
   }
+  if (created == VK_SUCCESS && blur && pSwapchain) {
+    vk::RememberBlurSwapchain(device, physical_device, *pSwapchain, host_info);
+  }
   if (created == VK_SUCCESS && enlarged && pSwapchain != nullptr) {
     vk::RememberWindowSizeSwapchain(*pSwapchain, host_info.surface, vk::WindowSizeScale{guest_extent, window_extent});
   }
@@ -1559,7 +1576,8 @@ ELIXIR_SYSV VkResult elixir_vk_intercept_vkQueuePresentKHR(VkQueue queue,
   VkResult result = VK_SUCCESS;
   {
     const vk::CallTimer timer(vk::kTimedPresent);
-    result = present(queue, pPresentInfo);
+    const unsigned levels = vk::g_overlay_blur.load(std::memory_order_relaxed);
+    result = levels ? vk::PresentOverlayBlur(present, queue, pPresentInfo, levels) : present(queue, pPresentInfo);
   }
   if (vk::WindowSizePassActive() && pPresentInfo != nullptr && pPresentInfo->pSwapchains != nullptr) {
     for (uint32_t i = 0; i < pPresentInfo->swapchainCount; ++i) vk::NoteWindowSizePresent(pPresentInfo->pSwapchains[i]);

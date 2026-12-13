@@ -43,6 +43,7 @@
 #include "window/win32_game_window.h"
 #include "window/game_overlay_settings.h"
 #if defined(ELIXIR_RUNTIME_HAS_VULKAN)
+#include "graphics/vulkan/overlay_blur.h"
 #include "graphics/vulkan/sky_shaders.h"
 #endif
 #include "window/window.h"
@@ -324,7 +325,7 @@ void GameSession::EnableOverlay(const GameOverlayState& initial, const std::file
   };
   window_->EnableOverlay(initial, preview, [config_file](const GameOverlayState& next) {
     if (!SaveOverlaySettings(config_file, next)) Log("overlay: could not save the changes to disk");
-  }, &PresentedFrames);
+  }, &PresentedFrames, &vulkan::SetOverlayBlur);
 }
 #endif
 

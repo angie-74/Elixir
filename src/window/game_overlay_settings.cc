@@ -114,6 +114,53 @@ CrosshairStyle ReadCrosshair(const Json& doc) try {
   return {};
 }
 
+Json HudValues(const HudSettings& hud) {
+  auto positions = Json::array();
+  for (const auto& p : hud.positions) {
+    const bool placed = p.x >= 0 && p.x <= kHudUnits && p.y >= 0 && p.y <= kHudUnits;
+    positions.push_back({{"x", placed ? p.x : -1}, {"y", placed ? p.y : -1}});
+  }
+  return {{"enabled", hud.enabled},
+          {"positions", std::move(positions)},
+          {"visible", hud.visible},
+          {"graph", hud.graph},
+          {"opacity", std::clamp(hud.opacity, 0, 100)},
+          {"scale", std::clamp(hud.scale, 75, 150)}};
+}
+
+int HudNumber(const Json& doc, const char* name, int minimum, int maximum, int fallback) {
+  const auto it = doc.find(name);
+  if (it == doc.end() || !it->is_number_integer() || *it < minimum || *it > maximum) return fallback;
+  return it->get<int>();
+}
+
+HudSettings ReadHud(const Json& doc) {
+  HudSettings hud;
+  if (!doc.is_object()) return hud;
+  const auto enabled = doc.find("enabled");
+  if (enabled != doc.end() && enabled->is_array()) {
+    for (std::size_t i = 0; i < hud.enabled.size() && i < enabled->size(); ++i) {
+      if ((*enabled)[i].is_boolean()) hud.enabled[i] = (*enabled)[i].get<bool>();
+    }
+  }
+  const auto positions = doc.find("positions");
+  if (positions != doc.end() && positions->is_array()) {
+    for (std::size_t i = 0; i < hud.positions.size() && i < positions->size(); ++i) {
+      const auto& p = (*positions)[i];
+      const int x = HudNumber(p, "x", 0, kHudUnits, -1);
+      const int y = HudNumber(p, "y", 0, kHudUnits, -1);
+      if (x >= 0 && y >= 0) hud.positions[i] = {x, y};
+    }
+  }
+  const auto visible = doc.find("visible");
+  if (visible != doc.end() && visible->is_boolean()) hud.visible = visible->get<bool>();
+  const auto graph = doc.find("graph");
+  if (graph != doc.end() && graph->is_boolean()) hud.graph = graph->get<bool>();
+  hud.opacity = HudNumber(doc, "opacity", 0, 100, hud.opacity);
+  hud.scale = HudNumber(doc, "scale", 75, 150, hud.scale);
+  return hud;
+}
+
 bool ValidSky(const std::string& name) {
   return name.empty() || IsKnownSkyName(name);
 }
@@ -167,6 +214,7 @@ bool ReadSavedOverlay(const Path& config_file, GameOverlayState* values) try {
     parsed.modifiers = mods;
   }
   if (doc.contains("crosshair")) parsed.crosshair = ReadCrosshair(doc["crosshair"]);
+  if (doc.contains("hud")) parsed.hud = ReadHud(doc["hud"]);
   pending_path = folder;
   pending_revision = revision;
   *values = std::move(parsed);
@@ -192,6 +240,7 @@ bool SaveOverlaySettings(const Path& config_file, const GameOverlayState& values
                                                                       {"checked", values.checked},
                                                                       {"strength", strength},
                                                                       {"crosshair", CrosshairValues(values.crosshair)},
+                                                                      {"hud", HudValues(values.hud)},
                                                                       {"key", values.hotkey},
                                                                       {"modifiers", values.modifiers}});
 } catch (...) {
@@ -223,6 +272,7 @@ GameOverlayState LoadOverlaySettings(const Path& config_file, GameOverlayState i
   const auto doc = Read(folder / L"game-overlay.json");
   if (doc.is_object()) {
     if (doc.contains("crosshair")) initial.crosshair = ReadCrosshair(doc["crosshair"]);
+    if (doc.contains("hud")) initial.hud = ReadHud(doc["hud"]);
     const auto key = doc.value("key", static_cast<UINT>(VK_F2));
     const auto mods = doc.value("modifiers", 0u);
     if (IsOverlayShortcut(key, mods)) {

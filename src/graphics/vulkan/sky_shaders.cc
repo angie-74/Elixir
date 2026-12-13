@@ -3,6 +3,7 @@
 //
 // The frames of the sky shaders follow rbxcache (MIT), Copyright (c) 2026 pirxcy.
 #include "graphics/vulkan/sky_shaders.h"
+#include "graphics/vulkan/overlay_blur_internal.h"
 
 #include <zlib.h>
 
@@ -4257,6 +4258,7 @@ ELIXIR_SYSV void elixir_vk_intercept_vkUpdateDescriptorSetWithTemplateKHR(
 ELIXIR_SYSV void elixir_vk_intercept_vkGetDeviceQueue(VkDevice device, uint32_t queueFamilyIndex, uint32_t queueIndex,
                                                       VkQueue* pQueue) {
   ELIXIR_VK_HOST(vkGetDeviceQueue)(device, queueFamilyIndex, queueIndex, pQueue);
+  if (pQueue && *pQueue) vk::RememberBlurQueue(device, queueFamilyIndex, *pQueue);
   if (pQueue == nullptr || *pQueue == VK_NULL_HANDLE || !vk::g_active.load(std::memory_order_acquire)) return;
   vk::Shaders& state = vk::State();
   std::lock_guard<std::mutex> lock(state.mutex);
@@ -4266,6 +4268,9 @@ ELIXIR_SYSV void elixir_vk_intercept_vkGetDeviceQueue(VkDevice device, uint32_t 
 ELIXIR_SYSV void elixir_vk_intercept_vkGetDeviceQueue2(VkDevice device, const VkDeviceQueueInfo2* pQueueInfo,
                                                        VkQueue* pQueue) {
   ELIXIR_VK_HOST(vkGetDeviceQueue2)(device, pQueueInfo, pQueue);
+  if (pQueueInfo && !pQueueInfo->flags && pQueue && *pQueue) {
+    vk::RememberBlurQueue(device, pQueueInfo->queueFamilyIndex, *pQueue);
+  }
   if (pQueueInfo == nullptr || pQueue == nullptr || *pQueue == VK_NULL_HANDLE ||
       !vk::g_active.load(std::memory_order_acquire)) {
     return;
