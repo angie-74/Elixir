@@ -25,8 +25,16 @@ Select **Profiles** at the top of the launcher to follow the active Roblox accou
 **Friends → Connections** shows the selected profile’s public connection count and a separate list of people pinned on this PC. Use **Find people** to look up a username or **Import** to pin user IDs or profile links. Open Roblox to see the full signed-in friends list, messages and requests. You can also browse public avatars, communities and Marketplace items in Elixir.
 
 Use **Settings → Display** to change launcher animations or hide news on Home. Use **Settings → Installation** to manage Roblox versions. The **Fast Flags** page
-includes presets, a searchable editor and JSON import. **Mods** controls both mods and effects.
-The launcher runs the x86-64 Android client on Windows.
+includes presets, a searchable editor and JSON import. **Mods** manages local assets independently of visual effects.
+
+## In-game bar
+
+The launcher hides when the first game frame appears and returns when you exit. Press **F2** in a game to open the bar. Press **F2** again or **Esc** to dismiss it. To change the shortcut, choose **Change** in the bar or go to **Settings → Effects → Game bar**.
+
+- Choose a sky by its thumbnail or adjust color, lighting and motion. Changes apply immediately and save automatically. Some effects require compatible Vulkan shaders and scene depth.
+- Start with a crosshair preset, customize its lines, dot and outline, or select a local PNG, JPEG or BMP under **Image & offset**.
+- **Ping** measures internet latency to [Cloudflare's 1.1.1.1](https://developers.cloudflare.com/1.1.1.1/ip-addresses/) every two seconds while the bar is visible. Game server latency can differ. A dash means a reply is pending or unavailable.
+- **Settings → Integrations → Show estimated server region** is off by default. When enabled, Elixir sends the place and server IDs of confirmed public games to [RoValra](https://rovalra.com/). Estimates depend on coverage.
 
 ## Build
 

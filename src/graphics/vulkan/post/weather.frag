@@ -13,7 +13,10 @@ layout(set = 0, binding = 2) uniform sampler2D far;
 #elif DEPTH == 2
 layout(set = 0, binding = 2) uniform sampler2DMS far;
 #endif
-#if DEPTH
+#if WEATHER == 3
+layout(set = 0, binding = 0) uniform sampler2D history;
+#endif
+#if DEPTH || WEATHER == 3
 layout(set = 0, binding = 4) uniform sampler2D scene;
 #endif
 
@@ -40,6 +43,11 @@ layout(set = 0, binding = 3, std140) uniform Weather {
   vec4 shade;
   vec4 lens;
   vec4 tone;
+#if WEATHER == 3
+  vec4 adjust;
+  vec4 tint;
+  vec4 live;
+#endif
 } weather;
 
 const vec3 kLuma = vec3(0.2126, 0.7152, 0.0722);
@@ -111,19 +119,32 @@ float Sheet(int k, vec3 d, float d_length, float surface) {
              (1.0 - 2.0 * margin) * vec2(float(h & 0x7FFu), float((h >> 11) & 0x7FFu)) * (1.0 / 2047.0);
     float kept = step(float(h >> 22) * (1.0 / 1023.0), weather.look[k].z);
     float high = float((h * 0x9E3779B1u) >> 16) * (1.0 / 65535.0);
-#if WEATHER == 2
+#if WEATHER == 3
+    float body;
+    if (weather.live.x > 1.5) {
+#else
+    float body;
+#endif
+#if WEATHER != 1
     float turn = weather.down.w * (0.30 + 0.20 * float((hc >> 16) & 0xFFu) * (1.0 / 255.0)) + float(hc >> 24) * (1.0 / 255.0);
     o += weather.look[k].w * vec2(Wave(turn), Wave(turn * 0.83 + 0.25));
     vec2 away = (f - o) / wide;
     float tall = weather.lean[k].w;
     float up = (fv - tall - (1.0 - 2.0 * tall) * high) / tall;
-    float body = max(1.0 - dot(away, away) - up * up, 0.0);
+    body = max(1.0 - dot(away, away) - up * up, 0.0);
     body = body * (2.0 - body);
-#else
+#endif
+#if WEATHER == 3
+    } else {
+#endif
+#if WEATHER != 2
     vec2 away = (f - o) / wide;
     float along = (fv - (1.0 - weather.lean[k].w) * high) / weather.lean[k].w;
-    float body = max(1.0 - dot(away, away), 0.0) * clamp(along * 7.0, 0.0, 1.0) * clamp((1.0 - along) * 2.0, 0.0, 1.0) *
+    body = max(1.0 - dot(away, away), 0.0) * clamp(along * 7.0, 0.0, 1.0) * clamp((1.0 - along) * 2.0, 0.0, 1.0) *
                  step(0.0, along);
+#endif
+#if WEATHER == 3
+    }
 #endif
     shown = body * kept * weather.look[k].y * open;
   }
@@ -261,11 +282,58 @@ vec4 Mirror(vec3 from, vec3 toward, vec2 start, vec3 axis, vec3 to_u, vec3 to_v,
 }
 #endif
 
+#if WEATHER == 3
+vec3 LiveSample() {
+  vec3 rgb = stored.rgb;
+  if (weather.live.z > 0.0) {
+    vec4 before = textureLod(history, coord, 0.0);
+    rgb = mix(rgb, before.rgb, before.a * weather.live.z);
+  }
+  if (weather.adjust.x > 0.0) {
+    vec2 dx = dFdx(coord);
+    vec2 dy = dFdy(coord);
+    vec3 sum = textureLod(scene, coord + dx, 0.0).rgb + textureLod(scene, coord - dx, 0.0).rgb +
+               textureLod(scene, coord + dy, 0.0).rgb + textureLod(scene, coord - dy, 0.0).rgb;
+    float edge = dot(stored.rgb - sum * 0.25, kLuma) * weather.adjust.x;
+    rgb += clamp(edge, -weather.adjust.y, weather.adjust.y);
+  }
+  if (weather.live.y > 0.0) {
+    vec3 bright = textureLod(glow, coord, 0.0).rgb;
+    rgb += sqrt(max(rgb * rgb + bright * weather.live.y, vec3(0.0))) - abs(rgb);
+  }
+  return rgb;
+}
+
+vec3 LiveColour(vec3 rgb) {
+  if (weather.adjust.z > 0.0) {
+    vec3 held = clamp(rgb, 0.0, 1.0);
+    rgb = mix(held, held * held * (3.0 - 2.0 * held), weather.adjust.z);
+  }
+  if (weather.adjust.w > 0.0) {
+    float grey = dot(rgb, kLuma);
+    float spread = max(rgb.r, max(rgb.g, rgb.b)) - min(rgb.r, min(rgb.g, rgb.b));
+    rgb += (rgb - vec3(grey)) * ((1.0 - clamp(spread, 0.0, 1.0)) * weather.adjust.w);
+  }
+  rgb *= weather.tint.rgb;
+  if (weather.tint.w > 0.0)
+    rgb *= 1.0 - weather.tint.w * smoothstep(0.50, 1.45, length(2.0 * screen - 1.0));
+  return rgb;
+}
+#endif
+
 void main() {
   vec3 d = weather.ray.xyz + weather.across.xyz * screen.x + weather.down.xyz * screen.y;
   float d_length = length(d);
   vec3 v = d / d_length;
+#if WEATHER == 3
+  vec3 s = LiveSample();
+  if (weather.live.w < 0.5) {
+    result = vec4(LiveColour(s), stored.a);
+    return;
+  }
+#else
   vec3 s = stored.rgb;
+#endif
   vec3 lin = 4.0 * s * s;
   float lum = dot(lin, kLuma);
   float kept = 1.0;
@@ -411,8 +479,13 @@ void main() {
   float within = clamp((limit - surface * d_length) / (0.45 * limit), 0.0, 1.0) * firm;
   float level = smoothstep(0.72, 0.93, n.y) * within;
   vec3 glare = weather.light.rgb * min(1.0, lum * 4.0 / light_lum);
-#if WEATHER == 1
+#if WEATHER == 3
+  if (weather.live.x < 0.5) level = 0.0;
+  if (solid && weather.live.x == 1.0) {
+#elif WEATHER == 1
   if (solid) {
+#endif
+#if WEATHER != 2
     float soaked = weather.amount.z * within * (1.0 - smoothstep(0.72, 0.93, n.y));
     float glance = 1.0 - facing;
     glance *= glance;
@@ -425,11 +498,18 @@ void main() {
   if (level > 0.0) {
     exact = dot(n, r0) / min(dot(n, d), -1.0e-6);
     r = d * exact;
-#if WEATHER == 2
+#if WEATHER == 3
+    if (weather.live.x > 1.5) {
+#endif
+#if WEATHER != 1
     float cover = weather.amount.z * level * 0.75;
     kept *= 1.0 - cover;
     added += weather.light.rgb * (min(1.0, lum * 3.0 / light_lum) * cover);
-#else
+#endif
+#if WEATHER == 3
+    } else {
+#endif
+#if WEATHER != 2
     float wet = weather.amount.z * level;
     damp = max(damp, wet);
     kept *= 1.0 - 0.24 * wet;
@@ -457,6 +537,9 @@ void main() {
       float ring = (1.0 - smoothstep(0.0, 1.0, abs(off))) * fade;
       float speck = (1.0 - smoothstep(0.0, 0.09 * big, apart)) * max(1.0 - age * 3.5, 0.0) * 1.3;
       added += glare * ((ring * 0.22 + speck) * seen * level * weather.amount.y * 0.75);
+    }
+#endif
+#if WEATHER == 3
     }
 #endif
   }
@@ -597,7 +680,8 @@ void main() {
   kept *= shade;
 
 #if WEATHER
-  float fall = Sheet(0, d, d_length, surface) + Sheet(1, d, d_length, surface) + Sheet(2, d, d_length, surface) +
+  float fall = 0.0;
+  if (weather.amount.x > 0.0) fall = Sheet(0, d, d_length, surface) + Sheet(1, d, d_length, surface) + Sheet(2, d, d_length, surface) +
                Sheet(3, d, d_length, surface);
   fall = min(fall * weather.amount.x, 0.92);
   vec3 drop = weather.light.rgb * min(1.0, lum * weather.light.w / light_lum);
@@ -618,4 +702,7 @@ void main() {
     float root = sqrt(k);
     result = vec4(s * root + (sqrt(max(s * s * k + 0.25 * plus, vec3(0.0))) - abs(s) * root), stored.a);
   }
+#if WEATHER == 3
+  result.rgb = LiveColour(result.rgb);
+#endif
 }

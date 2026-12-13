@@ -74,6 +74,30 @@ test('settings preserve edits across sections, unlock first and save only change
   await button(page, 'Save changes').waitFor({ state: 'hidden' })
 })
 
+test('the overlay shortcut accepts a chord and the optional region lookup is a separate preference', async t => {
+  const page = await settings(t, {
+    'overlay-read': { binding: 113 },
+    'overlay-key': req => ({ binding: req.binding }),
+    'shortcuts-read': { shortcuts: [] },
+  })
+  await section(page, 'Effects')
+  const shortcut = button(page, 'Overlay shortcut')
+  assert.equal(await shortcut.innerText(), 'F2')
+  await shortcut.click()
+  await shortcut.press('a')
+  assert.equal(await shortcut.getAttribute('aria-pressed'), 'true')
+  await shortcut.press('Shift+F3')
+  assert.equal(await shortcut.innerText(), 'Shift + F3')
+  await section(page, 'Integrations')
+  const region = check(page, 'Show estimated server region')
+  assert.equal(await region.getAttribute('aria-checked'), 'false')
+  await region.click()
+  await button(page, 'Save changes').click()
+  await sent(page, 'save')
+  assert.deepEqual((await calls(page, 'overlay-key')).map(r => r.binding), [1138])
+  assert.deepEqual((await calls(page, 'save'))[0].patch, { integrations: { overlay_region: true } })
+})
+
 test('checkmarks draw and erase for keyboard and installation actions, then respect Interface animations', async t => {
   const page = await settings(t, {
     'install-read': (_, state) => ({ versionsLoading: true, launcherStage: 'current', autoUpdate: state.config.roblox.auto_update }),

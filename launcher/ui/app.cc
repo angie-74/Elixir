@@ -28,7 +28,9 @@
 #include "core/shared_settings.h"
 #include "core/util.h"
 #include "core/i18n.h"
+#include "graphics/sky_names.h"
 #include "ui/theme.h"
+#include "window/game_overlay_settings.h"
 
 #ifndef ELIXIR_VERSION
 #define ELIXIR_VERSION "0.0.0"
@@ -162,6 +164,7 @@ App::App(AppOptions options)
   if (!EnsureLauncherDirectories(paths_, &error)) save_error_ = SettingsSaveError(error);
   load_result_ = store_.Load();
   config_ = load_result_.config;
+  MergeSavedOverlay();
   load_notice_ = load_result_.outcome == LoadOutcome::kRecoveredFromBackup ||
                  load_result_.outcome == LoadOutcome::kResetToDefaults || !load_result_.saved;
   RefreshControlAccent();
@@ -2099,9 +2102,11 @@ void App::LaunchRuntimeNow() {
     const HANDLE pipe = launch.ipc_pipe;
     const HWND hwnd = hwnd_;
     App* self = this;
-    std::thread([self, hwnd, pipe, events] {
-      ReadRuntimeEvents(pipe, events, [self, hwnd](const RuntimeEvent& event) {
-        PostToWindow(hwnd, self, [self, event] { self->OnRuntimeEvent(event); });
+    std::thread([self, hwnd, pipe, events, pid = launch.pid] {
+      ReadRuntimeEvents(pipe, events, [self, hwnd, pid](const RuntimeEvent& event) {
+        PostToWindow(hwnd, self, [self, event, pid] {
+          if (self->runtime_.pid == pid) self->OnRuntimeEvent(event);
+        });
       });
       if (events != nullptr) CloseHandle(events);
     }).detach();
@@ -2151,15 +2156,40 @@ void App::StopRuntime() {
 }
 
 void App::OnRuntimeEvent(const RuntimeEvent& event) {
+  if (!runtime_.running) return;
   if (event.event == "host") {
     runtime_.connected = true;
     SendPendingJoin();
   } else if (event.event == "join") {
     OnJoinEvent(event.detail);
-  } else if (event.event == "first-frame") {
+  } else if (event.event == "first-frame" && !runtime_.window_shown) {
     runtime_.window_shown = true;
     CloseLaunchProgress();
+    SyncLauncherVisibility();
   }
+}
+
+bool App::MergeSavedOverlay() {
+  GameOverlayState values;
+  if (!ReadSavedOverlay(paths_.config_file, &values)) return true;
+  auto next = config_;
+  auto& mods = next.mods;
+  mods.sky = values.enabled && IsKnownSkyName(values.sky) ? values.sky : std::string();
+  mods.sky_light = values.enabled && values.sky_light;
+  mods.reflect_everything = values.enabled && values.reflect_everything;
+  for (std::size_t i = 0; i < mods.shaders.size(); ++i) {
+    mods.shaders[i].on = values.enabled && values.checked[i] && values.strength[i] > 0;
+    mods.shaders[i].strength = std::clamp(values.strength[i], 1, kShaderStrengthMax);
+  }
+  std::wstring error;
+  if (!store_.Save(next, &error)) {
+    save_error_ = SettingsSaveError(error);
+    return false;
+  }
+  config_.mods = std::move(mods);
+  save_error_.clear();
+  AcknowledgeOverlay(paths_.config_file);
+  return true;
 }
 
 void App::NoteRuntimeEnding(const RuntimeEnding& ending, const FILETIME& started, bool append_to_log, bool report) {
@@ -2205,6 +2235,8 @@ void App::OnRuntimeExited(DWORD exit_code) {
   const std::size_t crash_reports_before = crash_.entries.size();
   runtime_.running = false;
   runtime_.stopping = false;
+  MergeSavedOverlay();
+  SyncLauncherVisibility();
   runtime_.connected = false;
   runtime_.in_game = false;
   runtime_.exited = true;
@@ -2501,6 +2533,7 @@ void App::ShowOverlay(Overlay overlay) {
   overlay_ = std::move(overlay);
   overlay_.open = true;
   if (options_.home) ++desktop_prompt_;
+  SyncLauncherVisibility();
   state_.hovered.clear();
   state_.focused = overlay_.actions.empty() ? std::wstring() : overlay_.actions.front().id;
   PositionNativeChildren();
@@ -2514,6 +2547,7 @@ void App::CloseOverlay() {
     ++dialog_out_epoch_;
   }
   overlay_ = Overlay{};
+  SyncLauncherVisibility();
   state_.focused = overlay_return_focus_;
   Invalidate();
 }

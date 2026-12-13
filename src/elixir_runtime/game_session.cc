@@ -41,6 +41,10 @@
 #include "runtime/roblox_text_input_jni_bridge.h"
 #include "runtime/roblox_window_input_runtime.h"
 #include "window/win32_game_window.h"
+#include "window/game_overlay_settings.h"
+#if defined(ELIXIR_RUNTIME_HAS_VULKAN)
+#include "graphics/vulkan/sky_shaders.h"
+#endif
 #include "window/window.h"
 
 #if defined(ELIXIR_RUNTIME_HAS_ANDROID)
@@ -304,6 +308,25 @@ GameSession::GameSession() = default;
 GameSession::~GameSession() {
   if (window_ != nullptr) Close(nullptr);
 }
+
+#if defined(ELIXIR_RUNTIME_HAS_VULKAN)
+void GameSession::EnableOverlay(const GameOverlayState& initial, const std::filesystem::path& config_file,
+                                std::function<std::wstring()> region) {
+  if (!window_) return;
+  window_->SetRegionSource(std::move(region));
+  const auto preview = [](const GameOverlayState& next) {
+    auto look = vulkan::ShaderLookFrom(next.EffectiveStrengths());
+    look.reflect_everything = next.reflect_everything;
+    if (!vulkan::UpdateLiveLook(next.enabled ? std::string_view(next.sky) : std::string_view(),
+                                next.enabled && next.sky_light, look)) {
+      Log("overlay: this renderer did not recognize the sky and effects shaders");
+    }
+  };
+  window_->EnableOverlay(initial, preview, [config_file](const GameOverlayState& next) {
+    if (!SaveOverlaySettings(config_file, next)) Log("overlay: could not save the changes to disk");
+  }, &PresentedFrames);
+}
+#endif
 
 bool GameSession::Open(const GameSessionOptions& options, std::string* error) {
   window::GameWindowOptions window_options;

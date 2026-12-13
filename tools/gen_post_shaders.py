@@ -32,7 +32,7 @@ SHADERS = [('kPostWhole', 'whole.vert', 'vertex', []),
            ('kPostDown', 'down.frag', 'fragment', []), ('kPostUp', 'up.frag', 'fragment', [])]
 WEATHER_OUTPUT = os.path.join(ROOT, 'src', 'graphics', 'vulkan', 'generated', 'weather_shaders.inc')
 WEATHER = [('kWeather%s%s' % (kind, depth), 'weather.frag', 'fragment', ['-DWEATHER=%d' % falls, '-DDEPTH=%d' % mode])
-           for falls, kind in enumerate(('None', 'Rain', 'Snow'))
+           for falls, kind in enumerate(('None', 'Rain', 'Snow', 'Live'))
            for mode, depth in enumerate(('Alone', 'Depth', 'DepthMany'))]
 
 LEGAL = ('// Copyright 2026 Elixir Project Authors\n'

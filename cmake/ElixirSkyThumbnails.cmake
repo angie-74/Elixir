@@ -1,0 +1,42 @@
+set(_sky_names clear clouds sunset dusk rain storm snow aurora)
+set(_sky_folder "${CMAKE_CURRENT_LIST_DIR}/../src/window/skies")
+
+if(CMAKE_SCRIPT_MODE_FILE)
+  function(embed_sky_png name path dimensions)
+    file(SIZE "${path}" size)
+    if(size LESS 45 OR size GREATER 524288)
+      message(FATAL_ERROR "Invalid overlay image size: ${path}")
+    endif()
+    file(READ "${path}" hex HEX)
+    if(NOT hex MATCHES "^89504e470d0a1a0a0000000d49484452${dimensions}" OR NOT hex MATCHES "0000000049454e44ae426082$")
+      message(FATAL_ERROR "Invalid overlay PNG or dimensions: ${path}")
+    endif()
+    string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," bytes "${hex}")
+    file(APPEND "${OUTPUT}.tmp" "constexpr unsigned char png_${name}[] = {${bytes}};\n")
+  endfunction()
+  file(WRITE "${OUTPUT}.tmp" "")
+  embed_sky_png(logo "${LOGO}" 0000004000000040)
+  set(_sky_entries "")
+  foreach(name IN LISTS _sky_names)
+    embed_sky_png(${name} "${_sky_folder}/${name}.png" 00000180000000e0)
+    string(APPEND _sky_entries "  {png_${name}, sizeof(png_${name})},\n")
+  endforeach()
+  file(APPEND "${OUTPUT}.tmp" "constexpr Png skies[] = {\n${_sky_entries}};\n")
+  file(RENAME "${OUTPUT}.tmp" "${OUTPUT}")
+  return()
+endif()
+
+set(_sky_files "")
+foreach(name IN LISTS _sky_names)
+  list(APPEND _sky_files "${_sky_folder}/${name}.png")
+endforeach()
+set(_sky_data "${CMAKE_CURRENT_BINARY_DIR}/overlay_art/sky_thumbnails.inc")
+set(_sky_logo "${ELIXIR_BRANDING_DIR}/elixir-icon-64.png")
+add_custom_command(
+  OUTPUT "${_sky_data}"
+  COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/overlay_art"
+  COMMAND "${CMAKE_COMMAND}" "-DOUTPUT=${_sky_data}" "-DLOGO=${_sky_logo}" -P "${CMAKE_CURRENT_LIST_FILE}"
+  DEPENDS ${_sky_files} "${_sky_logo}" "${CMAKE_CURRENT_LIST_FILE}"
+  VERBATIM)
+target_sources(elixir_window PRIVATE src/window/sky_thumbnails.cc "${_sky_data}")
+target_include_directories(elixir_window PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/overlay_art")

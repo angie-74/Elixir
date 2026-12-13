@@ -16,6 +16,10 @@ namespace elixir::launcher::ui {
 
 void App::PostInstanceMessage(InstanceMessage message) {
   PostToWindow(hwnd_, this, [this, message = std::move(message)]() mutable {
+    if (message.kind == InstanceMessageKind::kLink && runtime_.running) {
+      OnLinkRequest(std::move(message.payload));
+      return;
+    }
     if (options_.home && message.kind != InstanceMessageKind::kLink) {
       if (message.kind == InstanceMessageKind::kOpenPage) desktop_page_ = message.payload;
       BringToFront();
@@ -51,11 +55,42 @@ void App::OpenLink(LinkRequest request) {
   });
 }
 
+void App::SetDesktopProcess(DWORD pid) {
+  desktop_process_ = pid;
+  home_window_ = nullptr;
+  hidden_for_game_ = false;
+}
+
+bool App::OwnsDesktopWindow(HWND window) const {
+  DWORD owner = 0;
+  return options_.home && window && desktop_process_ && GetWindowThreadProcessId(window, &owner) &&
+         owner == desktop_process_ && GetAncestor(window, GA_ROOT) == window && window != hwnd_;
+}
+
+void App::SyncLauncherVisibility() {
+  const bool hide = runtime_.running && runtime_.window_shown && !runtime_.stopping &&
+                    !runtime_.launcher_requested && !overlay_.open;
+  if (hide == hidden_for_game_) return;
+  const HWND target = options_.home ? home_window_ : hwnd_;
+  if (!target || (options_.home && !OwnsDesktopWindow(target))) return;
+  if (hide && !options_.home && !IsWindowVisible(target)) return;
+  const int command = hide ? SW_HIDE : options_.offscreen ? SW_SHOWNOACTIVATE : IsIconic(target) ? SW_RESTORE : SW_SHOW;
+  if (GetWindowThreadProcessId(target, nullptr) == GetCurrentThreadId()) {
+    ShowWindow(target, command);
+  } else if (!ShowWindowAsync(target, command)) {
+    return;
+  }
+  hidden_for_game_ = hide;
+}
+
 void App::BringToFront() {
+  MergeSavedOverlay();
+  runtime_.launcher_requested = runtime_.running;
+  hidden_for_game_ = false;
   if (options_.home) {
-    if (IsWindow(home_window_)) {
-      ShowWindow(home_window_, IsIconic(home_window_) ? SW_RESTORE : SW_SHOW);
-      SetForegroundWindow(home_window_);
+    if (OwnsDesktopWindow(home_window_)) {
+      ShowWindow(home_window_, options_.offscreen ? SW_SHOWNOACTIVATE : IsIconic(home_window_) ? SW_RESTORE : SW_SHOW);
+      if (!options_.offscreen) SetForegroundWindow(home_window_);
     }
     return;
   }
@@ -112,6 +147,12 @@ void App::SendPendingJoin() {
   }
   const bool sent = SendRuntimeJoin(runtime_.ipc_pipe, join.request);
   SecureZeroMemory(join.request.data(), join.request.capacity());
+  if (sent) {
+    runtime_.launcher_requested = false;
+    SyncLauncherVisibility();
+  } else if (hidden_for_game_) {
+    BringToFront();
+  }
   ShowToast(sent ? T(L"Joining the experience…") : T(L"Couldn’t join the experience. Open the link again."));
 }
 

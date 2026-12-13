@@ -66,6 +66,7 @@ struct IntegrationSettings {
   bool discord_join_button = false;
   bool discord_allow_game_presence = true;
   bool server_location = false;
+  bool overlay_region = false;
   bool activity_history = true;
 };
 

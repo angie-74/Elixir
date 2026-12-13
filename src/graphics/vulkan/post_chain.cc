@@ -720,7 +720,7 @@ void RecordPost(const PostVk& vk, const PostShared& shared, const PostPictures& 
     const PostLevel& target = pictures.levels[0];
     step(shared.fresh_pass, shared.bright, target.frame, target.extent, pictures.scene, pictures.extent);
   }
-  if (!glows) return;
+  if (!glows || (trails && history_kept && look.motion_blur > 0 && look.bloom == 0 && !look.Glow())) return;
   for (std::size_t i = 1; i < count; ++i) {
     const PostLevel& target = pictures.levels[i];
     const PostLevel& input = pictures.levels[i - 1];

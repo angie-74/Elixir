@@ -10,7 +10,7 @@
 
 cmake_minimum_required(VERSION 3.20)
 project(Elixir
-  VERSION 0.1.47
+  VERSION 0.1.48
   DESCRIPTION "Roblox for Android on Windows"
   LANGUAGES CXX
 )

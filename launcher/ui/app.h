@@ -160,6 +160,7 @@ class App final : public AccessibilityHost {
   App& operator=(const App&) = delete;
 
   bool Create();
+  void SetDesktopProcess(DWORD pid);
   std::string HomeAction(std::string_view request);
   std::string DesktopFlags(const Json& request);
   std::string DesktopGlobal(const Json& request);
@@ -210,6 +211,7 @@ class App final : public AccessibilityHost {
     runtime_.running = running;
     Invalidate();
   }
+  void RuntimeEventForTest(const RuntimeEvent& event) { OnRuntimeEvent(event); }
   void StartRuntimeForTest() {
     runtime_ = RuntimeProcess{};
     runtime_.running = true;
@@ -287,6 +289,7 @@ class App final : public AccessibilityHost {
     FILETIME started_time{};
     bool window_shown = false;
     bool slow_start_noted = false;
+    bool launcher_requested = false;
   };
   void NoteRuntimeEnding(const RuntimeEnding& ending, const FILETIME& started, bool append_to_log, bool report);
   struct PendingJoin {
@@ -614,6 +617,9 @@ class App final : public AccessibilityHost {
   void LoadNotices();
 
   void BringToFront();
+  bool OwnsDesktopWindow(HWND window) const;
+  void SyncLauncherVisibility();
+  bool MergeSavedOverlay();
   void OnLinkRequest(std::string launch_request);
   void SendPendingJoin();
   void DropPendingJoin();
@@ -778,6 +784,8 @@ class App final : public AccessibilityHost {
   std::shared_ptr<std::atomic<int>> pending_work_ = std::make_shared<std::atomic<int>>(0);
 
   HWND home_window_ = nullptr;
+  DWORD desktop_process_ = 0;
+  bool hidden_for_game_ = false;
   std::int64_t desktop_prompt_ = 0;
   std::string desktop_page_;
   std::wstring desktop_progress_;

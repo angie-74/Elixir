@@ -28,6 +28,7 @@ struct SkyOptions {
   bool light_match = false;
   bool everywhere = false;
   bool translated = false;
+  bool live = false;
 };
 
 bool SkyShadersTranslated();
@@ -37,6 +38,7 @@ bool IsSkyName(std::string_view name);
 bool SkyUsesMaps(std::string_view name);
 
 void ConfigureSkyShaders(const SkyOptions& options);
+bool UpdateLiveLook(std::string_view sky, bool light_match, const ShaderLook& look);
 void RememberSkyDevice(VkDevice device, VkPhysicalDevice physical_device,
                        const VkPhysicalDeviceMemoryProperties& memory);
 void ForgetSkyDevice(VkDevice device);

@@ -198,6 +198,7 @@ fn main() -> ExitCode {
     let Some(bridge) = Bridge::new(receiver) else {
         return ExitCode::from(2);
     };
+    native::use_launcher_identity();
     let result = tauri::Builder::default()
         .manage(bridge)
         .setup(move |app| {

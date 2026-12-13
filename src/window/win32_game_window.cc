@@ -678,6 +678,17 @@ void GameWindow::Destroy() {
                  "%lu\n",
                  GetCurrentThreadId(), owner_thread_id_);
   }
+  if (overlay_) {
+    overlay_ping_.SetOpen(false);
+    overlay_sampling_ = false;
+    crosshair_hud_.Close();
+    overlay_->Close();
+    overlay_.reset();
+    overlay_preview_ = {};
+    overlay_save_ = {};
+    overlay_frames_ = nullptr;
+    overlay_region_ = {};
+  }
   wake_hwnd_.store(nullptr, std::memory_order_release);
   RetireCurrentGameWindow(this);
   PersistWindowState();
@@ -1077,6 +1088,80 @@ mwindow::WindowSurfaceSnapshot GameWindow::SurfaceSnapshot() const {
   return surface_.Snapshot();
 }
 
+void GameWindow::EnableOverlay(GameOverlayState initial, GameOverlay::Callback preview,
+                               GameOverlay::Callback save, std::uint64_t (*frames)()) {
+  if (!IsOverlayShortcut(initial.hotkey, initial.modifiers)) {
+    initial.hotkey = VK_F2;
+    initial.modifiers = 0;
+  }
+  overlay_state_ = std::move(initial);
+  overlay_preview_ = std::move(preview);
+  overlay_save_ = std::move(save);
+  overlay_frames_ = frames;
+  overlay_ = std::make_unique<GameOverlay>();
+}
+
+bool GameWindow::OverlayKey(UINT message, WPARAM key, LPARAM bits) {
+  if (!overlay_ || (message != WM_KEYDOWN && message != WM_SYSKEYDOWN) ||
+      key != overlay_state_.hotkey || overlay_->IsOpen()) return false;
+  const auto down = [](int vk) { return (GetKeyState(vk) & 0x8000) != 0; };
+  const UINT mods = (down(VK_SHIFT) ? MOD_SHIFT : 0) | (down(VK_CONTROL) ? MOD_CONTROL : 0) |
+                    (down(VK_MENU) ? MOD_ALT : 0);
+  if (mods != overlay_state_.modifiers || down(VK_LWIN) || down(VK_RWIN)) return false;
+  if ((bits & (1LL << 30)) != 0) return true;
+  overlay_at_ = MonotonicNs();
+  overlay_before_ = overlay_frames_ ? overlay_frames_() : 0;
+  overlay_fps_ = 0;
+  crosshair_hud_.Close();
+  const bool held_focus = focused_;
+  if (held_focus) OnFocus(false);
+  const auto apply = [this](const GameOverlayState& next) {
+    const bool edited = next.sky != overlay_state_.sky || next.enabled != overlay_state_.enabled ||
+        next.sky_light != overlay_state_.sky_light || next.checked != overlay_state_.checked ||
+        next.strength != overlay_state_.strength || next.reflect_everything != overlay_state_.reflect_everything;
+    if (!edited && next.hotkey == overlay_state_.hotkey && next.modifiers == overlay_state_.modifiers &&
+        next.crosshair == overlay_state_.crosshair) return;
+    overlay_state_ = next;
+    if (edited && overlay_preview_) overlay_preview_(next);
+    overlay_write_at_ = MonotonicNs() + 300000000;
+  };
+  const bool opened = overlay_->Show(hwnd_, overlay_state_, apply, [this,apply](const GameOverlayState& next) {
+    apply(next);
+    if (overlay_write_at_ && overlay_save_) overlay_save_(next);
+    overlay_write_at_ = 0;
+  });
+  if (!opened && held_focus) OnFocus(true);
+  return opened;
+}
+
+void GameWindow::TickOverlay() {
+  if (!overlay_) return;
+  const bool open = overlay_->IsOpen();
+  const bool sample = open && !options_.offscreen && IsWindowVisible(overlay_->hwnd()) && !IsIconic(hwnd_);
+  if (sample != overlay_sampling_) {
+    overlay_sampling_ = sample;
+    overlay_ping_.SetOpen(sample);
+  }
+  if (!open) {
+    if (overlay_state_.crosshair.enabled && !options_.offscreen) crosshair_hud_.Update(hwnd_, overlay_state_.crosshair);
+    return;
+  }
+  const auto now = MonotonicNs();
+  if (overlay_write_at_ && now >= overlay_write_at_) {
+    if (overlay_save_) overlay_save_(overlay_state_);
+    overlay_write_at_ = 0;
+  }
+  if (overlay_frames_ && now - overlay_at_ >= 500000000) {
+    if (overlay_region_) overlay_->SetRegion(overlay_region_());
+    const auto frames = overlay_frames_();
+    overlay_fps_ = frames >= overlay_before_
+        ? static_cast<double>(frames - overlay_before_) * 1.0e9 / static_cast<double>(now - overlay_at_) : 0;
+    overlay_at_ = now;
+    overlay_before_ = frames;
+  }
+  overlay_->Tick(overlay_fps_, sample ? overlay_ping_.Milliseconds() : -1);
+}
+
 bool GameWindow::Pump() {
   if (hwnd_ == nullptr) {
     return false;
@@ -1111,9 +1196,11 @@ bool GameWindow::Pump() {
       quit_requested_ = true;
       continue;
     }
+    if (message.hwnd == hwnd_ && OverlayKey(message.message, message.wParam, message.lParam)) continue;
     TranslateMessage(&message);
     DispatchMessageW(&message);
   }
+  TickOverlay();
   SampleCapturedCursor();
   HoldPinnedCursor();
   FlushFreeRawMotion();
@@ -2107,6 +2194,7 @@ void GameWindow::OnMouseWheel(bool horizontal, WPARAM wparam, LPARAM lparam) {
 }
 
 LRESULT GameWindow::OnKey(UINT message, WPARAM wparam, LPARAM lparam) {
+  if (OverlayKey(message, wparam, lparam)) return 0;
   DecodedKeyMessage decoded = DecodeKeyMessage(message, wparam, lparam);
   if (!decoded.valid) {
     return DefWindowProcW(hwnd_, message, wparam, lparam);

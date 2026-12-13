@@ -12,6 +12,7 @@
 #include <utility>
 
 #include "elixir_runtime/host_log.h"
+#include "elixir_runtime/server_region.h"
 
 namespace elixir::runtime {
 
@@ -70,7 +71,7 @@ bool ParseJoiningGameLine(std::string_view line, std::string* job_id, std::int64
     place = place * 10 + (rest[digits] - '0');
     ++digits;
   }
-  if (digits == 0 || place <= 0) return false;
+  if (digits == 0 || place <= 0 || (digits < rest.size() && rest[digits] != ' ')) return false;
   *job_id = Lower(job);
   *place_id = place;
   return true;
@@ -79,9 +80,11 @@ bool ParseJoiningGameLine(std::string_view line, std::string* job_id, std::int64
 class ActivityJournal::Impl {
  public:
   explicit Impl(ActivityJournalOptions options) : options_(std::move(options)) {
-    file_ = options_.folder / kActivityJournalFileName;
-    stop_ = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-    if (stop_ != nullptr) worker_ = std::thread([this] { Run(); });
+    if (!options_.folder.empty()) {
+      file_ = options_.folder / kActivityJournalFileName;
+      stop_ = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+      if (stop_ != nullptr) worker_ = std::thread([this] { Run(); });
+    }
     AddGuestLineObserver(&Impl::GuestLine, this);
   }
 
@@ -129,11 +132,16 @@ class ActivityJournal::Impl {
       if (session_.job.empty() && (session_.place == place || session_.place == 0)) {
         session_.place = place;
         session_.job = job;
+        if (session_.public_join) options_.server_region->Joined(place, job);
+        if (options_.folder.empty()) return;
         Write("{\"v\":1,\"e\":\"server\",\"s\":\"" + session_.id + "\",\"t\":" + std::to_string(Now()) +
               ",\"place\":" + std::to_string(place) + ",\"job\":\"" + job + "\"}");
         return;
       }
-      if (session_.job == job) return;
+      if (session_.job == job) {
+        if (session_.public_join && session_.place == place) options_.server_region->Joined(place, job);
+        return;
+      }
       EndLocked();
       asked_ = Server{};
       seen_ = Server{place, job, {}, true};
@@ -148,11 +156,13 @@ class ActivityJournal::Impl {
     std::string job;
     std::string kind;
     bool set = false;
+    bool region_eligible = false;
   };
   struct Session {
     std::string id;
     std::int64_t place = 0;
     std::string job;
+    bool public_join = false;
   };
 
   void OnPhase(mr::RobloxExperiencePresencePhase phase, const mr::RobloxExperienceLaunchRequest* request) {
@@ -169,6 +179,14 @@ class ActivityJournal::Impl {
                     : request->user_id != 0                                         ? "unknown"
                                                                                     : "public";
       asked_.set = true;
+      asked_.region_eligible = options_.server_region && asked_.kind == "public" && asked_.place > 0 &&
+                               request->user_id == 0 && request->reserved_server_access_code.empty() &&
+                               request->access_code.empty() && request->link_code.empty() &&
+                               (request->game_instance_id.empty() || !asked_.job.empty());
+      if (options_.server_region && !asked_.region_eligible) {
+        session_.public_join = false;
+        options_.server_region->Clear();
+      }
     }
     switch (phase) {
       case mr::RobloxExperiencePresencePhase::kBrowsing:
@@ -177,6 +195,8 @@ class ActivityJournal::Impl {
         seen_ = Server{};
         break;
       case mr::RobloxExperiencePresencePhase::kJoining:
+        session_.public_join = false;
+        if (options_.server_region) options_.server_region->Clear();
         break;
       case mr::RobloxExperiencePresencePhase::kPlaying:
         if (!open_) StartLocked();
@@ -186,13 +206,17 @@ class ActivityJournal::Impl {
 
   void StartLocked() {
     session_ = Session{};
-    session_.id = NewSessionId();
     session_.place = seen_.set ? seen_.place : asked_.place;
     session_.job = seen_.set ? seen_.job : asked_.job;
-    const std::string kind = asked_.set && !asked_.kind.empty() ? asked_.kind : std::string("unknown");
-    const long long user = options_.user ? options_.user() : 0;
+    session_.public_join = asked_.region_eligible && session_.place == asked_.place &&
+                           (asked_.job.empty() || asked_.job == session_.job);
+    if (session_.public_join && seen_.set) options_.server_region->Joined(session_.place, session_.job);
     seen_ = Server{};
     open_ = true;
+    if (options_.folder.empty()) return;
+    session_.id = NewSessionId();
+    const std::string kind = asked_.set && !asked_.kind.empty() ? asked_.kind : std::string("unknown");
+    const long long user = options_.user ? options_.user() : 0;
     std::string line = "{\"v\":1,\"e\":\"start\",\"s\":\"" + session_.id + "\",\"t\":" + std::to_string(Now()) +
                        ",\"place\":" + std::to_string(session_.place) + ",\"kind\":\"" + kind + "\"";
     if (!session_.job.empty()) line += ",\"job\":\"" + session_.job + "\"";
@@ -202,7 +226,10 @@ class ActivityJournal::Impl {
 
   void EndLocked() {
     open_ = false;
-    Write("{\"v\":1,\"e\":\"end\",\"s\":\"" + session_.id + "\",\"t\":" + std::to_string(Now()) + "}");
+    if (options_.server_region) options_.server_region->Clear();
+    if (!options_.folder.empty()) {
+      Write("{\"v\":1,\"e\":\"end\",\"s\":\"" + session_.id + "\",\"t\":" + std::to_string(Now()) + "}");
+    }
     session_ = Session{};
   }
 

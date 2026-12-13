@@ -23,13 +23,19 @@ use windows_sys::Win32::{
             OFN_FILEMUSTEXIST, OFN_HIDEREADONLY, OFN_NOCHANGEDIR, OFN_PATHMUSTEXIST, OPENFILENAMEW,
         },
         HiDpi::GetDpiForWindow,
-        Shell::ShellExecuteW,
+        Shell::{SetCurrentProcessExplicitAppUserModelID, ShellExecuteW},
         WindowsAndMessaging::{
             GetWindowRect, IsIconic, IsZoomed, SendMessageW, ICON_BIG, ICON_SMALL, SW_SHOWNORMAL,
             WM_GETICON, WM_SETICON,
         },
     },
 };
+
+pub fn use_launcher_identity() {
+    unsafe {
+        SetCurrentProcessExplicitAppUserModelID(windows_sys::w!("ElixirProject.Elixir"));
+    }
+}
 
 pub fn inherited_pipes() -> bool {
     [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE]
@@ -114,6 +120,7 @@ fn allowed_link(raw: &str) -> Option<Url> {
         return None;
     }
     let valid = match url.host_str()? {
+        "rovalra.com" => raw == "https://rovalra.com/",
         "github.com" => {
             url.path().trim_end_matches('/') == "/angie-74/Elixir" && url.query().is_none()
         }

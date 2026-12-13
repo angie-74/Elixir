@@ -30,6 +30,8 @@ struct WeatherCode {
 };
 
 WeatherCode WeatherShader(WeatherKind kind, WeatherDepth depth);
+WeatherCode LiveShader(WeatherDepth depth);
+void FillLiveValues(WeatherKind kind, const ShaderLook& look, unsigned char values[kWeatherBytes]);
 
 struct WeatherView {
   double eye[3] = {0.0, 0.0, 0.0};

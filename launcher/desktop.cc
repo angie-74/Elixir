@@ -177,7 +177,9 @@ int RunDesktop(elixir::launcher::ui::App& app, const std::wstring& path, const s
   child_output.Close();
   AllowSetForegroundWindow(process.dwProcessId);
   bool quit = false;
+  app.SetDesktopProcess(process.dwProcessId);
   const int result = pipe.Pump(app, child.value, &quit);
+  app.SetDesktopProcess(0);
   pipe.Stop();
   if (WaitForSingleObject(child.value, 0) == WAIT_TIMEOUT) {
     EnumWindows(CloseDesktop, process.dwProcessId);

@@ -6,9 +6,14 @@
 #include <atomic>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
+
+namespace elixir {
+struct GameOverlayState;
+}
 
 namespace elixir::window {
 class GameWindow;
@@ -57,6 +62,8 @@ class GameSession {
   GameSession& operator=(const GameSession&) = delete;
 
   bool Open(const GameSessionOptions& options, std::string* error);
+  void EnableOverlay(const GameOverlayState& initial, const std::filesystem::path& config_file,
+                     std::function<std::wstring()> region);
   void* native_window() const { return native_window_; }
   GameSessionGeometry Geometry() const;
 

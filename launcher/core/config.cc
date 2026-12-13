@@ -174,6 +174,7 @@ Json ConfigToJson(const LauncherConfig& config) {
   integrations.Set("discord_join_button", config.integrations.discord_join_button);
   integrations.Set("discord_allow_game_presence", config.integrations.discord_allow_game_presence);
   integrations.Set("server_location", config.integrations.server_location);
+  integrations.Set("overlay_region", config.integrations.overlay_region);
   integrations.Set("activity_history", config.integrations.activity_history);
   Json& mods = root.Set("mods", Json::MakeObject());
   mods.Set("enabled", config.mods.enabled);
@@ -314,6 +315,7 @@ LauncherConfig ConfigFromJson(const Json& json, std::vector<std::string>* warnin
     reader.Bool(integrations, "integrations", "discord_join_button", &out.discord_join_button);
     reader.Bool(integrations, "integrations", "discord_allow_game_presence", &out.discord_allow_game_presence);
     reader.Bool(integrations, "integrations", "server_location", &out.server_location);
+    reader.Bool(integrations, "integrations", "overlay_region", &out.overlay_region);
     reader.Bool(integrations, "integrations", "activity_history", &out.activity_history);
   }
   if (const Json* mods = reader.Section("mods")) {

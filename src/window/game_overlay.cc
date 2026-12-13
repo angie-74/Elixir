@@ -1,0 +1,1126 @@
+#include "window/game_overlay.h"
+
+#include <d2d1.h>
+#include <dwrite.h>
+#include <dwmapi.h>
+#include <windowsx.h>
+#include <wrl/client.h>
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdio>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+#include "graphics/sky_names.h"
+#include "window/overlay_crosshair_editor.h"
+#include "window/sky_thumbnails.h"
+
+namespace elixir {
+namespace {
+
+using Microsoft::WRL::ComPtr;
+using Rect = D2D1_RECT_F;
+using Point = D2D1_POINT_2F;
+
+constexpr wchar_t kWindowClass[] = L"ElixirGameOverlay";
+constexpr float kWidth = 872.0f;
+constexpr float kHeight = 570.0f;
+constexpr float kRegionWidth = 125.0f;
+constexpr UINT32 kText = 0xf8f8fa;
+constexpr UINT32 kMuted = 0xc0c0c6;
+constexpr UINT32 kDark = 0x101014;
+constexpr UINT32 kBorder = 0xffffff;
+constexpr UINT32 kPositive = 0x91dfba;
+constexpr UINT_PTR kExitTimer = 1;
+
+enum Control {
+  None = -1, Master, EffectsMode, Reset, CrosshairMode, ExitButton, Rebind, Light, Ground, Everything, Cross, Signal,
+  Tab, Sky = Tab + 3, Effect = Sky + 9, Slider = Effect + kShaderCount, Count = Slider + kShaderCount
+};
+
+enum Face { Small, Body, Label, Heading, Title, Stat, Region, FaceCount };
+constexpr float kSizes[] = {12, 14, 14, 16, 21, 17, 13};
+constexpr const wchar_t* kEffects[] = {
+    L"Sharpen", L"Vibrance", L"Contrast", L"Warmth", L"Vignette", L"Bloom", L"Motion blur",
+    L"Ambient occlusion", L"Reflections", L"Global illumination", L"Tone mapping", L"God rays",
+    L"Contact shadows", L"Depth of field", L"Lens flare", L"Fog"};
+constexpr const wchar_t* kTabs[] = {L"Color", L"Lighting", L"Depth & motion"};
+constexpr int kRows[3][6] = {{0, 1, 2, 3, 4, 10}, {5, 7, 9, 11, 12, 14}, {6, 8, 13, 15, -1, -1}};
+constexpr const wchar_t* kSkies[] = {L"Default", L"Clear", L"Clouds", L"Sunset", L"Dusk",
+                                     L"Rain", L"Storm", L"Snow", L"Aurora"};
+static_assert(std::size(kEffects) == kShaderCount);
+static_assert(std::size(kSkies) == kSkyNames.size() + 1);
+
+Rect Box(float x, float y, float w, float h) { return {x, y, x + w, y + h}; }
+Rect Grow(Rect r, float by) { return {r.left - by, r.top - by, r.right + by, r.bottom + by}; }
+float Middle(Rect r) { return (r.top + r.bottom) * .5f; }
+
+std::wstring CountryCode(std::wstring country) {
+  if (country.size() <= 3) return country;
+  const auto match = [](LPWSTR locale, DWORD, LPARAM data) -> BOOL {
+    auto& name = *reinterpret_cast<std::wstring*>(data);
+    wchar_t full[128], code[4];
+    if (GetLocaleInfoEx(locale, LOCALE_SENGLISHCOUNTRYNAME, full, static_cast<int>(std::size(full))) &&
+        CompareStringOrdinal(full, -1, name.c_str(), -1, TRUE) == CSTR_EQUAL &&
+        GetLocaleInfoEx(locale, LOCALE_SISO3166CTRYNAME, code, static_cast<int>(std::size(code))) == 3) {
+      name = code;
+      return FALSE;
+    }
+    return TRUE;
+  };
+  EnumSystemLocalesEx(match, LOCALE_SPECIFICDATA, reinterpret_cast<LPARAM>(&country), nullptr);
+  return country.size() == 2 ? country : L"";
+}
+
+std::wstring RegionLabel(const std::wstring& value, IDWriteFactory* writer, IDWriteTextFormat* font) {
+  const auto fits = [&](const std::wstring& text) {
+    ComPtr<IDWriteTextLayout> layout;
+    DWRITE_TEXT_METRICS metrics{};
+    return SUCCEEDED(writer->CreateTextLayout(text.data(), static_cast<UINT32>(text.size()), font,
+                                               8192, 24, &layout)) &&
+           SUCCEEDED(layout->GetMetrics(&metrics)) && metrics.width <= kRegionWidth;
+  };
+  if (value.empty() || fits(value)) return value;
+  const auto first = value.find(L", ");
+  const auto last = value.rfind(L", ");
+  auto place = value.substr(0, first);
+  if (last != std::wstring::npos) {
+    if (first != last && !fits(place)) place = value.substr(first + 2, last - first - 2);
+    const auto country = CountryCode(value.substr(last + 2));
+    if (!country.empty() && fits(place + L", " + country)) return place + L", " + country;
+  }
+  if (fits(place)) return place;
+  for (auto end = place.rfind(L' '); end != std::wstring::npos && end > 0; end = place.rfind(L' ', end - 1)) {
+    const auto shorter = place.substr(0, end) + L"…";
+    if (fits(shorter)) return shorter;
+  }
+  return place;
+}
+
+std::wstring Shortcut(const GameOverlayState& state) {
+  std::wstring name;
+  if (state.modifiers & MOD_CONTROL) name += L"Ctrl + ";
+  if (state.modifiers & MOD_ALT) name += L"Alt + ";
+  if (state.modifiers & MOD_SHIFT) name += L"Shift + ";
+  if (state.hotkey >= VK_F1 && state.hotkey <= VK_F24) name += L"F" + std::to_wstring(state.hotkey - VK_F1 + 1);
+  else name += static_cast<wchar_t>(state.hotkey);
+  return name;
+}
+
+UINT Modifier(UINT key) {
+  if (key == VK_LWIN || key == VK_RWIN) return MOD_WIN;
+  if (key == VK_SHIFT || key == VK_LSHIFT || key == VK_RSHIFT) return MOD_SHIFT;
+  if (key == VK_MENU || key == VK_LMENU || key == VK_RMENU) return MOD_ALT;
+  if (key == VK_CONTROL || key == VK_LCONTROL || key == VK_RCONTROL) return MOD_CONTROL;
+  return 0;
+}
+
+UINT HeldModifiers() {
+  UINT result = 0;
+  for (UINT key : {VK_SHIFT, VK_CONTROL, VK_MENU, VK_LWIN, VK_RWIN}) {
+    if (GetKeyState(key) < 0) result |= Modifier(key);
+  }
+  return result;
+}
+
+void Backdrop(HWND window) {
+  const MARGINS glass{-1, -1, -1, -1};
+  DwmExtendFrameIntoClientArea(window, &glass);
+  const DWORD dark = 1, square = 1, no_border = 0xfffffffeu, acrylic = 3;
+  DwmSetWindowAttribute(window, 20, &dark, sizeof(dark));
+  DwmSetWindowAttribute(window, 33, &square, sizeof(square));
+  DwmSetWindowAttribute(window, 34, &no_border, sizeof(no_border));
+  if (SUCCEEDED(DwmSetWindowAttribute(window, 38, &acrylic, sizeof(acrylic)))) return;
+  struct Accent { int state, flags; DWORD tint; int animation; } accent{3, 0, 0, 0};
+  struct Attribute { int type; void* data; SIZE_T size; } attribute{19, &accent, sizeof(accent)};
+  const auto set = reinterpret_cast<BOOL(WINAPI*)(HWND, Attribute*)>(
+      GetProcAddress(GetModuleHandleW(L"user32.dll"), "SetWindowCompositionAttribute"));
+  if (set) set(window, &attribute);
+}
+
+struct Painter : overlay_ui::Canvas {
+  const ComPtr<IDWriteTextFormat>* fonts;
+
+  void Text(std::wstring_view value, Rect r, Face face = Body, UINT32 color = kText,
+            DWRITE_TEXT_ALIGNMENT align = DWRITE_TEXT_ALIGNMENT_LEADING, float alpha = 1) {
+    auto* format = fonts[face].Get();
+    format->SetTextAlignment(align);
+    target->DrawTextW(value.data(), static_cast<UINT32>(value.size()), format, r, Ink(color, alpha),
+                      D2D1_DRAW_TEXT_OPTIONS_CLIP);
+  }
+
+  void Center(std::wstring_view value, Rect r, Face face = Label, UINT32 color = kText, float alpha = 1) {
+    Text(value, r, face, color, DWRITE_TEXT_ALIGNMENT_CENTER, alpha);
+  }
+
+  void Arc(float x, float y, float radius, float start, float end, UINT32 color, float alpha) {
+    Point previous{};
+    for (int i = 0; i <= 16; ++i) {
+      const float angle = start + (end - start) * i / 16;
+      const Point next{x + radius * std::cos(angle), y + radius * std::sin(angle)};
+      if (i) Line(previous.x, previous.y, next.x, next.y, color, alpha, 1.65f);
+      previous = next;
+    }
+  }
+
+  void Symbol(int id, float x, float y, UINT32 color, float size) {
+    D2D1_MATRIX_3X2_F saved{};
+    target->GetTransform(&saved);
+    target->SetTransform(D2D1::Matrix3x2F(size, 0, 0, size, x, y) * saved);
+    const auto line = [&](float a, float b, float c, float d) { Line(a, b, c, d, color, 1, 1.5f); };
+    if (id == EffectsMode) {
+      for (int i : {-1, 0, 1}) {
+        const float y0 = i * 5.f;
+        const float x0 = i == 0 ? 3.f : -3.f;
+        line(-8, y0, x0 - 2, y0);
+        line(x0 + 2, y0, 8, y0);
+        target->DrawEllipse({{x0, y0}, 1.8f, 1.8f}, Ink(color), 1.45f);
+      }
+    } else if (id == CrosshairMode) {
+      target->DrawEllipse({{0, 0}, 6.3f, 6.3f}, Ink(color), 1.5f);
+      for (const float d : {-1.f, 1.f}) {
+        line(0, d * 4, 0, d * 9);
+        line(d * 4, 0, d * 9, 0);
+      }
+      Dot(0, 0, 1.2f, color);
+    } else if (id == Reset) {
+      Arc(0, 0, 6.2f, -2.66f, 2.65f, color, 1);
+      line(-6.6f, -7.8f, -6.6f, -2.2f);
+      line(-7.2f, -2.4f, -1.8f, -2.4f);
+    } else if (id == Rebind) {
+      Outline(Box(-9, -6, 18, 12), 2.5f, .86f, 1.45f);
+      for (int i = -2; i <= 2; ++i) {
+        Dot(i * 3.f, -2.5f, .7f, color);
+        Dot(i * 3.f, 0, .7f, color);
+      }
+      line(-4, 3, 4, 3);
+    } else if (id == Sky) {
+      Arc(2, -.5f, 5.9f, -2.99f, 1.57f, color, 1);
+      Arc(-4.3f, 1.1f, 4.3f, 1.57f, 4.93f, color, 1);
+      line(-4.3f, 5.4f, 2, 5.4f);
+    }
+    target->SetTransform(saved);
+  }
+};
+
+}
+
+struct GameOverlay::Impl {
+  HWND game = nullptr;
+  HWND window = nullptr;
+  GameOverlayState value;
+  OverlayCrosshairEditor editor;
+  Callback preview;
+  Callback save;
+  ComPtr<ID2D1Factory> factory;
+  ComPtr<IDWriteFactory> writer;
+  ComPtr<IDWriteTextFormat> fonts[FaceCount];
+  ComPtr<ID2D1HwndRenderTarget> target;
+  ComPtr<ID2D1SolidColorBrush> brush;
+  std::array<ComPtr<ID2D1BitmapBrush>, std::size(kSkies)> images;
+  std::array<Rect, Count> hits{};
+  std::vector<int> order;
+  std::array<float, Count> checks{};
+  std::array<float, Count> hovering{};
+  std::array<float, Count> pressure{};
+  std::array<overlay_ui::Motion, kShaderCount> strengths{};
+  std::array<double, 32> history{};
+  int samples = 0;
+  int page = 0;
+  int hot = None;
+  int pressed = None;
+  int focus = None;
+  UINT modifiers = 0;
+  overlay_ui::Motion tab, mode, reflection, hint;
+  float panel = 1;
+  float rows = 1;
+  float scale = 1;
+  float left = 0;
+  float top = 0;
+  float reveal = 1;
+  double fps = 0;
+  double ping_ms = -1;
+  std::wstring region;
+  std::wstring region_label;
+  ULONGLONG opened = 0, frame = 0, stats = 0, pulse = 0, dismissed = 0;
+  float exit_from = 0, signal = 0;
+  bool show_ping = false;
+  bool crosshair = false;
+  bool editor_drag = false;
+  bool closing = false;
+  bool capturing = false;
+  bool invalid_key = false;
+  bool tracking = false;
+  bool keyboard = false;
+  bool dirty = true;
+
+  bool Graphics();
+  bool EnsureTarget();
+  bool Open();
+  void Finish();
+  void SyncBounds();
+  void Tick(double rate, double ping);
+  void Repaint(HDC copy = nullptr);
+  void Layout();
+  void Draw(Painter& p);
+  void DrawEffects(Painter& p);
+  bool DrawImage(Painter& p, int index, Rect box);
+  void DrawStats(Painter& p);
+  void DrawSky(Painter& p, int index, Rect box);
+  void Animate(ULONGLONG now);
+  void Publish();
+  void Activate(int id);
+  void Adjust(int index, int strength);
+  void Drag(float x);
+  void Key(UINT key, bool down, LPARAM flags);
+  int Hit(float x, float y) const;
+  LRESULT Message(UINT message, WPARAM w, LPARAM l);
+  static LRESULT CALLBACK Procedure(HWND hwnd, UINT message, WPARAM w, LPARAM l);
+};
+
+bool GameOverlay::Impl::Graphics() {
+  if (FAILED(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, factory.GetAddressOf()))) return false;
+  if (FAILED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory),
+                                 reinterpret_cast<IUnknown**>(writer.GetAddressOf())))) return false;
+  for (int i = 0; i < FaceCount; ++i) {
+    const auto weight = i < Label ? DWRITE_FONT_WEIGHT_NORMAL : DWRITE_FONT_WEIGHT_SEMI_BOLD;
+    if (FAILED(writer->CreateTextFormat(L"Segoe UI", nullptr, weight, DWRITE_FONT_STYLE_NORMAL,
+                                        DWRITE_FONT_STRETCH_NORMAL, kSizes[i], L"en-us", &fonts[i]))) return false;
+    fonts[i]->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+    fonts[i]->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+  }
+  ComPtr<IDWriteInlineObject> ellipsis;
+  if (SUCCEEDED(writer->CreateEllipsisTrimmingSign(fonts[Region].Get(), &ellipsis))) {
+    const DWRITE_TRIMMING trim{DWRITE_TRIMMING_GRANULARITY_CHARACTER, 0, 0};
+    fonts[Region]->SetTrimming(&trim, ellipsis.Get());
+  }
+  return true;
+}
+
+bool GameOverlay::Impl::EnsureTarget() {
+  RECT client{};
+  if (!window || !GetClientRect(window, &client) || client.right <= 0 || client.bottom <= 0) return false;
+  const auto size = D2D1::SizeU(client.right, client.bottom);
+  if (target && (target->GetPixelSize().width != size.width || target->GetPixelSize().height != size.height) &&
+      FAILED(target->Resize(size))) {
+    images = {};
+    brush.Reset();
+    target.Reset();
+  }
+  if (!target) {
+    const auto props = D2D1::RenderTargetProperties(D2D1_RENDER_TARGET_TYPE_DEFAULT,
+        D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED), 96, 96);
+    const auto native = D2D1::HwndRenderTargetProperties(window, size, D2D1_PRESENT_OPTIONS_IMMEDIATELY);
+    if (FAILED(factory->CreateHwndRenderTarget(props, native, &target))) return false;
+    target->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+  }
+  return brush || SUCCEEDED(target->CreateSolidColorBrush(D2D1::ColorF(kText), &brush));
+}
+
+bool GameOverlay::Impl::Open() {
+  if (!IsWindow(game) || !Graphics()) return false;
+  WNDCLASSEXW type{};
+  type.cbSize = sizeof(type);
+  type.lpfnWndProc = Procedure;
+  type.lpszClassName = kWindowClass;
+  type.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+  GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                     reinterpret_cast<LPCWSTR>(&Procedure), &type.hInstance);
+  if (!RegisterClassExW(&type) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) return false;
+  const bool foreground = GetForegroundWindow() == game;
+  if (!CreateWindowExW(WS_EX_TOOLWINDOW, kWindowClass, L"Elixir · Effects", WS_POPUP, 0, 0, 1, 1,
+                       game, nullptr, type.hInstance, this)) return false;
+  Backdrop(window);
+  editor.SetOwner(window);
+  Layout();
+  SyncBounds();
+  if (!EnsureTarget()) {
+    DestroyWindow(window);
+    return false;
+  }
+  opened = GetTickCount64();
+  Animate(opened);
+  Repaint();
+  if (IsWindowVisible(game) && !IsIconic(game)) {
+    ShowWindow(window, foreground ? SW_SHOW : SW_SHOWNOACTIVATE);
+    if (foreground) SetFocus(window);
+  }
+  return true;
+}
+
+void GameOverlay::Impl::Finish() {
+  if (!window || closing) return;
+  closing = true;
+  const HWND owner = game;
+  const bool restore = GetForegroundWindow() == window;
+  const auto state = value;
+  auto commit = std::move(save);
+  pressed = None;
+  if (GetCapture() == window) ReleaseCapture();
+  if (value.animations && reveal > 0 && IsWindowVisible(window) && IsWindowVisible(owner) &&
+      !IsIconic(owner) && SetTimer(window, kExitTimer, 15, nullptr)) {
+    dismissed = GetTickCount64();
+    exit_from = reveal;
+    SetWindowLongPtrW(window, GWL_EXSTYLE,
+                      GetWindowLongPtrW(window, GWL_EXSTYLE) | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE);
+  } else {
+    DestroyWindow(window);
+  }
+  if (restore && IsWindow(owner) && IsWindowVisible(owner) && !IsIconic(owner)) {
+    SetActiveWindow(owner);
+    SetFocus(owner);
+  }
+  if (commit) commit(state);
+}
+
+void GameOverlay::Impl::SyncBounds() {
+  RECT client{}, previous{};
+  POINT origin{};
+  if (!GetClientRect(game, &client) || !ClientToScreen(game, &origin) || client.right <= 0 || client.bottom <= 0) return;
+  GetWindowRect(window, &previous);
+  if (previous.left != origin.x || previous.top != origin.y ||
+      previous.right - previous.left != client.right || previous.bottom - previous.top != client.bottom) {
+    SetWindowPos(window, nullptr, origin.x, origin.y, client.right, client.bottom,
+                 SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOOWNERZORDER);
+    dirty = true;
+  }
+  const float dpi = static_cast<float>(GetDpiForWindow(game)) / 96;
+  const float next = std::min({std::max(1.0f, dpi), client.right / (kWidth + 42), client.bottom / (kHeight + 42)});
+  if (next != scale) dirty = true;
+  scale = next;
+  left = (client.right - kWidth * scale) * .5f;
+  top = (client.bottom - kHeight * scale) * .5f;
+}
+
+void GameOverlay::Impl::Tick(double rate, double ping) {
+  if (!window) return;
+  const auto now = GetTickCount64();
+  if (now - frame < 15) return;
+  if (!IsWindow(game)) {
+    Finish();
+    return;
+  }
+  SyncBounds();
+  if (!IsWindowVisible(game) || IsIconic(game)) {
+    if (IsWindowVisible(window)) ShowWindow(window, SW_HIDE);
+    frame = now;
+    return;
+  }
+  if (!IsWindowVisible(window)) ShowWindow(window, SW_SHOWNOACTIVATE);
+  if (crosshair && editor.Tick()) dirty = true;
+  const double latency = std::isfinite(ping) && ping >= 0 ? std::round(ping) : -1;
+  if (latency != ping_ms) {
+    ping_ms = latency;
+    if (value.animations && ping_ms >= 0 && now - pulse > 450) pulse = now;
+    dirty = true;
+  }
+  if (now - stats >= 300 && std::isfinite(rate)) {
+    stats = now;
+    fps = std::clamp(rate, 0.0, 9999.0);
+    if (fps > 0) {
+      std::move(history.begin() + 1, history.end(), history.begin());
+      history.back() = fps;
+      samples = std::min(samples + 1, static_cast<int>(history.size()));
+    }
+    dirty = true;
+  }
+  Animate(now);
+  if (dirty) InvalidateRect(window, nullptr, FALSE);
+}
+
+void GameOverlay::Impl::Repaint(HDC copy) {
+  if (!EnsureTarget()) return;
+  ComPtr<ID2D1DCRenderTarget> dc;
+  ComPtr<ID2D1SolidColorBrush> local;
+  ID2D1RenderTarget* canvas = target.Get();
+  if (copy) {
+    RECT client{};
+    GetClientRect(window, &client);
+    const auto props = D2D1::RenderTargetProperties(D2D1_RENDER_TARGET_TYPE_SOFTWARE,
+        D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_IGNORE), 96, 96);
+    if (FAILED(factory->CreateDCRenderTarget(&props, &dc)) || FAILED(dc->BindDC(copy, &client)) ||
+        FAILED(dc->CreateSolidColorBrush(D2D1::ColorF(kText), &local))) return;
+    canvas = dc.Get();
+    canvas->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+  }
+  canvas->BeginDraw();
+  canvas->Clear(D2D1::ColorF(0x09090d, .46f * reveal));
+  const float zoom = scale * (.98f + .02f * reveal);
+  canvas->SetTransform(D2D1::Matrix3x2F(zoom, 0, 0, zoom, left + (scale - zoom) * kWidth * .5f,
+                                       top + (scale - zoom) * kHeight * .5f + (1 - reveal) * 12 * scale));
+  Painter painter{{canvas, copy ? local.Get() : brush.Get(), reveal}, fonts};
+  Draw(painter);
+  const HRESULT result = canvas->EndDraw();
+  if (copy) return;
+  dirty = FAILED(result);
+  if (dirty) {
+    images = {};
+    brush.Reset();
+    target.Reset();
+  }
+}
+
+void GameOverlay::Impl::Layout() {
+  order.clear();
+  hits.fill({});
+  const auto add = [&](int id, Rect box) {
+    hits[id] = box;
+    order.push_back(id);
+  };
+  if (!crosshair) {
+    add(Master, Box(340, 82, 115, 36));
+    add(Cross, Box(472, 82, 36, 36));
+    for (int i = 0; i < 3; ++i) add(Tab + i, Box(24 + 160.0f * i, 134, 160, 34));
+    for (int i = 0; i < 6; ++i) {
+      const int index = kRows[page][i];
+      if (index < 0) continue;
+      const float y = 186.0f + i * 48;
+      add(Effect + index, Box(474, y + 4, 38, 38));
+      add(Slider + index, Box(216, y + 5, 198, 36));
+    }
+    if (page == 2) {
+      add(Ground, Box(221, 400, 139, 34));
+      add(Everything, Box(360, 400, 144, 34));
+    }
+    add(Light, Box(744, 82, 112, 36));
+    for (int i = 0; i < 9; ++i) add(Sky + i, Box(564.0f + (i % 3) * 98, 132.0f + (i / 3) * 67, 90, 59));
+    add(Rebind, Box(564, 399, 286, 43));
+  }
+  add(EffectsMode, Box(18, 522, 125, 34));
+  add(CrosshairMode, Box(143, 522, 125, 34));
+  add(Reset, Box(298, 520, 149, 38));
+  add(ExitButton, Box(760, 520, 94, 38));
+  add(Signal, Box(574, 6, 134, 40));
+}
+
+int GameOverlay::Impl::Hit(float x, float y) const {
+  for (int id : order) {
+    const auto r = hits[id];
+    if (x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) return id;
+  }
+  return None;
+}
+
+void GameOverlay::Impl::Animate(ULONGLONG now) {
+  const float dt = value.animations && frame != 0 ? std::min(50.0f, static_cast<float>(now - frame)) : 1000;
+  const auto approach = [&](float& current, float goal, float duration) {
+    if (current == goal) return;
+    const float diff = goal - current;
+    if (std::abs(diff) <= dt / duration) current = goal;
+    else current += std::copysign(dt / duration, diff);
+    dirty = true;
+  };
+  const float time = value.animations ? static_cast<float>(now - opened) / 290 : 1;
+  const float visible = overlay_ui::Ease(time);
+  if (visible != reveal) dirty = true;
+  reveal = visible;
+  const bool animate = value.animations && frame != 0;
+  frame = now;
+  tab.Update(now, static_cast<float>(page), animate ? 320.f : 0.f, dirty);
+  mode.Update(now, crosshair ? 1.f : 0.f, animate ? 320.f : 0.f, dirty);
+  reflection.Update(now, value.reflect_everything ? 1.f : 0.f, animate ? 320.f : 0.f, dirty);
+  hint.Update(now, show_ping || hot == Signal || (keyboard && focus == Signal) ? 1.f : 0.f,
+              animate ? 170.f : 0.f, dirty);
+  const float sample = value.animations && pulse && ping_ms >= 0 ? std::min(1.f, (now - pulse) / 430.f) : 1.f;
+  if (sample < 1 || signal != 0) dirty = true;
+  signal = sample < 1 ? std::sin(sample * 3.14159f) : 0;
+  const auto check = [&](int id, bool on) { approach(checks[id], on ? 1.f : 0.f, on ? 245.f : 175.f); };
+  check(Master, value.enabled);
+  check(Light, value.sky_light);
+  approach(panel, 1.f, 210);
+  approach(rows, 1.f, 175);
+  for (std::size_t i = 0; i < kShaderCount; ++i) {
+    check(Effect + static_cast<int>(i), value.checked[i]);
+    const float level = static_cast<float>(value.strength[i] - 1) / 99;
+    strengths[i].Update(now, level, animate && pressed != Slider + static_cast<int>(i) ? 160.f : 0.f, dirty);
+  }
+  for (std::size_t i = 0; i < std::size(kSkies); ++i) {
+    const bool selected = i == 0 ? value.sky.empty() : value.sky == kSkyNames[i - 1];
+    approach(checks[Sky + i], selected ? 1.f : 0.f, selected ? 255.f : 180.f);
+  }
+  for (int i = 0; i < Count; ++i) {
+    approach(hovering[i], hot == i || (keyboard && focus == i) ? 1.f : 0.f, 140);
+    approach(pressure[i], pressed == i ? 1.f : 0.f, pressed == i ? 70.f : 200.f);
+  }
+}
+
+void GameOverlay::Impl::DrawStats(Painter& p) {
+  p.Card(Box(20, 0, 832, 52), 26);
+  DrawImage(p, 0, Box(33, 10, 32, 32));
+  p.Text(L"Elixir", Box(74, 0, 68, 52), Stat);
+  for (int x : {141, 256, 467, 574, 708}) p.Line(static_cast<float>(x), 14, static_cast<float>(x), 38, kText, .13f);
+  SYSTEMTIME time{};
+  GetLocalTime(&time);
+  wchar_t text[64]{};
+  std::swprintf(text, std::size(text), L"%02u:%02u", static_cast<unsigned>(time.wHour), static_cast<unsigned>(time.wMinute));
+  p.target->DrawEllipse(D2D1::Ellipse({169, 26}, 8, 8), p.Ink(kText, .9f), 1.4f);
+  p.Line(169, 21, 169, 26, kText, 1, 1.5f);
+  p.Line(169, 26, 172, 28, kText, 1, 1.5f);
+  p.Text(text, Box(186, 0, 62, 52), Stat);
+  const double high = std::max(60.0, *std::max_element(history.begin(), history.end()) * 1.08);
+  p.Line(275, 36, 369, 36, kText, .13f);
+  for (int i = 1; i < samples; ++i) {
+    const auto j = history.size() - i;
+    const float x = 369 - 3.0f * (i - 1);
+    p.Line(x, 36 - static_cast<float>(history[j] * 21 / high), x - 3,
+           36 - static_cast<float>(history[j - 1] * 21 / high), kPositive, .96f, 1.6f);
+  }
+  if (samples) p.Dot(369, 36 - static_cast<float>(history.back() * 21 / high), 2.4f, kPositive);
+  if (fps > 0) std::swprintf(text, std::size(text), L"%.0f", fps);
+  p.Text(fps > 0 ? text : L"—", Box(376, 0, 47, 52), Stat, kText, DWRITE_TEXT_ALIGNMENT_TRAILING);
+  p.Text(L"FPS", Box(429, 1, 33, 52), Small, kMuted);
+  if (fps > 0) std::swprintf(text, std::size(text), L"%.1f ms", 1000 / fps);
+  p.Center(fps > 0 ? text : L"— ms", Box(468, 0, 105, 52), Heading);
+  p.Fill(Grow(hits[Signal], -3), 17, kText, .07f * hovering[Signal]);
+  const auto tint = ping_ms >= 0 ? kText : kMuted;
+  p.Dot(595, 31, 1.45f, tint);
+  for (int i = 1; i <= 3; ++i) {
+    p.Arc(595, 31, (3.7f * i + .5f) * (1 + signal * .06f), -2.38f, -.76f,
+          tint, .76f + .24f * signal);
+  }
+  p.Text(L"Ping", Box(611, 0, 31, 52), Small, kMuted);
+  if (ping_ms >= 0) std::swprintf(text, std::size(text), L"%.0f ms", std::min(9999.0, ping_ms));
+  p.Center(ping_ms >= 0 ? text : L"—", Box(638, 0, 65, 52), Label, tint);
+  if (!region_label.empty()) {
+    p.Center(L"Region (est.)", Box(714, 6, kRegionWidth, 18), Small, kMuted);
+    p.Center(region_label, Box(714, 23, kRegionWidth, 20), Region);
+    return;
+  }
+  p.Outline(Box(726, 19, 17, 12), 2, .8f, 1.3f);
+  p.Line(731, 34, 738, 34, kText, .8f, 1.3f);
+  RECT size{};
+  GetClientRect(game, &size);
+  std::swprintf(text, std::size(text), L"%ld × %ld", size.right, size.bottom);
+  p.Center(text, Box(747, 0, 96, 52), Label);
+}
+
+bool GameOverlay::Impl::DrawImage(Painter& p, int index, Rect box) {
+  ComPtr<ID2D1BitmapBrush> temporary;
+  auto& tile = p.target == target.Get() ? images[index] : temporary;
+  const UINT32 width = index == 0 ? 64 : overlay_art::kSkyWidth;
+  const UINT32 height = index == 0 ? 64 : overlay_art::kSkyHeight;
+  if (!tile) {
+    const auto* pixels = index == 0 ? overlay_art::LogoPixels() : overlay_art::SkyPixels(index);
+    const auto format = D2D1::BitmapProperties(
+        D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED), 96, 96);
+    ComPtr<ID2D1Bitmap> bitmap;
+    if (pixels && SUCCEEDED(p.target->CreateBitmap(D2D1::SizeU(width, height), pixels, width * 4, format, &bitmap))) {
+      p.target->CreateBitmapBrush(bitmap.Get(), &tile);
+    }
+  }
+  if (!tile) return false;
+  const float extra = index == 0 ? 0 : .075f * hovering[Sky + index] + .045f * checks[Sky + index];
+  const float zoom = (box.right - box.left) * (1 + extra) / width;
+  const float offset = index == 0 ? 0 : (height * zoom - 38) * .5f;
+  const float radius = index == 0 ? 0 : 9;
+  tile->SetTransform(D2D1::Matrix3x2F(zoom, 0, 0, zoom, (box.left + box.right - width * zoom) * .5f,
+                                      box.top - offset));
+  tile->SetOpacity(p.opacity);
+  p.target->FillRoundedRectangle(D2D1::RoundedRect(box, radius, radius), tile.Get());
+  return true;
+}
+
+void GameOverlay::Impl::DrawSky(Painter& p, int index, Rect box) {
+  const int id = Sky + index;
+  const float selected = checks[id];
+  const float hover = hovering[id];
+  const float lift = -1.8f * hover + 2.2f * pressure[id];
+  box.top += lift;
+  box.bottom += lift;
+  const float x = box.left, y = box.top;
+  const float glow = overlay_ui::Ease(selected);
+  if (glow > 0) p.Fill(Grow(box, 3), 12, kText, .085f * glow);
+  if (index == 0 || !DrawImage(p, index, box)) {
+    p.Fill(box, 9, 0x36363c);
+    p.target->DrawEllipse(D2D1::Ellipse({x + 45, y + 19}, 9.f, 9.f), p.Ink(kText, .85f), 1.6f);
+    p.Line(x + 39, y + 25, x + 51, y + 13, kText, .85f, 1.6f);
+  }
+  p.Fill(Box(x, y + 39, 90, 20), 8, kDark, .86f);
+  p.Fill(Box(x, y + 38, 90, 10), 0, kDark, .74f);
+  if (hover > 0) p.Fill(box, 9, kText, hover * .09f);
+  p.Center(kSkies[index], Box(x, y + 37, 90, 20), Small);
+  p.Outline(box, 9, .15f + .32f * hover);
+  if (selected > 0) {
+    p.Outline(Grow(box, 1), 10, glow, 1.7f);
+    const float size = glow + .51f * selected * (1 - selected);
+    p.Dot(x + 77, y + 12.8f, 9 * size, 0, .25f * glow);
+    p.Dot(x + 77, y + 12, 8.5f * size, kText);
+    p.Mark(x + 77, y + 12, overlay_ui::Ease((selected - .25f) / .75f), kDark);
+  }
+}
+
+void GameOverlay::Impl::Draw(Painter& p) {
+  DrawStats(p);
+  const float normal = p.opacity;
+  const float eased = overlay_ui::Ease(panel);
+  p.opacity *= .36f + .64f * eased;
+  D2D1_MATRIX_3X2_F transform{};
+  p.target->GetTransform(&transform);
+  p.target->SetTransform(D2D1::Matrix3x2F::Translation(0, 6 * (1 - eased)) * transform);
+  if (crosshair) editor.Draw(p.target, writer.Get(), value.crosshair, p.opacity, value.animations);
+  else DrawEffects(p);
+  p.target->SetTransform(transform);
+  p.opacity = normal;
+  p.Card(Box(0, 508, 872, 62));
+  p.Pill(Box(14, 518, 258, 42), 21);
+  const auto chip = Box(18 + 125 * mode.current, 522, 125, 34);
+  const auto labels = [&](UINT32 color) {
+    p.Symbol(EffectsMode, 57, 539, color, .94f + .1f * hovering[EffectsMode]);
+    p.Symbol(CrosshairMode, 172, 539, color, .94f + .1f * hovering[CrosshairMode]);
+    p.Text(L"Effects", Box(73, 522, 66, 34), Label, color);
+    p.Text(L"Crosshair", Box(189, 522, 78, 34), Label, color);
+  };
+  for (int id : {EffectsMode, CrosshairMode}) p.Fill(hits[id], 17, kText, .086f * hovering[id]);
+  labels(kText);
+  p.Chip(chip, 17);
+  p.target->PushAxisAlignedClip(chip, D2D1_ANTIALIAS_MODE_ALIASED);
+  labels(kDark);
+  p.target->PopAxisAlignedClip();
+  const auto reset = Grow(hits[Reset], -1.2f * pressure[Reset]);
+  p.Fill(reset, 11, kText, .07f + hovering[Reset] * .08f);
+  p.Outline(reset, 11, .1f);
+  p.Symbol(Reset, crosshair ? 316.f : 325.f, 539, kText, 1 + .12f * hovering[Reset]);
+  p.Center(crosshair ? L"Reset crosshair" : L"Reset effects", Box(323, 520, 122, 38));
+  p.Text(Shortcut(value) + L" or Esc to close", Box(453, 520, 287, 38), Body, kMuted, DWRITE_TEXT_ALIGNMENT_TRAILING);
+  p.Fill(Grow(hits[ExitButton], -1.2f * pressure[ExitButton]), 11, kText, .90f + hovering[ExitButton] * .1f);
+  p.Center(L"Close", hits[ExitButton], Label, kDark);
+  if (keyboard && focus != None) p.Outline(Grow(hits[focus], 2), 10, .93f, 1.5f);
+  if (hint.current > 0) {
+    const auto tip = Box(499, 56 - 4 * (1 - hint.current), 284, 36);
+    p.opacity *= hint.current;
+    p.Fill(Grow(tip, 2), 14, 0, .35f);
+    p.Fill(tip, 12, 0x222228, .97f);
+    p.Outline(tip, 12, .18f);
+    p.Center(ping_ms >= 0 ? L"Internet ping to 1.1.1.1 (Cloudflare)" : L"No reply from 1.1.1.1 (Cloudflare)",
+             tip, Region);
+    p.opacity = normal;
+  }
+}
+
+void GameOverlay::Impl::DrawEffects(Painter& p) {
+  p.Card(Box(0, 68, 528, 426));
+  p.Card(Box(544, 68, 328, 275));
+  p.Card(Box(544, 359, 328, 135));
+
+  const auto check = [&](int id, float cx, float cy) {
+    p.Check(cx, cy, checks[id], hovering[id], pressure[id]);
+  };
+
+  p.Symbol(EffectsMode, 35, 100, kText, 1.25f);
+  p.Text(L"Effects", Box(57, 79, 218, 42), Title);
+  p.Text(L"Enabled", Box(354, 82, 67, 36), Label, kText, DWRITE_TEXT_ALIGNMENT_TRAILING);
+  check(Master, 442, 100);
+  p.Fill(Grow(hits[Cross], -1.f * pressure[Cross]), 18, kText, .055f + hovering[Cross] * .1f);
+  p.Line(485, 95, 495, 105, kText, 1, 1.5f);
+  p.Line(495, 95, 485, 105, kText, 1, 1.5f);
+  p.Pill(Box(20, 130, 488, 42), 21);
+  const auto chip = Box(24 + 160 * tab.current, 134, 160, 34);
+  for (int i = 0; i < 3; ++i) {
+    p.Fill(hits[Tab + i], 17, kText, .086f * hovering[Tab + i]);
+    p.Center(kTabs[i], hits[Tab + i], Label, kText, .86f + .14f * hovering[Tab + i]);
+  }
+  p.Chip(chip, 17);
+  p.target->PushAxisAlignedClip(chip, D2D1_ANTIALIAS_MODE_ALIASED);
+  for (int i = 0; i < 3; ++i) p.Center(kTabs[i], hits[Tab + i], Label, kDark);
+  p.target->PopAxisAlignedClip();
+  const float normal = p.opacity;
+  p.opacity *= .53f + .47f * checks[Master];
+  const float sky_opacity = p.opacity;
+  const float ease = overlay_ui::Ease(rows);
+  p.opacity *= .36f + .64f * ease;
+  D2D1_MATRIX_3X2_F origin{};
+  p.target->GetTransform(&origin);
+  p.target->SetTransform(D2D1::Matrix3x2F::Translation(0, 5 * (1 - ease)) * origin);
+  for (int i = 0; i < 6; ++i) {
+    const int index = kRows[page][i];
+    if (index < 0) continue;
+    const auto r = hits[Slider + index];
+    const float cy = Middle(r), level = strengths[index].current, on = checks[Effect + index];
+    const float hover = std::max(hovering[Slider + index], hovering[Effect + index]);
+    if (i) p.Line(24, cy - 24, 504, cy - 24, kBorder, .075f);
+    if (hover > 0) p.Fill(Box(14, cy - 22, 500, 44), 9, kText, .035f * hover);
+    p.Text(kEffects[index], Box(25, cy - 18, 184, 36), Label, kText, DWRITE_TEXT_ALIGNMENT_LEADING, .78f + .22f * on);
+    const float glow = hovering[Slider + index];
+    p.Slider(r.left + 10, cy, r.right - r.left - 20, level, on, glow, pressure[Slider + index]);
+    const auto readout = Box(420, cy - 13, 49, 26);
+    p.Fill(readout, 8, kText, .05f + .075f * glow);
+    p.Outline(readout, 8, .07f);
+    p.Center(std::to_wstring(value.strength[index]) + L"%", readout, Small, kText, .75f + .25f * on);
+    check(Effect + index, 493, cy);
+  }
+  if (page == 2) {
+    p.Line(24, 377, 504, 377, kBorder, .075f);
+    p.Text(L"Reflective surfaces", Box(25, 400, 189, 34), Label);
+    p.Pill(Box(217, 396, 291, 42), 21);
+    const auto surface = Box(221 + 141 * reflection.current, 400, 142, 34);
+    p.Center(L"Ground", hits[Ground]);
+    p.Center(L"All surfaces", hits[Everything]);
+    p.Chip(surface, 17);
+    p.target->PushAxisAlignedClip(surface, D2D1_ANTIALIAS_MODE_ALIASED);
+    p.Center(L"Ground", hits[Ground], Label, kDark);
+    p.Center(L"All surfaces", hits[Everything], Label, kDark);
+    p.target->PopAxisAlignedClip();
+    p.Text(L"Applies when Reflections is on.", Box(25, 445, 480, 27), Small, kMuted);
+  }
+  p.target->SetTransform(origin);
+  p.opacity = sky_opacity;
+  p.Symbol(Sky, 575, 100, kText, 1.08f);
+  p.Text(L"Sky & weather", Box(593, 78, 153, 42), Heading);
+  p.Text(L"Sky light", Box(732, 82, 81, 36), Body, kText, DWRITE_TEXT_ALIGNMENT_TRAILING);
+  check(Light, 835, 100);
+  for (int i = 0; i < 9; ++i) DrawSky(p, i, hits[Sky + i]);
+  p.opacity = normal;
+  p.Symbol(Rebind, 575, 381, kText, 1 + .1f * hovering[Rebind]);
+  p.Text(L"Overlay shortcut", Box(593, 365, 223, 32), Heading);
+  p.Fill(hits[Rebind], 10, kText, (capturing ? .13f : .055f) + .06f * hovering[Rebind]);
+  p.Outline(hits[Rebind], 10, capturing ? .85f : .14f);
+  p.Text(capturing ? L"Press a shortcut…" : Shortcut(value), Box(577, 398, 194, 43), Label);
+  p.Text(capturing ? L"Cancel" : L"Change", Box(765, 398, 72, 43), Body, kMuted, DWRITE_TEXT_ALIGNMENT_TRAILING);
+  p.Text(invalid_key ? L"Try F2 or Shift + F3. Alt + F4 is reserved." :
+         capturing ? L"Use F1–F24 or a modified letter or digit." : L"Changes apply immediately.",
+         Box(564, 449, 293, 29), Small, invalid_key ? 0xffb790 : kMuted);
+}
+
+void GameOverlay::Impl::Publish() {
+  dirty = true;
+  if (preview) preview(value);
+}
+
+void GameOverlay::Impl::Activate(int id) {
+  dirty = true;
+  if (id == Signal) {
+    show_ping = !show_ping;
+    return;
+  }
+  show_ping = false;
+  if (id == Rebind) {
+    capturing = !capturing;
+    invalid_key = false;
+    return;
+  }
+  capturing = invalid_key = false;
+  if (id == ExitButton || id == Cross) {
+    Finish();
+    return;
+  }
+  if (id == EffectsMode || id == CrosshairMode) {
+    if (crosshair != (id == CrosshairMode)) {
+      crosshair = id == CrosshairMode;
+      focus = hot = None;
+      panel = value.animations ? 0 : 1;
+      Layout();
+    }
+    return;
+  }
+  if (id >= Tab && id < Sky) {
+    if (page != id - Tab) rows = value.animations ? 0.f : 1.f;
+    page = id - Tab;
+    Layout();
+    return;
+  }
+  if (id == Reset && crosshair) {
+    value.crosshair = CrosshairStyle{};
+  } else if (id == Reset) {
+    value.enabled = true;
+    value.sky_light = false;
+    value.reflect_everything = false;
+    value.sky.clear();
+    value.checked.fill(false);
+    value.strength.fill(kShaderStrengthDefault);
+  } else if (id == Master) {
+    value.enabled = !value.enabled;
+  } else if (!value.enabled) {
+    return;
+  } else if (id == Light) {
+    value.sky_light = !value.sky_light;
+  } else if (id == Ground || id == Everything) {
+    value.reflect_everything = id == Everything;
+  } else if (id >= Sky && id < Effect) {
+    value.sky = id == Sky ? std::string() : std::string(kSkyNames[id - Sky - 1]);
+  } else if (id >= Effect && id < Count) {
+    const int index = id >= Slider ? id - Slider : id - Effect;
+    value.checked[index] = !value.checked[index];
+  } else {
+    return;
+  }
+  Publish();
+}
+
+void GameOverlay::Impl::Adjust(int index, int strength) {
+  if (!value.enabled) return;
+  strength = std::clamp(strength, 1, kShaderStrengthMax);
+  if (value.checked[index] && strength == value.strength[index]) return;
+  value.strength[index] = strength;
+  value.checked[index] = true;
+  Publish();
+}
+
+void GameOverlay::Impl::Drag(float x) {
+  if (pressed < Slider) return;
+  const Rect r = hits[pressed];
+  const float position = std::clamp((x - r.left - 10) / (r.right - r.left - 20), 0.f, 1.f);
+  Adjust(pressed - Slider, 1 + static_cast<int>(std::lround(position * (kShaderStrengthMax - 1))));
+}
+
+void GameOverlay::Impl::Key(UINT key, bool down, LPARAM flags) {
+  if (const UINT bit = Modifier(key)) {
+    if (down) modifiers |= bit;
+    else modifiers &= ~bit;
+    return;
+  }
+  if (!down) return;
+  const bool repeat = (flags & (1LL << 30)) != 0;
+  if (repeat && (capturing || key < VK_LEFT || key > VK_DOWN)) return;
+  const UINT held = modifiers | (GetForegroundWindow() == window ? HeldModifiers() : 0) |
+                    ((flags & (1LL << 29)) ? MOD_ALT : 0);
+  dirty = true;
+  keyboard = true;
+  if (key == VK_F4 && (held & MOD_ALT)) {
+    Finish();
+    return;
+  }
+  if (capturing) {
+    if (key == VK_ESCAPE) {
+      capturing = invalid_key = false;
+    } else if (IsOverlayShortcut(key, held)) {
+      value.hotkey = key;
+      value.modifiers = held;
+      capturing = invalid_key = false;
+      Publish();
+    } else {
+      invalid_key = true;
+    }
+    return;
+  }
+  if ((key == value.hotkey && held == value.modifiers) || key == VK_ESCAPE) {
+    Finish();
+  } else if (key == VK_TAB && (held & MOD_CONTROL)) {
+    Activate(crosshair ? EffectsMode : CrosshairMode);
+  } else if (crosshair) {
+    if (editor.Key(key, held, value.crosshair)) Publish();
+  } else if (key == VK_TAB) {
+    const auto it = std::find(order.begin(), order.end(), focus);
+    const bool back = (held & MOD_SHIFT) != 0;
+    if (it == order.end()) focus = back ? order.back() : order.front();
+    else if (back) focus = it == order.begin() ? order.back() : *(it - 1);
+    else focus = it + 1 == order.end() ? order.front() : *(it + 1);
+  } else if (key == VK_RETURN || key == VK_SPACE) {
+    if (focus != None) Activate(focus);
+  } else if (focus >= Slider) {
+    const auto index = focus - Slider;
+    int level = value.strength[index];
+    if (key == VK_LEFT || key == VK_DOWN) --level;
+    else if (key == VK_RIGHT || key == VK_UP) ++level;
+    else if (key == VK_HOME) level = 1;
+    else if (key == VK_END) level = kShaderStrengthMax;
+    else if (key == VK_PRIOR) level += 10;
+    else if (key == VK_NEXT) level -= 10;
+    else return;
+    Adjust(index, level);
+  } else if (key >= VK_LEFT && key <= VK_DOWN) {
+    const int step = key == VK_LEFT || key == VK_UP ? -1 : 1;
+    if (focus >= Tab && focus < Sky) {
+      focus = Tab + (page + step + 3) % 3;
+      Activate(focus);
+    } else if (focus >= Sky && focus < Effect) {
+      focus = Sky + (focus - Sky + step * ((key == VK_UP || key == VK_DOWN) ? 3 : 1) + 9) % 9;
+      Activate(focus);
+    } else if (focus == Ground || focus == Everything) {
+      focus = step == 1 ? Everything : Ground;
+      Activate(focus);
+    }
+  }
+}
+
+LRESULT GameOverlay::Impl::Message(UINT message, WPARAM w, LPARAM l) {
+  if (closing) {
+    if (message == WM_NCHITTEST) return HTTRANSPARENT;
+    if (message == WM_MOUSEACTIVATE) return MA_NOACTIVATE;
+    if (message == WM_TIMER && w == kExitTimer) {
+      const float t = (GetTickCount64() - dismissed) / 175.f;
+      if (t >= 1 || !IsWindowVisible(game) || IsIconic(game)) {
+        DestroyWindow(window);
+      } else {
+        reveal = exit_from * (1 - t * t * (3 - 2 * t));
+        Repaint();
+      }
+      return 0;
+    }
+    if ((message >= WM_KEYFIRST && message <= WM_KEYLAST) ||
+        (message >= WM_MOUSEFIRST && message <= WM_MOUSELAST) || message == WM_CLOSE) return 0;
+  }
+  switch (message) {
+    case WM_ERASEBKGND: return 1;
+    case WM_PAINT: {
+      PAINTSTRUCT ps{};
+      BeginPaint(window, &ps);
+      Repaint();
+      EndPaint(window, &ps);
+      return 0;
+    }
+    case WM_PRINT:
+    case WM_PRINTCLIENT:
+      if (w) Repaint(reinterpret_cast<HDC>(w));
+      return 0;
+    case WM_SIZE:
+    case WM_DPICHANGED:
+      dirty = true;
+      return 0;
+    case WM_CLOSE:
+      Finish();
+      return 0;
+    case WM_KILLFOCUS:
+      modifiers = 0;
+      capturing = invalid_key = false;
+      dirty = true;
+      return 0;
+    case WM_KEYDOWN:
+    case WM_KEYUP:
+    case WM_SYSKEYDOWN:
+    case WM_SYSKEYUP:
+      Key(static_cast<UINT>(w), message == WM_KEYDOWN || message == WM_SYSKEYDOWN, l);
+      return 0;
+    case WM_CHAR:
+    case WM_SYSCHAR:
+      return 0;
+    case WM_SETCURSOR:
+      SetCursor(LoadCursorW(nullptr, hot == None ? IDC_ARROW : hot >= Slider ? IDC_SIZEWE : IDC_HAND));
+      return TRUE;
+    case WM_MOUSEMOVE:
+    case WM_LBUTTONDOWN:
+    case WM_LBUTTONUP: {
+      const float x = (GET_X_LPARAM(l) - left) / scale;
+      const float y = (GET_Y_LPARAM(l) - top) / scale;
+      const int id = Hit(x, y);
+      if (!tracking) {
+        TRACKMOUSEEVENT watch{sizeof(watch), TME_LEAVE, window, 0};
+        tracking = TrackMouseEvent(&watch) != FALSE;
+      }
+      if (id != hot) {
+        hot = id;
+        dirty = true;
+      }
+      if (message == WM_LBUTTONDOWN) {
+        if (id != Signal) show_ping = false;
+        const bool active = GetForegroundWindow() == window;
+        if (active) SetFocus(window);
+        keyboard = false;
+        if (id != Rebind) capturing = invalid_key = false;
+        pressed = focus = id;
+        editor_drag = crosshair && id == None && x >= 0 && x < kWidth && y >= 68 && y <= 494;
+        dirty = true;
+        if (active && (pressed != None || editor_drag)) SetCapture(window);
+      }
+      if (crosshair && (editor_drag || message == WM_MOUSEMOVE)) {
+        if (message == WM_LBUTTONUP) {
+          editor_drag = false;
+          if (GetCapture() == window) ReleaseCapture();
+        }
+        if (editor.Mouse(message, x, y, w, value.crosshair)) Publish();
+        dirty = true;
+        return 0;
+      }
+      if (pressed >= Slider) Drag(x);
+      if (message == WM_LBUTTONUP && pressed != None) {
+        const int clicked = pressed;
+        pressed = None;
+        if (GetCapture() == window) ReleaseCapture();
+        if (clicked < Slider && clicked == id) Activate(clicked);
+      }
+      return 0;
+    }
+    case WM_CAPTURECHANGED:
+      if (editor_drag) {
+        editor_drag = false;
+        if (editor.Mouse(message, -1, -1, w, value.crosshair)) Publish();
+      }
+      pressed = None;
+      dirty = true;
+      return 0;
+    case WM_MOUSELEAVE:
+      if (crosshair && editor.Mouse(message, -1, -1, w, value.crosshair)) Publish();
+      hot = None;
+      tracking = false;
+      dirty = true;
+      return 0;
+    case WM_MOUSEWHEEL:
+      if (crosshair) {
+        POINT point{GET_X_LPARAM(l), GET_Y_LPARAM(l)};
+        ScreenToClient(window, &point);
+        if (editor.Mouse(message, (point.x - left) / scale, (point.y - top) / scale, w, value.crosshair)) Publish();
+        dirty = true;
+      } else if (hot >= Slider) {
+        Adjust(hot - Slider, value.strength[hot - Slider] + GET_WHEEL_DELTA_WPARAM(w) / WHEEL_DELTA);
+      }
+      return 0;
+    default:
+      return DefWindowProcW(window, message, w, l);
+  }
+}
+
+LRESULT CALLBACK GameOverlay::Impl::Procedure(HWND hwnd, UINT message, WPARAM w, LPARAM l) {
+  auto* self = reinterpret_cast<Impl*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+  if (message == WM_NCCREATE) {
+    self = static_cast<Impl*>(reinterpret_cast<CREATESTRUCTW*>(l)->lpCreateParams);
+    self->window = hwnd;
+    SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(self));
+  }
+  if (message == WM_NCDESTROY && self) {
+    if (self->dismissed) KillTimer(hwnd, kExitTimer);
+    SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+    self->window = nullptr;
+    self->images = {};
+    self->brush.Reset();
+    self->target.Reset();
+    self = nullptr;
+  }
+  if (self) return self->Message(message, w, l);
+  return DefWindowProcW(hwnd, message, w, l);
+}
+
+GameOverlay::GameOverlay() = default;
+GameOverlay::~GameOverlay() {
+  if (impl_ && impl_->window) DestroyWindow(impl_->window);
+}
+
+bool GameOverlay::Show(HWND game, const GameOverlayState& initial, Callback preview, Callback save) {
+  if (IsOpen()) return true;
+  if (impl_ && impl_->window) DestroyWindow(impl_->window);
+  auto next = std::make_unique<Impl>();
+  next->game = game;
+  next->value = initial;
+  if (!IsKnownSkyName(next->value.sky)) next->value.sky.clear();
+  for (int& strength : next->value.strength) strength = std::clamp(strength, 1, kShaderStrengthMax);
+  if (!IsOverlayShortcut(initial.hotkey, initial.modifiers)) {
+    next->value.hotkey = VK_F2;
+    next->value.modifiers = 0;
+  }
+  next->preview = std::move(preview);
+  next->save = std::move(save);
+  if (!next->Open()) return false;
+  impl_ = std::move(next);
+  return true;
+}
+
+void GameOverlay::Close() {
+  if (IsOpen()) impl_->Finish();
+}
+
+bool GameOverlay::IsOpen() const { return hwnd() != nullptr; }
+bool GameOverlay::CapturingKey() const { return IsOpen() && impl_->capturing; }
+void GameOverlay::SetRegion(const std::wstring& value) {
+  if (!IsOpen() || impl_->region == value) return;
+  impl_->region = value;
+  impl_->region_label = RegionLabel(value, impl_->writer.Get(), impl_->fonts[Region].Get());
+  impl_->dirty = true;
+}
+void GameOverlay::Tick(double fps, double ping_ms) {
+  if (IsOpen()) impl_->Tick(fps, ping_ms);
+}
+HWND GameOverlay::hwnd() const { return impl_ && !impl_->closing ? impl_->window : nullptr; }
+
+}

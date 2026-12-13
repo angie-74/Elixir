@@ -22,6 +22,9 @@
 #include "mocktail/platform/platform_runtime.h"
 #include "mocktail/status.h"
 #include "window/input_pump_pacer.h"
+#include "window/game_overlay.h"
+#include "window/game_overlay_ping.h"
+#include "window/crosshair_hud.h"
 #include "window/main_thread_command_gate.h"
 #include "window/platform_event_observer.h"
 #include "window/present_observer.h"
@@ -169,6 +172,10 @@ class GameWindow final {
   bool created() const { return hwnd_ != nullptr; }
 
   bool Pump();
+  void EnableOverlay(GameOverlayState initial, GameOverlay::Callback preview, GameOverlay::Callback save,
+                     std::uint64_t (*frames)());
+  void SetRegionSource(std::function<std::wstring()> region) { overlay_region_ = std::move(region); }
+  HWND overlay_hwnd() const { return overlay_ ? overlay_->hwnd() : nullptr; }
   std::uint64_t PaceInputPump();
 
   HWND hwnd() const { return hwnd_; }
@@ -271,6 +278,8 @@ class GameWindow final {
   bool InvokeMicrophoneMenuCommand(UINT command);
 
   LRESULT OnKey(UINT message, WPARAM wparam, LPARAM lparam);
+  bool OverlayKey(UINT message, WPARAM wparam, LPARAM lparam);
+  void TickOverlay();
   void OnMouseMove(LPARAM lparam);
   void OnMouseButton(std::uint8_t sdl_button, bool pressed, LPARAM lparam);
   void OnMouseWheel(bool horizontal, WPARAM wparam, LPARAM lparam);
@@ -301,6 +310,19 @@ class GameWindow final {
   POINT ClientCenter() const;
 
   GameWindowOptions options_;
+  std::unique_ptr<GameOverlay> overlay_;
+  GameOverlayState overlay_state_;
+  GameOverlay::Callback overlay_preview_;
+  GameOverlay::Callback overlay_save_;
+  std::uint64_t (*overlay_frames_)() = nullptr;
+  std::uint64_t overlay_at_ = 0;
+  std::uint64_t overlay_before_ = 0;
+  double overlay_fps_ = 0;
+  std::function<std::wstring()> overlay_region_;
+  GameOverlayPing overlay_ping_;
+  CrosshairHud crosshair_hud_;
+  bool overlay_sampling_ = false;
+  std::uint64_t overlay_write_at_ = 0;
   HWND hwnd_ = nullptr;
   HMENU microphone_menu_ = nullptr;
   bool microphone_menu_attached_ = false;

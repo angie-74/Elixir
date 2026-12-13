@@ -154,6 +154,33 @@ const char* WeatherName(WeatherKind kind) {
   }
 }
 
+WeatherCode LiveShader(WeatherDepth depth) {
+  switch (depth) {
+    case WeatherDepth::kPlain: return {kWeatherLiveDepth, std::size(kWeatherLiveDepth)};
+    case WeatherDepth::kManySampled: return {kWeatherLiveDepthMany, std::size(kWeatherLiveDepthMany)};
+    default: return {kWeatherLiveAlone, std::size(kWeatherLiveAlone)};
+  }
+}
+
+void FillLiveValues(WeatherKind kind, const ShaderLook& look, unsigned char values[kWeatherBytes]) {
+  static_assert(kWeatherUsedBytes == 592 && kWeatherUsedBytes + 48 <= kWeatherBytes);
+  const float adjust[4] = {1.3f * look.sharpen, 0.012f + 0.016f * look.sharpen, 0.75f * look.contrast,
+                           0.9f * look.vibrance};
+  const float r = 1.0f + 0.10f * look.warmth;
+  const float g = 1.0f + 0.01f * look.warmth;
+  const float b = 1.0f - 0.13f * look.warmth;
+  const float luma = r * 0.2126f + g * 0.7152f + b * 0.0722f;
+  const float tint[4] = {r / luma, g / luma, b / luma, 0.55f * look.vignette};
+  const float live[4] = {
+      kind == WeatherKind::kNone ? 0.0f : (kind == WeatherKind::kSnow ? 2.0f : 1.0f),
+      look.bloom > 0.0f ? ShaderBloomGain(look) * 0.25f : 0.0f,
+      look.motion_blur > 0.0f ? ShaderMotionShown(look) : 0.0f,
+      kind != WeatherKind::kNone || look.Scene() ? 1.0f : 0.0f};
+  PutFloats(values, 592, adjust);
+  PutFloats(values, 608, tint);
+  PutFloats(values, 624, live);
+}
+
 WeatherCode WeatherShader(WeatherKind kind, WeatherDepth depth) {
   if (kind == WeatherKind::kNone) {
     switch (depth) {

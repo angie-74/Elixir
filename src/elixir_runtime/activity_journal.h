@@ -14,6 +14,8 @@
 
 namespace elixir::runtime {
 
+class ServerRegion;
+
 inline constexpr wchar_t kActivityJournalFileName[] = L"journal.jsonl";
 inline constexpr std::uint64_t kActivityJournalQuietBytes = 8ull * 1024 * 1024;
 inline constexpr char kJoinSeenInClientLog[] = "client-log";
@@ -27,6 +29,7 @@ struct ActivityJournalOptions {
   std::function<long long()> user;
   std::function<std::int64_t()> now;
   unsigned alive_every_ms = 60000;
+  std::shared_ptr<ServerRegion> server_region;
 };
 
 bool IsServerId(std::string_view text);
