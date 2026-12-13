@@ -6,8 +6,8 @@
   --edge-strong: rgba(255, 255, 255, 0.2);
   --text: #f2f2f3;
   --muted: #a1a1a8;
-  --accent: #7448e0;
-  --accent-hover: #8359ec;
+  --accent: #f4f4f4;
+  --accent-hover: #ddd;
   --radius: 16px;
   --page: 1080px;
   --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
@@ -182,7 +182,7 @@ main > section,
 }
 
 .top nav .nav-download {
-  color: #fff;
+  color: #101011;
   font-weight: 600;
   background: var(--accent);
   padding: 8px 14px;
@@ -190,7 +190,7 @@ main > section,
 }
 
 .top nav .nav-download:hover {
-  color: #fff;
+  color: #101011;
   background: var(--accent-hover);
 }
 
@@ -242,7 +242,7 @@ main > section,
 }
 
 .button.primary {
-  color: #fff;
+  color: #101011;
   background: var(--accent);
 }
 
