@@ -55,7 +55,8 @@ test('launches from an empty profile, routes prompts inline and filters news',as
   await button(page,'Status').click()
   assert.equal(await page.locator('.story').count(),1)
   await page.locator('.story').click()
-  assert.equal(await page.evaluate(() => window.requests.at(-1).url),'https://status.roblox.com/')
+  const links = await page.evaluate(() => window.requests.filter(r => r.command === 'open_external').map(r => r.url))
+  assert.deepEqual(links,['https://status.roblox.com/'])
 })
 
 test('launcher display preferences are independent of Roblox graphics',async t => {
