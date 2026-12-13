@@ -35,51 +35,59 @@ struct Widget {
   HWND game;
   HWND window;
   OverlaySurface surface;
-  RECT bounds{};
   float scale = 0;
-  int opacity = -1;
   double value = -1;
   std::uint64_t sampled = 0;
 
-  Widget(HWND owner, RECT position) : game(owner), bounds(position) {
+  Widget(HWND owner, RECT position) : game(owner) {
     window = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT,
                              L"STATIC", L"", WS_POPUP | WS_DISABLED, position.left, position.top, 1, 1,
                              game, nullptr, GetModuleHandleW(nullptr), nullptr);
+    if (window) SetWindowLongPtrW(window, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(this));
   }
 
   ~Widget() {
-    if (window && GetWindow(window, GW_OWNER) == game) DestroyWindow(window);
+    if (OwnsWindow()) DestroyWindow(window);
+  }
+
+  bool OwnsWindow() const {
+    return window && GetWindowLongPtrW(window, GWLP_USERDATA) == reinterpret_cast<LONG_PTR>(this);
+  }
+
+  bool Attached() const {
+    return OwnsWindow() && GetWindow(window, GW_OWNER) == game;
   }
 
   bool Update(ID2D1Factory* factory, IDWriteFactory* writer, HudMetric metric, const HudSettings& style,
-              const OverlayFrameHistory& history, double ping, RECT position, float zoom) {
-    if (!window) return false;
-    if (position.left != bounds.left || position.top != bounds.top) {
-      if (!SetWindowPos(window, nullptr, position.left, position.top, 0, 0,
-                        SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOOWNERZORDER)) return false;
-    }
-    const bool resize = !surface.Target() || position.right - position.left != bounds.right - bounds.left ||
-                        position.bottom - position.top != bounds.bottom - bounds.top;
+              const OverlayFrameHistory& history, double ping, RECT position, float zoom, bool resync) {
+    RECT actual{};
+    if (!window || !GetWindowRect(window, &actual)) return false;
+    resync = resync || !IsWindowVisible(window);
+    const auto size = D2D1::SizeU(position.right - position.left, position.bottom - position.top);
+    const auto pixels = surface.Target() ? surface.Target()->GetPixelSize() : D2D1::SizeU();
+    const bool resize = size.width != pixels.width || size.height != pixels.height;
     const auto current = DisplayValue(metric, history, ping);
     const auto sample = metric == HudMetric::Fps && style.graph ? history.sampled : 0;
-    if (resize || scale != zoom || opacity != style.opacity || value != current || sampled != sample) {
-      if (resize) {
-        const auto size = D2D1::SizeU(position.right - position.left, position.bottom - position.top);
-        if (!surface.Prepare(window, factory, size)) return false;
-      }
+    const bool redraw = resize || scale != zoom || value != current || sampled != sample;
+    if (redraw) {
+      if (resize && !surface.Prepare(window, factory, size)) return false;
       auto* canvas = surface.Target();
       canvas->BeginDraw();
       canvas->Clear(D2D1::ColorF(0, 0.f));
       canvas->SetTransform(D2D1::Matrix3x2F::Scale(zoom, zoom));
       DrawHudWidget(canvas, writer, metric, style, history, ping, 1.f);
-      if (FAILED(canvas->EndDraw()) || !surface.Present(window)) return false;
+      if (FAILED(canvas->EndDraw())) return false;
       scale = zoom;
-      opacity = style.opacity;
       value = current;
       sampled = sample;
     }
-    bounds = position;
-    if (!IsWindowVisible(window)) ShowWindow(window, SW_SHOWNOACTIVATE);
+    const bool wrong_size = actual.right - actual.left != position.right - position.left ||
+                            actual.bottom - actual.top != position.bottom - position.top;
+    if ((redraw || resync || wrong_size) && !surface.Present(window)) return false;
+    if (resync || actual.left != position.left || actual.top != position.top) {
+      const UINT flags = SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_NOSIZE | (resync ? SWP_SHOWWINDOW : SWP_NOZORDER);
+      if (!SetWindowPos(window, HWND_TOP, position.left, position.top, 0, 0, flags)) return false;
+    }
     return true;
   }
 };
@@ -95,6 +103,7 @@ struct MetricsHud::Impl {
   HudLayout layout;
   RECT client{};
   UINT dpi = 0;
+  LONG mode = 0;
 
   bool Open(HWND owner) {
     game = owner;
@@ -104,7 +113,8 @@ struct MetricsHud::Impl {
   }
 };
 
-MetricsHud::MetricsHud() = default;
+MetricsHud::MetricsHud(decltype(&GetForegroundWindow) foreground, decltype(&GetDpiForWindow) dpi)
+    : foreground_(foreground), dpi_(dpi) {}
 MetricsHud::~MetricsHud() = default;
 
 void MetricsHud::Close() { impl_.reset(); }
@@ -117,12 +127,14 @@ void MetricsHud::Update(HWND game, const HudSettings& style, const OverlayFrameH
   if (impl_ && impl_->game != game) Close();
   RECT client{};
   POINT origin{};
-  if (GetForegroundWindow() != game || !IsWindowVisible(game) || IsIconic(game) ||
+  const HWND active = foreground_();
+  if ((active != game && !IsChild(game, active)) || !IsWindowVisible(game) || IsIconic(game) ||
       !GetClientRect(game, &client) || IsRectEmpty(&client) || !ClientToScreen(game, &origin)) {
     if (impl_) {
+      impl_->client = {};
       for (std::size_t i = 0; i < impl_->widgets.size(); ++i) {
         auto& widget = impl_->widgets[i];
-        if (!style.enabled[i]) widget.reset();
+        if (!style.enabled[i] || (widget && !widget->Attached())) widget.reset();
         if (widget && IsWindowVisible(widget->window)) ShowWindow(widget->window, SW_HIDE);
       }
     }
@@ -136,12 +148,16 @@ void MetricsHud::Update(HWND game, const HudSettings& style, const OverlayFrameH
     }
   }
   auto& hud = *impl_;
-  const UINT dpi = GetDpiForWindow(game);
-  if (dpi != hud.dpi || !EqualRect(&client, &hud.client) || !(hud.settings == style)) {
+  const UINT dpi = dpi_(game);
+  const LONG mode = GetWindowLongW(game, GWL_STYLE) & (WS_POPUP | WS_CAPTION | WS_MAXIMIZE);
+  const bool rebuild = dpi != hud.dpi || mode != hud.mode || !(hud.settings == style);
+  const bool resync = rebuild || !EqualRect(&client, &hud.client);
+  if (resync) {
     hud.layout = LayoutHud(style, client.right, client.bottom, dpi);
     hud.settings = style;
     hud.client = client;
     hud.dpi = dpi;
+    hud.mode = mode;
   }
   for (std::size_t i = 0; i < hud.widgets.size(); ++i) {
     auto& widget = hud.widgets[i];
@@ -151,9 +167,10 @@ void MetricsHud::Update(HWND game, const HudSettings& style, const OverlayFrameH
       continue;
     }
     OffsetRect(&position, origin.x, origin.y);
-    if (!widget) widget = std::make_unique<Widget>(game, position);
+    if (!widget || !widget->Attached()) widget = std::make_unique<Widget>(game, position);
+    if (rebuild) widget->surface.Reset();
     if (!widget->Update(hud.factory.Get(), hud.writer.Get(), static_cast<HudMetric>(i),
-                        style, history, ping, position, hud.layout.scale)) widget.reset();
+                        style, history, ping, position, hud.layout.scale, resync)) widget.reset();
   }
 }
 

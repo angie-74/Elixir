@@ -254,6 +254,21 @@ dialog::backdrop {background:#04040599; backdrop-filter:blur(6px); animation:fad
 .dialog-inner {padding:25px}
 .dialog-inner p {white-space:pre-wrap; overflow-wrap:anywhere; margin:15px 0 25px; user-select:text; color:#c7c7cf}
 .choices {gap:9px; flex-wrap:wrap}
+.choices button {max-width:100%; overflow-wrap:anywhere}
+.dialog-inner:has(.question-list) {display:flex; flex-direction:column; gap:15px; max-height:calc(80vh - 2px)}
+.dialog-inner:has(.question-list) p {margin:0; max-height:18vh; overflow:auto; flex:none}
+.dialog-inner:has(.question-list) p:empty {display:none}
+.question-list {display:grid; gap:6px; padding:3px; margin:-3px; min-height:0; scrollbar-width:thin}
+.question-list::-webkit-scrollbar {display:block; width:6px}
+.question-list::-webkit-scrollbar-thumb {background:#ffffff40; border-radius:6px}
+.question-list button,.dialog-inner:has(.question-list)>button {
+  min-height:42px; padding:10px 15px; font-size:13px; font-weight:550; overflow-wrap:anywhere;
+  border-radius:12px; background:#ffffff0d; border:1px solid var(--line);
+}
+.question-list button {justify-content:flex-start; text-align:left; white-space:pre-line}
+.question-list button:hover,.dialog-inner:has(.question-list)>button:hover {background:#ffffff1a}
+.question-list button:focus-visible {outline-offset:0}
+.dialog-inner:has(.question-list)>button {align-self:flex-end; border-radius:22px; min-width:98px}
 .dialog-inner:has(.search-box) {padding:12px}
 .results {margin-top:10px; max-height:min(380px,55vh)}
 .results button {width:100%; text-align:left; padding:12px 13px; gap:12px; border-radius:12px}

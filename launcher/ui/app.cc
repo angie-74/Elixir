@@ -676,7 +676,10 @@ LRESULT App::HandleMessage(UINT message, WPARAM wparam, LPARAM lparam) {
         config_.last_page = PageKey(page_);
         SaveConfigNow();
       }
-      for (ExtraWindow& window : extra_windows_) CloseHandle(window.process);
+      for (ExtraWindow& window : extra_windows_) {
+        if (window.ipc_pipe) CloseHandle(window.ipc_pipe);
+        CloseHandle(window.process);
+      }
       extra_windows_.clear();
       KillTimer(hwnd_, kAnimationTimer);
       StopFrameClock();
@@ -2076,6 +2079,7 @@ void App::LaunchRuntimeNow() {
   ShareSettingsWith(paths_, paths_);
   const RuntimeLaunch launch = LaunchRuntime(config_, paths_, pending_join_.has_value());
   if (!launch.ok) {
+    DropPendingJoin();
     CloseLaunchProgress();
     Overlay overlay;
     overlay.id = L"play.failed";
@@ -2542,6 +2546,11 @@ void App::ShowOverlay(Overlay overlay) {
 
 void App::CloseOverlay() {
   if (overlay_.id == L"join.leave") DropPendingJoin();
+  if (overlay_.id == L"desktop.targets" || overlay_.id == L"desktop.leave") {
+    desktop_targets_.clear();
+    desktop_join_.reset();
+  }
+  if (overlay_.id == L"instance.in-use" && pending_account_for_play_) DropPendingJoin();
   if (overlay_.open) {
     closing_overlay_ = overlay_;
     ++dialog_out_epoch_;

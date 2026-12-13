@@ -79,3 +79,79 @@ test('a sign-in becomes visible on focus and the normal play prompt can be cance
   assert.deepEqual(await page.evaluate(()=>window.requests.filter(r=>r.action==='prompt')),[{action:'prompt',serial:44,index:2}])
   assert.equal(await page.evaluate(()=>window.requests.some(r=>r.action==='play')),false)
 })
+
+test('a running client allows another window without changing the social profile',async t=>{
+  const page=await launch(t,{
+    state:{activeProfile:primary,running:true,serial:40},
+    replies:{
+      accounts:{accounts:[primary,other],activeProfile:primary,signedInId:primary.id},
+      'account-picker':(_,s)=>({...s,prompt:{serial:++s.serial,title:'Choose an account',actions:[
+        {label:'One · Already open'},{label:'Two · New window'},{label:'Add account'},{label:'Cancel',cancel:true}]}})
+    }
+  })
+  await profile(page).click()
+  await menu(page).getByText('@user_two').click()
+  await profile(page).getByText('Two').waitFor()
+  await profile(page).click()
+  await button(menu(page),'Choose account to play').click()
+  const picker=page.getByRole('dialog',{name:'Choose an account'})
+  await button(picker,'Two · New window').waitFor()
+  await page.keyboard.press('Escape')
+  await profile(page).getByText('Two').waitFor()
+  await button(page,'New Roblox window').click()
+  await button(page,'Friends').click()
+  await button(page,'New window').click()
+  await button(picker,'Two · New window').click()
+  const calls=await page.evaluate(()=>window.requests.filter(r=>['play','account-picker','prompt','add-account'].includes(r.action)))
+  assert.deepEqual(calls,[{action:'account-picker'},{action:'prompt',serial:41,index:3},{action:'play'},
+    {action:'account-picker'},{action:'prompt',serial:42,index:1}])
+})
+
+test('a long account picker scrolls independently and preserves the native choice index',async t=>{
+  const actions=Array.from({length:22},(_,i)=>({label:'Player '+(i+1)+' · New window'}))
+  actions.splice(1,0,{label:'Cancel',cancel:true})
+  const page=await launch(t,{width:840,height:560,state:{running:true,actions},
+    replies:{play:(_,s)=>({...s,prompt:{serial:45,title:'Choose an account',body:'Select a Roblox window.',actions:s.actions}})}})
+  await button(page,'New Roblox window').click()
+  const picker=page.getByRole('dialog',{name:'Choose an account'})
+  const list=picker.locator('.question-list')
+  await list.waitFor()
+  assert.ok(await list.evaluate(el=>el.scrollHeight>el.clientHeight && el.scrollTop===0))
+  const cancel=button(picker,'Cancel')
+  assert.ok(await cancel.evaluate(el=>el===document.activeElement))
+  await list.hover()
+  await page.mouse.wheel(0,1000)
+  await page.waitForFunction(()=>document.querySelector('.question-list').scrollTop>0)
+  assert.ok(await cancel.evaluate(el=>el.getBoundingClientRect().bottom<=window.innerHeight))
+  await button(picker,'Player 22 · New window').click()
+  assert.deepEqual(await page.evaluate(()=>window.requests.filter(r=>r.action==='prompt')),[{action:'prompt',serial:45,index:22}])
+})
+
+test('running play, replay and same-server requests reach the native picker with exact place IDs',async t=>{
+  const game={title:'River race',creator:'Racing Club',place:'9007199254740999',universe:'201',
+    description:'Race down the river.',playing:false,day:'Today',duration:'4 min',rejoin:true}
+  const chooser=(_,s)=>({...s,prompt:{serial:++s.serial,title:'Choose an account',actions:[
+    {label:'Current window'},{label:'Two · New window'},{label:'Cancel',cancel:true}]}})
+  const page=await launch(t,{width:840,height:560,state:{running:true,activity:[game],serial:50},
+    replies:{catalog:[game],replay:chooser,'play-place':chooser,play:chooser}})
+  const picker=page.getByRole('dialog',{name:'Choose an account'})
+  const choose=()=>button(picker,'Two · New window').click()
+  await button(page,'Play').click()
+  await choose()
+  await button(page,'New window').click()
+  await choose()
+  await button(page,'Library').click()
+  await button(page,'Rejoin server').click()
+  await choose()
+  await button(page,'Charts').click()
+  await button(page,game.title).click()
+  await button(page.getByRole('dialog',{name:game.title}),'Play').click()
+  await choose()
+  const calls=await page.evaluate(()=>window.requests.filter(r=>['play','replay','play-place','prompt'].includes(r.action)))
+  assert.deepEqual(calls,[
+    {action:'replay',place:game.place},{action:'prompt',serial:51,index:1},
+    {action:'play'},{action:'prompt',serial:52,index:1},
+    {action:'replay',place:game.place,sameServer:true},{action:'prompt',serial:53,index:1},
+    {action:'play-place',place:game.place},{action:'prompt',serial:54,index:1}
+  ])
+})

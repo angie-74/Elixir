@@ -883,25 +883,31 @@ LRESULT GameWindow::HandleMessage(UINT message, WPARAM wparam, LPARAM lparam) {
       return 0;
     }
     case WM_SETFOCUS:
+      metrics_at_ = 0;
       OnFocus(true);
       return 0;
     case WM_KILLFOCUS:
+      metrics_at_ = 0;
       OnFocus(false);
       return 0;
     case WM_SIZE:
       OnSize(wparam);
+      SyncHud();
       return 0;
     case WM_MOVE:
       pointer_backend_->Reassert();
       CaptureWindowState();
+      SyncHud();
       return 0;
     case WM_DPICHANGED:
       OnDpiChanged(wparam, reinterpret_cast<const RECT*>(lparam));
+      SyncHud();
       return 0;
     case WM_DISPLAYCHANGE:
       if (fullscreen_) {
         FitToMonitor();
       }
+      SyncHud();
       return 0;
     case WM_GETMINMAXINFO: {
       auto* info = reinterpret_cast<MINMAXINFO*>(lparam);
@@ -915,6 +921,7 @@ LRESULT GameWindow::HandleMessage(UINT message, WPARAM wparam, LPARAM lparam) {
     }
     case WM_EXITSIZEMOVE:
       CaptureWindowState();
+      SyncHud();
       return 0;
     case WM_SETCURSOR:
       if (LOWORD(lparam) == HTCLIENT) {
@@ -1095,6 +1102,15 @@ void GameWindow::EnableOverlay(GameOverlayState initial, GameOverlay::Callback p
     initial.hotkey = VK_F2;
     initial.modifiers = 0;
   }
+  if (pixel_width_ && pixel_height_ && !options_.offscreen) {
+    const auto layout = LayoutHud(initial.hud, pixel_width_, pixel_height_, dpi_);
+    for (std::size_t i = 0; i < initial.hud.positions.size(); ++i) {
+      auto& pos = initial.hud.positions[i];
+      if (!initial.hud.enabled[i] || pos.x < 0 || pos.y < 0 || pos.dpi) continue;
+      const RECT& box = layout.boxes[i];
+      pos = HudPositionAt(box.left, box.top, pixel_width_, pixel_height_, box, dpi_);
+    }
+  }
   overlay_state_ = std::move(initial);
   overlay_preview_ = std::move(preview);
   overlay_save_ = std::move(save);
@@ -1146,6 +1162,15 @@ bool GameWindow::OverlayKey(UINT message, WPARAM key, LPARAM bits) {
   return opened;
 }
 
+void GameWindow::SyncHud() {
+  if (syncing_hud_ || !overlay_ || overlay_->IsOpen() || options_.offscreen || !hwnd_) return;
+  const auto& hud = overlay_state_.hud;
+  if (!hud.visible || !hud.Any()) return;
+  syncing_hud_ = true;
+  metrics_hud_.Update(hwnd_, hud, overlay_->History(), overlay_sampling_ ? overlay_ping_.Milliseconds() : -1);
+  syncing_hud_ = false;
+}
+
 void GameWindow::TickOverlay() {
   if (!overlay_) return;
   const bool open = overlay_->IsOpen();
@@ -1177,7 +1202,7 @@ void GameWindow::TickOverlay() {
     if (overlay_state_.crosshair.enabled && !options_.offscreen) crosshair_hud_.Update(hwnd_, overlay_state_.crosshair);
     if (refresh_hud) {
       metrics_at_ = now + 33000000;
-      metrics_hud_.Update(hwnd_, hud, overlay_->History(), overlay_sampling_ ? overlay_ping_.Milliseconds() : -1);
+      SyncHud();
     }
     return;
   }
@@ -1669,6 +1694,7 @@ bool GameWindow::ApplyFullscreen(bool fullscreen) {
     }
   }
   MaybeEmitResized(true);
+  SyncHud();
   PushHostEvent(HostWindowEventType::kFullscreenChanged);
   if (!text_owner_->OnViewportChanged()) {
     std::fprintf(stderr, "  [input] text-input area reapply failed after fullscreen change\n");

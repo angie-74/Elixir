@@ -22,12 +22,10 @@ std::atomic<uint64_t> submissions{0};
 
 struct Frame {
   VkImage scene{};
-  VkImage scratch{};
-  VkDeviceMemory memory{};
   VkCommandBuffer commands{};
   VkSemaphore ready{};
   VkFence fence{};
-  unsigned levels = 0;
+  unsigned phase = 0;
   bool submitted = false;
 };
 
@@ -36,6 +34,8 @@ struct Chain {
   VkPhysicalDevice physical{};
   VkFormat format{};
   VkExtent2D extent{};
+  VkImage scratch{};
+  VkDeviceMemory memory{};
   VkCommandPool pool{};
   VkQueue queue{};
   uint32_t memory_types = 0;
@@ -66,10 +66,10 @@ void Release(Chain& chain) {
     if (frame.submitted) ELIXIR_VK_HOST(vkWaitForFences)(device, 1, &frame.fence, VK_TRUE, UINT64_MAX);
     if (frame.fence) ELIXIR_VK_HOST(vkDestroyFence)(device, frame.fence, nullptr);
     if (frame.ready) ELIXIR_VK_HOST(vkDestroySemaphore)(device, frame.ready, nullptr);
-    if (frame.scratch) ELIXIR_VK_HOST(vkDestroyImage)(device, frame.scratch, nullptr);
-    if (frame.memory) ELIXIR_VK_HOST(vkFreeMemory)(device, frame.memory, nullptr);
   }
   if (chain.pool) ELIXIR_VK_HOST(vkDestroyCommandPool)(device, chain.pool, nullptr);
+  if (chain.scratch) ELIXIR_VK_HOST(vkDestroyImage)(device, chain.scratch, nullptr);
+  if (chain.memory) ELIXIR_VK_HOST(vkFreeMemory)(device, chain.memory, nullptr);
 }
 
 bool Prepare(Chain& chain, VkSwapchainKHR swapchain, VkQueue queue, uint32_t family) {
@@ -108,27 +108,31 @@ bool Prepare(Chain& chain, VkSwapchainKHR swapchain, VkQueue queue, uint32_t fam
   return true;
 }
 
-bool Allocate(const Chain& chain, Frame& frame) {
+bool AllocateScratch(Chain& chain) {
   const auto device = chain.device;
   VkImageCreateInfo image{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
   image.imageType = VK_IMAGE_TYPE_2D;
   image.format = chain.format;
-  image.extent = {chain.extent.width / 2, chain.extent.height / 2, 1};
-  image.mipLevels = 4;
+  image.extent = {chain.extent.width, chain.extent.height, 1};
+  image.mipLevels = 5;
   image.arrayLayers = 1;
   image.samples = VK_SAMPLE_COUNT_1_BIT;
   image.tiling = VK_IMAGE_TILING_OPTIMAL;
   image.usage = kTransfers;
-  if (ELIXIR_VK_HOST(vkCreateImage)(device, &image, nullptr, &frame.scratch) != VK_SUCCESS) return false;
+  if (ELIXIR_VK_HOST(vkCreateImage)(device, &image, nullptr, &chain.scratch) != VK_SUCCESS) return false;
   VkMemoryRequirements requirements{};
-  ELIXIR_VK_HOST(vkGetImageMemoryRequirements)(device, frame.scratch, &requirements);
+  ELIXIR_VK_HOST(vkGetImageMemoryRequirements)(device, chain.scratch, &requirements);
   const uint32_t types = requirements.memoryTypeBits & chain.memory_types;
   if (!types) return false;
   VkMemoryAllocateInfo allocation{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
   allocation.allocationSize = requirements.size;
   while (!(types & (1u << allocation.memoryTypeIndex))) ++allocation.memoryTypeIndex;
-  if (ELIXIR_VK_HOST(vkAllocateMemory)(device, &allocation, nullptr, &frame.memory) != VK_SUCCESS ||
-      ELIXIR_VK_HOST(vkBindImageMemory)(device, frame.scratch, frame.memory, 0) != VK_SUCCESS) return false;
+  return ELIXIR_VK_HOST(vkAllocateMemory)(device, &allocation, nullptr, &chain.memory) == VK_SUCCESS &&
+         ELIXIR_VK_HOST(vkBindImageMemory)(device, chain.scratch, chain.memory, 0) == VK_SUCCESS;
+}
+
+bool Allocate(const Chain& chain, Frame& frame) {
+  const auto device = chain.device;
   VkCommandBufferAllocateInfo commands{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
   commands.commandPool = chain.pool;
   commands.commandBufferCount = 1;
@@ -140,15 +144,16 @@ bool Allocate(const Chain& chain, Frame& frame) {
          ELIXIR_VK_HOST(vkCreateFence)(device, &fence, nullptr, &frame.fence) == VK_SUCCESS;
 }
 
-bool Record(const Chain& chain, Frame& frame, unsigned levels) {
-  if (frame.levels == levels) return true;
-  if (frame.levels && ELIXIR_VK_HOST(vkResetCommandBuffer)(frame.commands, 0) != VK_SUCCESS) return false;
+bool Record(const Chain& chain, Frame& frame, unsigned phase) {
+  if (frame.phase == phase) return true;
+  if (frame.phase && ELIXIR_VK_HOST(vkResetCommandBuffer)(frame.commands, 0) != VK_SUCCESS) return false;
   VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
   if (ELIXIR_VK_HOST(vkBeginCommandBuffer)(frame.commands, &begin) != VK_SUCCESS) return false;
-  RecordOverlayBlur(frame.commands, frame.scene, chain.extent, frame.scratch, levels, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
-                    ELIXIR_VK_HOST(vkCmdPipelineBarrier), ELIXIR_VK_HOST(vkCmdBlitImage));
+  RecordAnimatedOverlayBlur(frame.commands, frame.scene, chain.extent, chain.scratch, phase,
+                            VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, ELIXIR_VK_HOST(vkCmdPipelineBarrier),
+                            ELIXIR_VK_HOST(vkCmdBlitImage));
   if (ELIXIR_VK_HOST(vkEndCommandBuffer)(frame.commands) != VK_SUCCESS) return false;
-  frame.levels = levels;
+  frame.phase = phase;
   return true;
 }
 
@@ -156,7 +161,7 @@ bool Record(const Chain& chain, Frame& frame, unsigned levels) {
 
 void SetOverlayBlur(float amount) {
   const float normalized = std::isfinite(amount) ? std::clamp(amount, 0.f, 1.f) : 0.f;
-  g_overlay_blur.store(static_cast<unsigned>(normalized * 4.f + .5f), std::memory_order_relaxed);
+  g_overlay_blur.store(static_cast<unsigned>(normalized * kBlurSteps + .5f), std::memory_order_relaxed);
 }
 
 uint64_t OverlayBlurSubmissions() {
@@ -227,11 +232,11 @@ void ForgetBlurDevice(VkDevice device) {
   }
 }
 
-VkResult PresentOverlayBlur(PFN_vkQueuePresentKHR present, VkQueue queue, const VkPresentInfoKHR* info, unsigned levels) {
+VkResult PresentOverlayBlur(PFN_vkQueuePresentKHR present, VkQueue queue, const VkPresentInfoKHR* info, unsigned phase) {
   std::array<VkPipelineStageFlags, 16> stages;
   if (!info || info->swapchainCount != 1 || !info->pSwapchains || !info->pImageIndices ||
       info->waitSemaphoreCount > stages.size() || (!info->pWaitSemaphores && info->waitSemaphoreCount) ||
-      levels < 1 || levels > 4) return present(queue, info);
+      phase < 1 || phase > kBlurSteps) return present(queue, info);
   for (auto* next = static_cast<const VkBaseInStructure*>(info->pNext); next; next = next->pNext) {
     if (next->sType == VK_STRUCTURE_TYPE_DEVICE_GROUP_PRESENT_INFO_KHR ||
         next->sType == VK_STRUCTURE_TYPE_PRESENT_REGIONS_KHR) return present(queue, info);
@@ -249,7 +254,7 @@ VkResult PresentOverlayBlur(PFN_vkQueuePresentKHR present, VkQueue queue, const 
   if (!chain.queue) {
     const auto registered = registry.queues.find(queue);
     if (registered == registry.queues.end() || registered->second.device != chain.device) return fallback();
-    if (!Prepare(chain, swapchain, queue, registered->second.family)) {
+    if (!Prepare(chain, swapchain, queue, registered->second.family) || !AllocateScratch(chain)) {
       chain.disabled = true;
       return fallback();
     }
@@ -261,7 +266,7 @@ VkResult PresentOverlayBlur(PFN_vkQueuePresentKHR present, VkQueue queue, const 
     if (ELIXIR_VK_HOST(vkResetFences)(chain.device, 1, &frame.fence) != VK_SUCCESS) return fallback();
     frame.submitted = false;
   }
-  if ((!frame.commands && !Allocate(chain, frame)) || !Record(chain, frame, levels)) {
+  if ((!frame.commands && !Allocate(chain, frame)) || !Record(chain, frame, phase)) {
     chain.disabled = true;
     return fallback();
   }

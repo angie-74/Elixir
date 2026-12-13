@@ -3,6 +3,8 @@
 #include <windows.h>
 
 #include <algorithm>
+#include <system_error>
+#include <thread>
 
 #include "core/asset_put_back.h"
 #include "core/instances.h"
@@ -177,15 +179,14 @@ void App::OnJoinEvent(const std::string& state) {
   if (state == "in-game" || state == "left") RefreshActivity();
 }
 
-int App::FreeWindowNumber() {
-  for (auto it = extra_windows_.begin(); it != extra_windows_.end();) {
-    if (WaitForSingleObject(it->process, 0) == WAIT_OBJECT_0) {
-      CloseHandle(it->process);
-      it = extra_windows_.erase(it);
-    } else {
-      ++it;
-    }
+App::ExtraWindow* App::FindExtra(DWORD pid) {
+  for (auto& window : extra_windows_) {
+    if (window.pid == pid) return &window;
   }
+  return nullptr;
+}
+
+int App::FreeWindowNumber() {
   for (int number = 2; number <= kMaxRobloxWindows; ++number) {
     const bool ours = std::any_of(extra_windows_.begin(), extra_windows_.end(),
                                   [number](const ExtraWindow& window) { return window.number == number; });
@@ -317,6 +318,7 @@ void App::PlayWith(const InstanceAccount& account, const std::wstring& account_i
   if (runtime_.running) return;
   std::wstring error;
   if (!PrepareMainAccount(paths_, account, account_id, &error)) {
+    DropPendingJoin();
     ShowToast(TF(L"Couldn’t switch accounts: {0}.", error));
     return;
   }
@@ -342,7 +344,7 @@ void App::StartInstanceWith(int row) {
   StartAccount(row, target);
 }
 
-void App::StartAccount(int row, AccountTarget target) {
+void App::StartAccount(int row, AccountTarget target, std::optional<PendingJoin> join) {
   const int count = static_cast<int>(instance_accounts_.size());
   if (row < 0 || row > count) return;
   InstanceAccount account;
@@ -360,13 +362,21 @@ void App::StartAccount(int row, AccountTarget target) {
     account.sign_in = InstanceSignIn::kSignedOut;
   }
   if (target == AccountTarget::kLaunchMenu) account_picker_.Close();
+  if (join && use != AccountUse::kNotOpen) {
+    ShowToast(L"That account is already open. Select its window to join.");
+    return;
+  }
   if (use == AccountUse::kNotOpen) {
     if (target == AccountTarget::kLaunchMenu) {
       PlayFromMenuWith(account, id);
     } else if (target == AccountTarget::kPlay) {
+      if (join) {
+        DropPendingJoin();
+        pending_join_ = std::move(join);
+      }
       PlayWith(account, id);
     } else {
-      OpenAnotherWindow(account);
+      OpenAnotherWindow(account, std::move(join));
     }
     return;
   }
@@ -441,8 +451,8 @@ void App::RemoveLaunchAccount(int row) {
   account_picker_.Focus(std::min(row, static_cast<int>(instance_accounts_.size())));
 }
 
-void App::OpenAnotherWindow(InstanceAccount account) {
-  if (!runtime_.running || runtime_.stopping || opening_window_) return;
+void App::OpenAnotherWindow(InstanceAccount account, std::optional<PendingJoin> join) {
+  if (!runtime_.running || runtime_.stopping || opening_window_ || options_.test_mode) return;
   const int number = FreeWindowNumber();
   if (number == 0) {
     ShowToast(TF(L"Elixir opens up to {0} Roblox instances.", kMaxRobloxWindows));
@@ -452,28 +462,141 @@ void App::OpenAnotherWindow(InstanceAccount account) {
   Invalidate();
   const LauncherConfig config = config_;
   const LauncherPaths paths = paths_;
-  RunInBackground([this, config, paths, number, account]() -> std::function<void()> {
+  RunInBackground([this, config, paths, number, account, join = std::move(join)]() mutable -> std::function<void()> {
     std::wstring error;
     const bool prepared = PrepareInstance(config, paths, number, &error, account);
     if (prepared) {
       PutBackReplacedAssets(InstancePaths(paths, number));
     }
-    return [this, config, paths, number, prepared, error] {
+    return [this, number, prepared, error, join = std::move(join)]() mutable {
       opening_window_ = false;
       if (!prepared) {
         ShowToast(TF(L"Couldn’t open another Roblox instance: {0}.", error));
         return;
       }
-      const RuntimeLaunch launch = LaunchInstance(config, paths, number);
-      if (!launch.ok) {
-        ShowToast(launch.error.empty() ? T(L"Couldn’t open another Roblox instance.")
-                                       : TF(L"Couldn’t open another Roblox window. {0}", launch.error));
-        return;
-      }
-      extra_windows_.push_back(ExtraWindow{number, launch.process});
-      ShowToast(TF(L"Opening Roblox instance {0}…", number));
+      LaunchExtra(number, std::move(join));
     };
   });
+}
+
+void App::LaunchExtra(int number, std::optional<PendingJoin> join, ULONGLONG last_restart) {
+  if (options_.test_mode) return;
+  const RuntimeLaunch launch = LaunchInstance(config_, paths_, number);
+  if (!launch.ok) {
+    ShowToast(launch.error.empty() ? T(L"Couldn’t open another Roblox instance.")
+                                   : TF(L"Couldn’t open another Roblox window. {0}", launch.error));
+    return;
+  }
+  HANDLE pipe = nullptr;
+  HANDLE process = nullptr;
+  const HANDLE self = GetCurrentProcess();
+  const auto failed = [&] {
+    if (pipe) CloseHandle(pipe);
+    if (process) CloseHandle(process);
+    CloseHandle(launch.ipc_pipe);
+    CloseHandle(launch.process);
+    ShowToast(TF(L"Roblox instance {0} opened, but Elixir couldn’t connect. Close that window and try again.", number));
+  };
+  if (!DuplicateHandle(self, launch.process, self, &process, SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, 0) ||
+      !DuplicateHandle(self, launch.ipc_pipe, self, &pipe, 0, FALSE, DUPLICATE_SAME_ACCESS)) {
+    failed();
+    return;
+  }
+  try {
+    std::thread([target = this, hwnd = hwnd_, pid = launch.pid, pipe, process] {
+      bool exiting = false;
+      ReadRuntimeEvents(pipe, process, [&](const RuntimeEvent& event) {
+        if (event.event == "exit") exiting = true;
+        PostToWindow(hwnd, target, [target, pid, event] { target->OnExtraEvent(pid, event); });
+      });
+      CloseHandle(pipe);
+      if (!exiting && WaitForSingleObject(process, 0) == WAIT_TIMEOUT) {
+        PostToWindow(hwnd, target, [target, pid] { target->OnExtraEvent(pid, {"disconnected", ""}); });
+      }
+      DWORD code = 0;
+      if (WaitForSingleObject(process, INFINITE) == WAIT_OBJECT_0) GetExitCodeProcess(process, &code);
+      CloseHandle(process);
+      PostToWindow(hwnd, target, [target, pid, code] { target->OnExtraExit(pid, code); });
+    }).detach();
+  } catch (const std::system_error&) {
+    failed();
+    return;
+  }
+  extra_windows_.push_back({number, launch.process, launch.ipc_pipe, launch.pid, false, false, false,
+                            last_restart, std::move(join)});
+  AllowSetForegroundWindow(launch.pid);
+  ShowToast(TF(L"Opening Roblox instance {0}…", number));
+}
+
+void App::SendExtraJoin(ExtraWindow& window) {
+  if (!window.join) return;
+  if (window.ipc_pipe && !window.connected) return;
+  PendingJoin join = std::move(*window.join);
+  window.join.reset();
+  if (GetTickCount64() - join.received > kPendingJoinMaxAgeMs) {
+    Wipe(&join.request);
+    ShowToast(T(L"This join request expired. Choose the experience again."));
+    return;
+  }
+  std::string error;
+  const auto data = Json::Parse(join.request, &error);
+  const bool valid = data && data->GetInt("placeId", 0) > 0 &&
+                     (data->members().size() == 1 ||
+                      (data->members().size() == 2 && IsActivityServerId(data->GetString("gameInstanceId")))) &&
+                     ValidateJoinRequest(&join.request, nullptr);
+  const bool sent = valid && SendRuntimeJoin(window.ipc_pipe, join.request);
+  Wipe(&join.request);
+  ShowToast(sent ? TF(L"Joining in Roblox instance {0}…", window.number)
+                 : TF(L"Couldn’t join in Roblox instance {0}. Choose the experience again.", window.number));
+}
+
+void App::OnExtraEvent(DWORD pid, const RuntimeEvent& event) {
+  auto* window = FindExtra(pid);
+  if (!window) return;
+  if (event.event == "host") {
+    window->connected = true;
+    SendExtraJoin(*window);
+  } else if (event.event == "first-frame") {
+    window->window_shown = true;
+  } else if (event.event == "join") {
+    if (event.detail == "in-game" || event.detail == "left") {
+      window->in_game = event.detail == "in-game";
+      RefreshActivity();
+    } else if (event.detail == "waiting-for-sign-in") {
+      ShowToast(TF(L"Sign in to Roblox instance {0} to join the experience.", window->number));
+    } else if (event.detail == "busy" || event.detail == "rejected") {
+      ShowToast(TF(L"Roblox instance {0} couldn’t join. Choose the experience again.", window->number));
+    }
+  } else if (event.event == "disconnected") {
+    window->connected = false;
+    if (window->ipc_pipe) CloseHandle(window->ipc_pipe);
+    window->ipc_pipe = nullptr;
+    window->join.reset();
+    ShowToast(TF(L"Elixir lost its connection to Roblox instance {0}. Reopen that window to join.", window->number));
+  }
+  Invalidate();
+}
+
+void App::OnExtraExit(DWORD pid, DWORD code) {
+  const auto it = std::find_if(extra_windows_.begin(), extra_windows_.end(),
+                               [pid](const ExtraWindow& window) { return window.pid == pid; });
+  if (it == extra_windows_.end()) return;
+  const int number = it->number;
+  const auto now = GetTickCount64();
+  const bool restart = it->ipc_pipe && ShouldRestartRuntime(code, false, now, it->last_restart);
+  auto join = std::move(it->join);
+  if (it->ipc_pipe) CloseHandle(it->ipc_pipe);
+  if (it->process) CloseHandle(it->process);
+  extra_windows_.erase(it);
+  if (restart) {
+    LaunchExtra(number, std::move(join), now);
+  } else if (code || join) {
+    const auto meaning = code ? RuntimeExitMeaning(code) : T(L"Choose the experience again to join.");
+    ShowToast(TF(L"Roblox instance {0} closed. {1}", number,
+                 meaning.empty() ? T(L"Open another Roblox window to try again.") : meaning));
+  }
+  RefreshActivity();
+  Invalidate();
 }
 
 }

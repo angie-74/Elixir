@@ -29,6 +29,16 @@ function Dialog({children, close, name}: {children:ReactNode;close:()=>void;name
     onClick={e => {if (e.target === ref.current) close()}}><div className="dialog-inner">{children}</div></dialog>
 }
 
+function QuestionActions({question,answer}:{question:Question;answer:(index:number)=>void}) {
+  const buttons = question.actions.map((action,i) =>
+    <button key={i} data-focus={action.cancel || undefined} onClick={() => answer(i)}>{action.label}</button>)
+  if (buttons.length <= 3) return <div className="choices">{buttons}</div>
+  return <>
+    <div className="question-list scroll">{buttons.filter((_,i) => !question.actions[i].cancel)}</div>
+    {buttons.filter((_,i) => question.actions[i].cancel)}
+  </>
+}
+
 function Search({games,stories,select,go,close,explore}:{
   explore:(term:string)=>void
   games:Game[];stories:Story[];select:(id:string)=>void;go:(page:string)=>void;close:()=>void
@@ -265,10 +275,7 @@ function App() {
   }
   function chooseForPlay() {
     if (!installed) void go('Installation')
-    else {
-      profiles.choose('auto')
-      void send('account-picker')
-    }
+    else void send('account-picker')
   }
   const message = toast || (state.status !== dismissed || state.busy ? state.status : '')
   return <div className={'app ' + (page === 'Home' ? 'on-home' : '')} data-motion={layout.animations}>
@@ -299,7 +306,7 @@ function App() {
       page === 'Charts' ? <Charts pick={pick} query={query} change={changeQuery}/> :
       page === 'Friends' ? <Friends key={account?.id || 'local'} layout={layout} onLayout={setLayout} target={destination} navigate={navigate}
         account={account} switchProfile={()=>profiles.show(true)}
-        pinned={pinned} pick={pick} localUser={account?.id || (profiles.choice==='auto' ? state.lastProfileId : undefined)} running={state.running || state.busy}
+        pinned={pinned} pick={pick} localUser={account?.id || (profiles.choice==='auto' ? state.lastProfileId : undefined)} running={!!state.running} busy={!!state.busy}
         installed={installed} openClient={chooseForPlay}/> :
       page === 'News' ? <News stories={stories} loading={loading} refresh={reload}/> :
       <main className="settings-frame"><Settings state={state} layout={layout} onLayout={setLayout} section={section} onSection={setSection} notify={notify} refresh={refresh}/></main>}
@@ -316,9 +323,7 @@ function App() {
     {search && <Search explore={explore} games={games} stories={stories} select={select} go={go} close={() => setSearch(false)}/>}
     {question && <Dialog name={question.title} close={() => answer(question.actions.findIndex(a => a.cancel))}>
       <h2>{question.title}</h2><p>{question.body}</p>
-      <div className="choices">{question.actions.map((action,i) =>
-        <button key={i} data-focus={action.cancel || undefined} onClick={() => answer(i)}>{action.label}</button>
-      )}</div>
+      <QuestionActions question={question} answer={answer}/>
     </Dialog>}
   </div>
 }

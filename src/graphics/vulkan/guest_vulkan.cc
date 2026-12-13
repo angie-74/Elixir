@@ -1576,8 +1576,8 @@ ELIXIR_SYSV VkResult elixir_vk_intercept_vkQueuePresentKHR(VkQueue queue,
   VkResult result = VK_SUCCESS;
   {
     const vk::CallTimer timer(vk::kTimedPresent);
-    const unsigned levels = vk::g_overlay_blur.load(std::memory_order_relaxed);
-    result = levels ? vk::PresentOverlayBlur(present, queue, pPresentInfo, levels) : present(queue, pPresentInfo);
+    const unsigned phase = vk::g_overlay_blur.load(std::memory_order_relaxed);
+    result = phase ? vk::PresentOverlayBlur(present, queue, pPresentInfo, phase) : present(queue, pPresentInfo);
   }
   if (vk::WindowSizePassActive() && pPresentInfo != nullptr && pPresentInfo->pSwapchains != nullptr) {
     for (uint32_t i = 0; i < pPresentInfo->swapchainCount; ++i) vk::NoteWindowSizePresent(pPresentInfo->pSwapchains[i]);

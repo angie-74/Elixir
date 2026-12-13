@@ -11,7 +11,8 @@ namespace elixir {
 
 class MetricsHud final {
  public:
-  MetricsHud();
+  explicit MetricsHud(decltype(&GetForegroundWindow) foreground = GetForegroundWindow,
+                      decltype(&GetDpiForWindow) dpi = GetDpiForWindow);
   ~MetricsHud();
   MetricsHud(const MetricsHud&) = delete;
   MetricsHud& operator=(const MetricsHud&) = delete;
@@ -21,6 +22,8 @@ class MetricsHud final {
 
  private:
   struct Impl;
+  decltype(&GetForegroundWindow) foreground_;
+  decltype(&GetDpiForWindow) dpi_;
   std::unique_ptr<Impl> impl_;
 };
 

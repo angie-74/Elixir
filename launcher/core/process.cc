@@ -503,14 +503,18 @@ bool ShouldRestartRuntime(DWORD exit_code, bool stopped_by_launcher, ULONGLONG n
 namespace {
 
 RuntimeLaunch StartRuntime(const LauncherConfig& config, const LauncherPaths& paths,
-                           std::vector<std::wstring> arguments, bool events) {
+                           std::vector<std::wstring> arguments, bool require_pipe) {
   RuntimeLaunch launch;
   if (!PathIsFile(paths.runtime_exe)) {
     launch.error = T(L"Part of Elixir is missing. Reinstall Elixir.");
     return launch;
   }
   std::wstring pipe_name;
-  if (events) launch.ipc_pipe = CreateRuntimePipe(&pipe_name);
+  launch.ipc_pipe = CreateRuntimePipe(&pipe_name);
+  if (!launch.ipc_pipe && require_pipe) {
+    launch.error = T(L"Elixir couldn’t create a connection to the Roblox window. Try again.");
+    return launch;
+  }
   if (launch.ipc_pipe != nullptr) arguments.insert(arguments.begin(), {L"--ipc-pipe", pipe_name});
   arguments = RuntimeCommand(paths, std::move(arguments));
   launch.command_line = BuildCommandLine(paths.runtime_exe, arguments);
@@ -553,9 +557,9 @@ RuntimeLaunch StartRuntime(const LauncherConfig& config, const LauncherPaths& pa
 
 }
 
-RuntimeLaunch LaunchRuntime(const LauncherConfig& config, const LauncherPaths& paths, bool) {
+RuntimeLaunch LaunchRuntime(const LauncherConfig& config, const LauncherPaths& paths, bool join_follows) {
   std::vector<std::wstring> arguments = BuildRuntimeArguments(config, paths);
-  return StartRuntime(config, paths, std::move(arguments), true);
+  return StartRuntime(config, paths, std::move(arguments), join_follows);
 }
 
 RuntimeLaunch LaunchInstance(const LauncherConfig& config, const LauncherPaths& paths, int instance) {
@@ -564,7 +568,7 @@ RuntimeLaunch LaunchInstance(const LauncherConfig& config, const LauncherPaths& 
   const LauncherPaths instance_paths = InstancePaths(paths, instance);
   std::vector<std::wstring> arguments = BuildRuntimeArguments(extra, instance_paths, &paths);
   arguments.insert(arguments.end(), {L"--instance", std::to_wstring(instance)});
-  return StartRuntime(extra, instance_paths, std::move(arguments), false);
+  return StartRuntime(extra, instance_paths, std::move(arguments), true);
 }
 
 }

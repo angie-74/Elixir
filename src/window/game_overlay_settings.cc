@@ -119,11 +119,22 @@ Json HudValues(const HudSettings& hud) {
   for (const auto& p : hud.positions) {
     const bool placed = p.x >= 0 && p.x <= kHudUnits && p.y >= 0 && p.y <= kHudUnits;
     positions.push_back({{"x", placed ? p.x : -1}, {"y", placed ? p.y : -1}});
+    if (placed && p.dpi > 0) {
+      positions.back()["roomX"] = p.room_x;
+      positions.back()["roomY"] = p.room_y;
+      positions.back()["dpi"] = p.dpi;
+    }
   }
   return {{"enabled", hud.enabled},
           {"positions", std::move(positions)},
           {"visible", hud.visible},
           {"graph", hud.graph},
+          {"icons", hud.icons},
+          {"compact", hud.compact},
+          {"snap", hud.snap},
+          {"grid", hud.grid == 8 || hud.grid == 32 ? hud.grid : 16},
+          {"style", std::clamp(hud.style, 0, 2)},
+          {"accent", std::clamp(hud.accent, 0, 4)},
           {"opacity", std::clamp(hud.opacity, 0, 100)},
           {"scale", std::clamp(hud.scale, 75, 150)}};
 }
@@ -149,13 +160,25 @@ HudSettings ReadHud(const Json& doc) {
       const auto& p = (*positions)[i];
       const int x = HudNumber(p, "x", 0, kHudUnits, -1);
       const int y = HudNumber(p, "y", 0, kHudUnits, -1);
-      if (x >= 0 && y >= 0) hud.positions[i] = {x, y};
+      if (x >= 0 && y >= 0) {
+        hud.positions[i] = {x, y, HudNumber(p, "roomX", 0, 65535, 0), HudNumber(p, "roomY", 0, 65535, 0),
+                            HudNumber(p, "dpi", 48, 960, 0)};
+      }
     }
   }
-  const auto visible = doc.find("visible");
-  if (visible != doc.end() && visible->is_boolean()) hud.visible = visible->get<bool>();
-  const auto graph = doc.find("graph");
-  if (graph != doc.end() && graph->is_boolean()) hud.graph = graph->get<bool>();
+  const auto flag = [&](const char* name, bool& field) {
+    const auto it = doc.find(name);
+    if (it != doc.end() && it->is_boolean()) field = it->get<bool>();
+  };
+  flag("visible", hud.visible);
+  flag("graph", hud.graph);
+  flag("icons", hud.icons);
+  flag("compact", hud.compact);
+  flag("snap", hud.snap);
+  const int grid = HudNumber(doc, "grid", 8, 32, 16);
+  hud.grid = grid == 8 || grid == 32 ? grid : 16;
+  hud.style = HudNumber(doc, "style", 0, 2, 0);
+  hud.accent = HudNumber(doc, "accent", 0, 4, 0);
   hud.opacity = HudNumber(doc, "opacity", 0, 100, hud.opacity);
   hud.scale = HudNumber(doc, "scale", 75, 150, hud.scale);
   return hud;

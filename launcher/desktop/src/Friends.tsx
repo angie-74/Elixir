@@ -26,6 +26,7 @@ type Props = {
   localUser?:string
   installed:boolean
   running:boolean
+  busy:boolean
   openClient:()=>void
   pick:(game:CatalogGame)=>void
 }
@@ -329,8 +330,8 @@ export default function Friends(props:Props) {
         </button>)}
       </div>
       <div className="open-client">
-        <p>Open Roblox for your full friends list, requests and messages.</p>
-        <button disabled={running} onClick={openClient}><GameController size={17}/>{installed ? 'Open Roblox' : 'Install Roblox'}</button>
+        <p>{running ? 'Choose an account for another Roblox window.' : 'Open Roblox for your full friends list, requests and messages.'}</p>
+        <button disabled={props.busy} onClick={openClient}><GameController size={17}/>{!installed ? 'Install Roblox' : running ? 'New window' : 'Open Roblox'}</button>
       </div>
     </nav>
     <div className="social-content">

@@ -105,6 +105,13 @@ void App::JoinActivityGame(std::size_t index, bool same_server) {
     ShowToast(T(L"Roblox couldn’t join that experience."));
     return;
   }
+  if (options_.home) {
+    int focus = 0;
+    if (runtime_.running || !extra_windows_.empty() || PlayAccountChoice(&focus)) {
+      ChooseDesktopWindow(std::move(request.join));
+      return;
+    }
+  }
   if (!runtime_.running && game.user_id > 0 && !switching_ && RobloxReady() &&
       PathIsFile(paths_.runtime_exe)) {
     const std::wstring id = std::to_wstring(game.user_id);

@@ -9,6 +9,7 @@
 #include <array>
 #include <cmath>
 #include <cstdio>
+#include <initializer_list>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -41,6 +42,8 @@ constexpr UINT_PTR kExitTimer = 1;
 enum Control {
   None = -1, Master, EffectsMode, Reset, CrosshairMode, ExitButton, Rebind, Light, Ground, Everything, Cross, Signal, Graph,
   HudMode, HudVisible, HudGraph, HudSize, HudOpacity, Arrange, Done, HudPin, HudMove = HudPin + 4, HudLast = HudMove + 3,
+  HudLayoutPage, HudStylePage, HudSnap, HudCompact, HudIcons, ResetPositions,
+  Spacing, Shape = Spacing + 3, Accent = Shape + 3, LastAccent = Accent + 4,
   Tab, Sky = Tab + 3, Effect = Sky + 9, Slider = Effect + kShaderCount, Count = Slider + kShaderCount
 };
 
@@ -231,8 +234,9 @@ struct GameOverlay::Impl {
   int focus = None;
   UINT modifiers = 0;
   overlay_ui::Motion tab, mode, reflection, hint, graph_hint, graph_center, graph_span;
-  overlay_ui::Motion hud_size, hud_opacity, placement;
+  overlay_ui::Motion hud_size, hud_opacity, placement, hud_switch, hud_shape, grid_size, grid_alpha;
   bool hud_tab = false;
+  bool styling = false;
   bool arranging = false;
   POINT grip{};
   HudLayout hud_layout;
@@ -246,7 +250,7 @@ struct GameOverlay::Impl {
   std::wstring region;
   std::wstring region_label;
   ULONGLONG opened = 0, frame = 0, stats = 0, pulse = 0, dismissed = 0;
-  float exit_from = 0, signal = 0;
+  float exit_from = 0, signal = 0, blur_level = 0, exit_blur = 0;
   bool show_ping = false;
   bool show_graph = false;
   bool crosshair = false;
@@ -272,9 +276,11 @@ struct GameOverlay::Impl {
   void DrawStats(Painter& p);
   void DrawGraph(Painter& p);
   void DrawHud(Painter& p);
+  void Segment(Painter& p, int base, float selected, std::initializer_list<const wchar_t*> names);
+  void DrawGrid(Painter& p);
   void DrawPlacement(Painter& p);
   void EditPlacement(bool edit);
-  void MoveWidget(int id, int x, int y);
+  void MoveWidget(int id, int x, int y, bool precise);
   void SetHudLevel(int id, int amount);
   void DrawSky(Painter& p, int index, Rect box);
   void Animate(ULONGLONG now);
@@ -364,6 +370,7 @@ void GameOverlay::Impl::Finish() {
       !IsIconic(owner) && SetTimer(window, kExitTimer, 15, nullptr)) {
     dismissed = GetTickCount64();
     exit_from = reveal;
+    exit_blur = blur_level;
     SetWindowLongPtrW(window, GWL_EXSTYLE,
                       GetWindowLongPtrW(window, GWL_EXSTYLE) | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE);
   } else {
@@ -458,7 +465,10 @@ void GameOverlay::Impl::Repaint(HDC copy) {
   const HRESULT result = canvas->EndDraw();
   if (copy) return;
   dirty = FAILED(result) || !surface.Present(window);
-  if (blur) blur(!dirty && IsWindowVisible(game) && !IsIconic(game) ? reveal * (1 - placement.current) : 0.f);
+  if (blur) {
+    const float t = std::clamp(blur_level * (1 - placement.current), 0.f, 1.f);
+    blur(!dirty && IsWindowVisible(game) && !IsIconic(game) ? t : 0.f);
+  }
   if (dirty) {
     images = {};
     chart_fill.Reset();
@@ -488,22 +498,36 @@ void GameOverlay::Impl::Layout() {
     for (float y : {kHeight - 46, 10.f, kHeight - 170, 134.f, 262.f}) {
       const bool free = std::none_of(order.begin(), order.end(), [&](int id) {
         const auto& box = hits[id];
-        return box.bottom > y - 10 && box.top < y + 46 && box.right > 296 && box.left < 576;
+        return box.bottom > y - 10 && box.top < y + 46 && box.right > 166 && box.left < 706;
       });
       if (free) {
         toolbar = y;
         break;
       }
     }
-    add(Done, Box(484, toolbar, 80, 36));
+    add(HudSnap, Box(185, toolbar, 108, 36));
+    for (int i = 0; i < 3; ++i) add(Spacing + i, Box(308 + 56.f * i, toolbar + 2, 56, 32));
+    add(ResetPositions, Box(492, toolbar, 103, 36));
+    add(Done, Box(607, toolbar, 82, 36));
     return;
   }
   if (hud_tab) {
     for (int i = 0; i < 4; ++i) add(HudPin + i, Box(16, 147 + i * 82.f, 428, 72));
-    add(HudVisible, Box(494, 85, 360, 42));
-    add(HudGraph, Box(494, 148, 360, 43));
-    add(HudSize, Box(493, 237, 362, 36));
-    add(HudOpacity, Box(493, 326, 362, 36));
+    add(HudLayoutPage, Box(500, 89, 174, 34));
+    add(HudStylePage, Box(674, 89, 174, 34));
+    if (styling) {
+      for (int i = 0; i < 3; ++i) add(Shape + i, Box(500 + i * 116.f, 148, 116, 34));
+      for (int i = 0; i < 5; ++i) add(Accent + i, Box(653 + i * 40.f, 191, 38, 38));
+      add(HudIcons, Box(494, 235, 171, 36));
+      add(HudCompact, Box(679, 235, 175, 36));
+      add(HudSize, Box(493, 300, 362, 34));
+      if (value.hud.style != 2) add(HudOpacity, Box(493, 368, 362, 34));
+    } else {
+      add(HudVisible, Box(494, 145, 360, 44));
+      add(HudGraph, Box(494, 205, 360, 44));
+      add(HudSnap, Box(494, 265, 360, 44));
+      for (int i = 0; i < 3; ++i) add(Spacing + i, Box(664 + 60.f * i, 341, 60, 32));
+    }
     if (value.hud.Any()) add(Arrange, Box(500, 423, 348, 46));
   } else if (!crosshair) {
     add(Master, Box(340, 82, 115, 36));
@@ -534,8 +558,12 @@ void GameOverlay::Impl::Layout() {
 }
 
 int GameOverlay::Impl::Hit(float x, float y) const {
-  if (arranging && x >= hits[Done].left && x <= hits[Done].right && y >= hits[Done].top && y <= hits[Done].bottom)
-    return Done;
+  if (arranging) {
+    for (int id : std::array<int, 6>{Done, ResetPositions, HudSnap, Spacing, Spacing + 1, Spacing + 2}) {
+      const auto r = hits[id];
+      if (x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) return id;
+    }
+  }
   for (int id : order) {
     const auto r = hits[id];
     if (x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) return id;
@@ -553,6 +581,10 @@ void GameOverlay::Impl::Animate(ULONGLONG now) {
     dirty = true;
   };
   const float time = value.animations ? static_cast<float>(now - opened) / 290 : 1;
+  const float elapsed = std::min(1.f, time);
+  const float next_blur = elapsed * elapsed * (3 - 2 * elapsed);
+  if (blur_level != next_blur) dirty = true;
+  blur_level = next_blur;
   const float visible = overlay_ui::Ease(time);
   if (visible != reveal) dirty = true;
   reveal = visible;
@@ -560,7 +592,11 @@ void GameOverlay::Impl::Animate(ULONGLONG now) {
   frame = now;
   tab.Update(now, static_cast<float>(page), animate ? 320.f : 0.f, dirty);
   mode.Update(now, hud_tab ? 2.f : crosshair ? 1.f : 0.f, animate ? 320.f : 0.f, dirty);
-  placement.Update(now, arranging ? 1.f : 0.f, animate ? 200.f : 0.f, dirty);
+  placement.Update(now, arranging ? 1.f : 0.f, animate ? 280.f : 0.f, dirty);
+  hud_switch.Update(now, styling ? 1.f : 0.f, animate ? 245.f : 0.f, dirty);
+  hud_shape.Update(now, static_cast<float>(value.hud.style), animate ? 225.f : 0.f, dirty);
+  grid_size.Update(now, value.hud.grid == 8 ? 0.f : value.hud.grid == 16 ? 1.f : 2.f, animate ? 215.f : 0.f, dirty);
+  grid_alpha.Update(now, arranging && value.hud.snap ? 1.f : 0.f, animate ? 200.f : 0.f, dirty);
   hud_size.Update(now, (value.hud.scale - 75) / 75.f, animate && pressed != HudSize ? 160.f : 0.f, dirty);
   hud_opacity.Update(now, value.hud.opacity / 100.f, animate && pressed != HudOpacity ? 160.f : 0.f, dirty);
   reflection.Update(now, value.reflect_everything ? 1.f : 0.f, animate ? 320.f : 0.f, dirty);
@@ -581,6 +617,10 @@ void GameOverlay::Impl::Animate(ULONGLONG now) {
   check(Light, value.sky_light);
   check(HudVisible, value.hud.visible);
   check(HudGraph, value.hud.graph);
+  check(HudSnap, value.hud.snap);
+  check(HudIcons, value.hud.icons);
+  check(HudCompact, value.hud.compact);
+  for (int i = 0; i < 5; ++i) check(Accent + i, value.hud.accent == i);
   for (int i = 0; i < 4; ++i) check(HudPin + i, value.hud.enabled[i]);
   approach(panel, 1.f, 210);
   approach(rows, 1.f, 175);
@@ -697,7 +737,7 @@ void GameOverlay::Impl::DrawStats(Painter& p) {
   if (ping_ms >= 0) std::swprintf(text, std::size(text), L"%.0f ms", std::min(9999.0, ping_ms));
   p.Center(ping_ms >= 0 ? text : L"—", Box(638, 0, 65, 52), Label, tint);
   if (!region_label.empty()) {
-    p.Center(L"Region (est.)", Box(714, 6, kRegionWidth, 18), Small, kMuted);
+    p.Center(L"Region", Box(714, 6, kRegionWidth, 18), Small, kMuted);
     p.Center(region_label, Box(714, 23, kRegionWidth, 20), Region);
     return;
   }
@@ -763,6 +803,31 @@ void GameOverlay::Impl::DrawSky(Painter& p, int index, Rect box) {
   }
 }
 
+void GameOverlay::Impl::Segment(Painter& p, int base, float selected, std::initializer_list<const wchar_t*> names) {
+  const auto& first = hits[base];
+  const float width = first.right - first.left;
+  const float height = first.bottom - first.top;
+  const float radius = height / 2;
+  const auto group = Box(first.left, first.top, width * names.size(), height);
+  p.Pill(Grow(group, 3), radius + 3);
+  const auto labels = [&](UINT32 ink) {
+    int id = base;
+    for (const auto name : names) {
+      p.Center(name, hits[id], base == Spacing ? Small : Label, ink);
+      ++id;
+    }
+  };
+  for (int i = 0; i < static_cast<int>(names.size()); ++i) {
+    p.Fill(hits[base + i], radius, kText, .1f * hovering[base + i]);
+  }
+  labels(kText);
+  const auto chip = Box(first.left + width * selected, first.top, width, height);
+  p.Chip(chip, radius);
+  p.target->PushAxisAlignedClip(chip, D2D1_ANTIALIAS_MODE_ALIASED);
+  labels(kDark);
+  p.target->PopAxisAlignedClip();
+}
+
 void GameOverlay::Impl::DrawHud(Painter& p) {
   const HudSettings& hud = value.hud;
   p.Card(Box(0, 68, 460, 426));
@@ -784,40 +849,89 @@ void GameOverlay::Impl::DrawHud(Painter& p) {
     p.Fill(r, 13, kText, .05f * hovering[id] + .025f * chosen);
     p.Text(labels[i], Box(32, cy - 18, 130, 36), Label, kText, DWRITE_TEXT_ALIGNMENT_LEADING, .78f + .22f * chosen);
     const auto metric = static_cast<HudMetric>(i);
-    const float zoom = std::min(hud.scale / 100.f, 213.f / HudWidth(metric, hud.graph));
-    const float x = 278.f - HudWidth(metric, hud.graph) * zoom * .5f;
+    const float zoom = std::min(hud.scale / 100.f, 213.f / HudWidth(metric, hud));
+    const float x = 278.f - HudWidth(metric, hud) * zoom * .5f;
     p.target->SetTransform(D2D1::Matrix3x2F(zoom, 0, 0, zoom, x, cy - zoom * kHudHeight / 2) * origin);
     DrawHudWidget(p.target, writer.Get(), metric, hud, *history, ping_ms, p.opacity);
     p.target->SetTransform(origin);
     p.Check(418, cy, chosen, hovering[id], pressure[id]);
   }
+  Segment(p, HudLayoutPage, hud_switch.current, {L"Layout", L"Appearance"});
   const auto toggle = [&](int id, const wchar_t* label) {
-    const float cy = Middle(hits[id]);
-    p.Fill(hits[id], 10, kText, .04f * hovering[id]);
-    p.Text(label, Box(503, cy - 18, 204, 36), Label);
-    p.Check(835, cy, checks[id], hovering[id], pressure[id]);
-  };
-  toggle(HudVisible, L"Show HUD");
-  if (!IsHudShortcut(value.hotkey, value.modifiers)) {
-    p.Text(L"Ctrl + Shift + H", Box(660, 88, 144, 36), Small, kMuted, DWRITE_TEXT_ALIGNMENT_TRAILING);
-  }
-  p.Line(502, 137, 846, 137, kText, .08f);
-  toggle(HudGraph, L"FPS graph");
-  const auto slider = [&](int id, const wchar_t* label, float amount, int percent) {
     const auto r = hits[id];
-    p.Text(label, Box(503, r.top - 31, 228, 30), Label);
-    p.Text(std::to_wstring(percent) + L"%", Box(777, r.top - 31, 67, 30), Label, kMuted, DWRITE_TEXT_ALIGNMENT_TRAILING);
-    p.Slider(r.left + 10, Middle(r), r.right - r.left - 20, amount, 1, hovering[id], pressure[id]);
+    p.Fill(r, 10, kText, .04f * hovering[id]);
+    p.Text(label, Box(r.left + 9, Middle(r) - 18, r.right - r.left - 52, 36), Label);
+    p.Check(r.right - 19, Middle(r), checks[id], hovering[id], pressure[id]);
   };
-  slider(HudSize, L"Widget size", hud_size.current, hud.scale);
-  slider(HudOpacity, L"Background opacity", hud_opacity.current, hud.opacity);
+  const float normal = p.opacity;
+  p.opacity *= .3f + .7f * overlay_ui::Ease(rows);
+  if (!styling) {
+    toggle(HudVisible, L"Show HUD");
+    if (!IsHudShortcut(value.hotkey, value.modifiers))
+      p.Text(L"Ctrl + Shift + H", Box(660, 149, 144, 36), Small, kMuted, DWRITE_TEXT_ALIGNMENT_TRAILING);
+    toggle(HudGraph, L"FPS graph");
+    toggle(HudSnap, L"Snap to grid");
+    for (float y : {197.f, 257.f, 317.f}) p.Line(502, y, 846, y, kText, .08f);
+    p.Text(L"Grid spacing", Box(503, 339, 140, 36), Label);
+    Segment(p, Spacing, grid_size.current, {L"8 px", L"16 px", L"32 px"});
+  } else {
+    Segment(p, Shape, hud_shape.current, {L"Pill", L"Tile", L"Text"});
+    p.Text(L"Accent", Box(503, 192, 128, 36), Label);
+    for (int i = 0; i < 5; ++i) {
+      const auto id = Accent + i;
+      const float x = hits[id].left + 19;
+      const float radius = 11.f + 1.5f * hovering[id] - pressure[id];
+      p.Dot(x, 210, radius, kHudAccents[i]);
+      p.Outline(Box(x - 15, 195, 30, 30), 15, .8f * checks[id], 1.4f);
+      p.Mark(x, 210, checks[id], kDark);
+    }
+    toggle(HudIcons, L"Icons");
+    toggle(HudCompact, L"Compact");
+    const auto slider = [&](int id, const wchar_t* label, float amount, int percent) {
+      const auto r = hits[id];
+      p.Text(label, Box(503, r.top - 26, 235, 28), Label);
+      p.Text(std::to_wstring(percent) + L"%", Box(777, r.top - 26, 67, 28), Label, kMuted, DWRITE_TEXT_ALIGNMENT_TRAILING);
+      p.Slider(r.left + 10, Middle(r), r.right - r.left - 20, amount, 1.f, hovering[id], pressure[id]);
+    };
+    slider(HudSize, L"Widget size", hud_size.current, hud.scale);
+    if (hud.style != 2) slider(HudOpacity, L"Background opacity", hud_opacity.current, hud.opacity);
+  }
+  p.opacity = normal;
   const auto place = Grow(Box(500, 423, 348, 46), -1.2f * pressure[Arrange]);
   p.Fill(place, 14, kText, hud.Any() ? .09f + .07f * hovering[Arrange] : .035f);
   p.Outline(place, 14, .105f);
   p.Center(L"Arrange widgets", place, Label, kText, hud.Any() ? 1.f : .45f);
 }
 
+void GameOverlay::Impl::DrawGrid(Painter& p) {
+  if (grid_alpha.current <= 0) return;
+  RECT client{};
+  if (!GetClientRect(window, &client)) return;
+  const auto step = HudGridStep(value.hud, GetDpiForWindow(game));
+  const float w = static_cast<float>(client.right), h = static_cast<float>(client.bottom);
+  D2D1_MATRIX_3X2_F saved{};
+  p.target->GetTransform(&saved);
+  p.target->SetTransform(D2D1::Matrix3x2F::Identity());
+  const auto aa = p.target->GetAntialiasMode();
+  p.target->SetAntialiasMode(D2D1_ANTIALIAS_MODE_ALIASED);
+  const auto strength = [&](int i) { return grid_alpha.current * (i % 4 == 0 ? .18f : .073f); };
+  for (int x = step; x < client.right; x += step) p.Line(x + .5f, 0, x + .5f, h, kText, strength(x / step));
+  for (int y = step; y < client.bottom; y += step) p.Line(0, y + .5f, w, y + .5f, kText, strength(y / step));
+  const int selected = keyboard ? focus : pressed;
+  if (selected >= HudMove && selected <= HudLast) {
+    const auto& r = hud_layout.boxes[selected - HudMove];
+    const float x = std::abs(r.left + r.right - client.right) <= 1 ? w / 2 : static_cast<float>(r.left);
+    const float y = std::abs(r.top + r.bottom - client.bottom) <= 1 ? h / 2 : static_cast<float>(r.top);
+    const auto ink = kHudAccents[value.hud.accent];
+    p.Line(x + .5f, 0, x + .5f, h, ink, .86f);
+    p.Line(0, y + .5f, w, y + .5f, ink, .86f);
+  }
+  p.target->SetAntialiasMode(aa);
+  p.target->SetTransform(saved);
+}
+
 void GameOverlay::Impl::DrawPlacement(Painter& p) {
+  DrawGrid(p);
   D2D1_MATRIX_3X2_F origin{};
   p.target->GetTransform(&origin);
   for (int i = 0; i < 4; ++i) {
@@ -828,14 +942,22 @@ void GameOverlay::Impl::DrawPlacement(Painter& p) {
     p.target->SetTransform(D2D1::Matrix3x2F(zoom, 0, 0, zoom, r.left, r.top) * origin);
     DrawHudWidget(p.target, writer.Get(), static_cast<HudMetric>(i), value.hud, *history, ping_ms, p.opacity);
     p.target->SetTransform(origin);
-    p.Outline(Grow(r, 3), std::min(19.f, 16 * zoom), .28f + .55f * std::max(hovering[id], float(focus == id)), 1.4f);
+    const float radius = value.hud.style == 0 ? 18 * zoom + 3 : 9 * zoom + 3;
+    const float active = std::max(hovering[id], float(focus == id));
+    p.Outline(Grow(r, 3), radius, .28f + .55f * active, 1.4f);
   }
   const auto button = hits[Done];
-  p.Card(Box(300, button.top - 7, 272, 50), 19);
-  p.Text(L"Drag widgets to move", Box(319, button.top, 165, 36), Label);
+  p.Card(Box(173, button.top - 9, 526, 54), 20);
+  p.Fill(hits[HudSnap], 12, kText, .07f * hovering[HudSnap]);
+  p.Check(204, Middle(button), checks[HudSnap], hovering[HudSnap], pressure[HudSnap]);
+  p.Text(L"Grid", Box(227, button.top, 59, 36), Label);
+  Segment(p, Spacing, grid_size.current, {L"8 px", L"16 px", L"32 px"});
+  const auto reset = hits[ResetPositions];
+  p.Fill(reset, 12, kText, .08f + .08f * hovering[ResetPositions]);
+  p.Center(L"Reset layout", reset, Label);
   p.Fill(Grow(button, -1.2f * pressure[Done]), 13, kText, .90f + .1f * hovering[Done]);
   p.Center(L"Done", button, Label, kDark);
-  if (keyboard && focus == Done) p.Outline(Grow(button, 2), 14, .9f);
+  if (keyboard && focus != None && (focus < HudMove || focus > HudLast)) p.Outline(Grow(hits[focus], 2), 14, .9f);
 }
 
 void GameOverlay::Impl::Draw(Painter& p) {
@@ -1010,23 +1132,19 @@ void GameOverlay::Impl::EditPlacement(bool edit) {
   Layout();
 }
 
-void GameOverlay::Impl::MoveWidget(int id, int x, int y) {
+void GameOverlay::Impl::MoveWidget(int id, int x, int y, bool precise) {
   const int index = id - HudMove;
   RECT client{};
   if (index < 0 || index >= 4 || !GetClientRect(window, &client)) return;
   const auto& box = hud_layout.boxes[index];
-  const int gap = std::lround(16 * hud_layout.scale);
-  const auto snap = [gap](int value, int room) {
-    if (std::abs(value - gap) <= 5) return gap;
-    if (std::abs(value - (room - gap)) <= 5) return room - gap;
-    return value;
-  };
-  if (!keyboard) {
-    x = snap(x, client.right - (box.right - box.left));
-    y = snap(y, client.bottom - (box.bottom - box.top));
+  const UINT dpi = GetDpiForWindow(game);
+  if (value.hud.snap && !precise) {
+    const int step = HudGridStep(value.hud, dpi);
+    x = SnapHudAxis(x, client.right - (box.right - box.left), step);
+    y = SnapHudAxis(y, client.bottom - (box.bottom - box.top), step);
   }
   auto& pos = value.hud.positions[index];
-  const auto next = HudPositionAt(x, y, client.right, client.bottom, box);
+  const auto next = HudPositionAt(x, y, client.right, client.bottom, box, dpi);
   if (next == pos) return;
   pos = next;
   Layout();
@@ -1076,12 +1194,28 @@ void GameOverlay::Impl::Activate(int id) {
     return;
   }
   if (hud_tab) {
+    if (id == HudLayoutPage || id == HudStylePage) {
+      if (styling != (id == HudStylePage)) rows = value.animations ? 0.f : 1.f;
+      styling = id == HudStylePage;
+      Layout();
+      return;
+    }
     if (id == Arrange || id == Done) {
       EditPlacement(id == Arrange);
       return;
     }
     auto& hud = value.hud;
     if (id == Reset) hud = HudSettings{};
+    else if (id == ResetPositions) hud.positions = {};
+    else if (id == HudSnap) hud.snap = !hud.snap;
+    else if (id == HudIcons) hud.icons = !hud.icons;
+    else if (id == HudCompact) hud.compact = !hud.compact;
+    else if (id >= Spacing && id < Shape) {
+      hud.grid = 8 << (id - Spacing);
+      hud.snap = true;
+    }
+    else if (id >= Shape && id < Accent) hud.style = id - Shape;
+    else if (id >= Accent && id <= LastAccent) hud.accent = id - Accent;
     else if (id == HudVisible) hud.visible = !hud.visible;
     else if (id == HudGraph) hud.graph = !hud.graph;
     else if (id >= HudPin && id < HudMove) {
@@ -1177,7 +1311,7 @@ void GameOverlay::Impl::Key(UINT key, bool down, LPARAM flags) {
     }
     return;
   }
-  if (arranging && (key == VK_ESCAPE || key == VK_RETURN)) {
+  if (arranging && (key == VK_ESCAPE || (key == VK_RETURN && (focus == None || (focus >= HudMove && focus <= HudLast))))) {
     EditPlacement(false);
   } else if ((key == value.hotkey && held == value.modifiers) || key == VK_ESCAPE) {
     Finish();
@@ -1202,9 +1336,11 @@ void GameOverlay::Impl::Key(UINT key, bool down, LPARAM flags) {
     if (focus != None) Activate(focus);
   } else if (arranging && focus >= HudMove && focus <= HudLast && key >= VK_LEFT && key <= VK_DOWN) {
     const auto& box = hud_layout.boxes[focus - HudMove];
-    const int step = held & MOD_SHIFT ? 10 : 1;
+    const bool precise = (held & MOD_ALT) != 0;
+    const int step = value.hud.snap && !precise ? HudGridStep(value.hud, GetDpiForWindow(game)) :
+                     held & MOD_SHIFT ? 10 : 1;
     MoveWidget(focus, box.left + step * (int(key == VK_RIGHT) - int(key == VK_LEFT)),
-               box.top + step * (int(key == VK_DOWN) - int(key == VK_UP)));
+               box.top + step * (int(key == VK_DOWN) - int(key == VK_UP)), precise);
   } else if (focus == HudSize || focus == HudOpacity) {
     int amount = focus == HudSize ? value.hud.scale : value.hud.opacity;
     if (key == VK_LEFT || key == VK_DOWN) --amount;
@@ -1226,7 +1362,15 @@ void GameOverlay::Impl::Key(UINT key, bool down, LPARAM flags) {
     Adjust(index, level);
   } else if (key >= VK_LEFT && key <= VK_DOWN) {
     const int step = key == VK_LEFT || key == VK_UP ? -1 : 1;
-    if (focus >= Tab && focus < Sky) {
+    if (focus == HudLayoutPage || focus == HudStylePage) {
+      focus = focus == HudLayoutPage ? HudStylePage : HudLayoutPage;
+      Activate(focus);
+    } else if (focus >= Spacing && focus <= LastAccent) {
+      const int base = focus < Shape ? Spacing : focus < Accent ? Shape : Accent;
+      const int count = base == Accent ? 5 : 3;
+      focus = base + (focus - base + step + count) % count;
+      Activate(focus);
+    } else if (focus >= Tab && focus < Sky) {
       focus = Tab + (page + step + 3) % 3;
       Activate(focus);
     } else if (focus >= Sky && focus < Effect) {
@@ -1244,11 +1388,13 @@ LRESULT GameOverlay::Impl::Message(UINT message, WPARAM w, LPARAM l) {
     if (message == WM_NCHITTEST) return HTTRANSPARENT;
     if (message == WM_MOUSEACTIVATE) return MA_NOACTIVATE;
     if (message == WM_TIMER && w == kExitTimer) {
-      const float t = (GetTickCount64() - dismissed) / 175.f;
+      const float t = (GetTickCount64() - dismissed) / 210.f;
       if (t >= 1 || !IsWindowVisible(game) || IsIconic(game)) {
         DestroyWindow(window);
       } else {
-        reveal = exit_from * (1 - t * t * (3 - 2 * t));
+        const float fade = 1 - t * t * (3 - 2 * t);
+        reveal = exit_from * fade;
+        blur_level = exit_blur * fade;
         Repaint();
       }
       return 0;
@@ -1335,7 +1481,7 @@ LRESULT GameOverlay::Impl::Message(UINT message, WPARAM w, LPARAM l) {
         return 0;
       }
       if (arranging && pressed >= HudMove && pressed <= HudLast && message == WM_MOUSEMOVE) {
-        MoveWidget(pressed, GET_X_LPARAM(l) - grip.x, GET_Y_LPARAM(l) - grip.y);
+        MoveWidget(pressed, GET_X_LPARAM(l) - grip.x, GET_Y_LPARAM(l) - grip.y, (HeldModifiers() & MOD_ALT) != 0);
       } else {
         Drag(x);
       }

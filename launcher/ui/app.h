@@ -153,6 +153,8 @@ inline constexpr UINT kCacheMeasureIntervalMs = 5000;
 inline constexpr DWORD kStoppedByLauncherExitCode = 0xE1C50001;
 
 class App final : public AccessibilityHost {
+  friend struct DesktopWindowFixture;
+
  public:
   explicit App(AppOptions options);
   ~App() override;
@@ -525,7 +527,7 @@ class App final : public AccessibilityHost {
   void ChoosePlayAccount();
   bool PlayAccountChoice(int* focus);
   void OfferLaunchAccounts(int focus);
-  void StartAccount(int row, AccountTarget target);
+  void StartAccount(int row, AccountTarget target, std::optional<PendingJoin> join = {});
   void RemoveLaunchAccount(int row);
   void PlayWith(const InstanceAccount& account, const std::wstring& account_id);
   void PlayFromMenuWith(const InstanceAccount& account, const std::wstring& account_id);
@@ -537,7 +539,15 @@ class App final : public AccessibilityHost {
   void RemoveInstanceAccount(int row);
   bool OnInstanceOverlayAction(const std::wstring& id);
   void BuildInstanceAccountMenu(Ui& ui, const D2D1_RECT_F& button);
-  void OpenAnotherWindow(InstanceAccount account = {});
+  struct ExtraWindow;
+  void OpenAnotherWindow(InstanceAccount account = {}, std::optional<PendingJoin> join = {});
+  void LaunchExtra(int number, std::optional<PendingJoin> join, ULONGLONG last_restart = 0);
+  ExtraWindow* FindExtra(DWORD pid);
+  void OnExtraEvent(DWORD pid, const RuntimeEvent& event);
+  void OnExtraExit(DWORD pid, DWORD code);
+  void SendExtraJoin(ExtraWindow& window);
+  void ChooseDesktopWindow(std::string join = {});
+  void SelectDesktopWindow(std::size_t index);
   int FreeWindowNumber();
   void OnRuntimeExited(DWORD exit_code);
   void OnRuntimeEvent(const RuntimeEvent& event);
@@ -676,7 +686,21 @@ class App final : public AccessibilityHost {
   struct ExtraWindow {
     int number = 0;
     HANDLE process = nullptr;
+    HANDLE ipc_pipe = nullptr;
+    DWORD pid = 0;
+    bool connected = false;
+    bool in_game = false;
+    bool window_shown = false;
+    ULONGLONG last_restart = 0;
+    std::optional<PendingJoin> join;
   };
+  struct DesktopTarget {
+    int number = 0;
+    DWORD pid = 0;
+    std::wstring account;
+  };
+  std::vector<DesktopTarget> desktop_targets_;
+  std::optional<PendingJoin> desktop_join_;
   using InstanceAccountRow = AccountRow;
   std::vector<ExtraWindow> extra_windows_;
   std::vector<InstanceAccountRow> instance_accounts_;

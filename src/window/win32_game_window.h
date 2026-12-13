@@ -281,6 +281,7 @@ class GameWindow final {
   LRESULT OnKey(UINT message, WPARAM wparam, LPARAM lparam);
   bool OverlayKey(UINT message, WPARAM wparam, LPARAM lparam);
   void TickOverlay();
+  void SyncHud();
   void OnMouseMove(LPARAM lparam);
   void OnMouseButton(std::uint8_t sdl_button, bool pressed, LPARAM lparam);
   void OnMouseWheel(bool horizontal, WPARAM wparam, LPARAM lparam);
@@ -322,6 +323,7 @@ class GameWindow final {
   GameOverlayPing overlay_ping_;
   CrosshairHud crosshair_hud_;
   MetricsHud metrics_hud_;
+  bool syncing_hud_ = false;
   std::uint64_t metrics_at_ = 0;
   bool overlay_sampling_ = false;
   std::uint64_t overlay_write_at_ = 0;

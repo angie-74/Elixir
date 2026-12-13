@@ -6,6 +6,7 @@
 #include <array>
 #include <cmath>
 #include <cwchar>
+#include <iterator>
 #include <string>
 #include <utility>
 
@@ -15,7 +16,6 @@ namespace {
 using Microsoft::WRL::ComPtr;
 using Point = D2D1_POINT_2F;
 constexpr UINT32 kWhite = 0xf8f8fa;
-constexpr UINT32 kGreen = 0x91dfba;
 constexpr float kCenter = kHudHeight * .5f;
 
 struct Readout {
@@ -24,7 +24,7 @@ struct Readout {
   UINT32 length = 0;
 };
 
-Readout Format(HudMetric metric, double fps, double ping) {
+Readout Format(HudMetric metric, double fps, double ping, bool compact) {
   Readout result;
   const bool running = std::isfinite(fps) && fps > 0;
   const bool connected = std::isfinite(ping) && ping >= 0;
@@ -37,16 +37,16 @@ Readout Format(HudMetric metric, double fps, double ping) {
       unit = L" FPS";
       break;
     case HudMetric::Ping:
-      name = L"Ping  ";
+      if (!compact) name = L"Ping  ";
       if (connected) std::swprintf(value, std::size(value), L"%.0f", std::min(ping, 9999.0));
-      if (connected) unit = L" ms";
+      if (connected || compact) unit = L" ms";
       break;
     case HudMetric::FrameTime:
-      name = L"Frame  ";
+      if (!compact) name = L"Frame  ";
+      if (running || compact) unit = L" ms";
       if (running) {
         const double ms = std::min(9999.0, 1000.0 / fps);
         std::swprintf(value, std::size(value), ms < 100 ? L"%.1f" : L"%.0f", ms);
-        unit = L" ms";
       }
       break;
     case HudMetric::Clock: {
@@ -152,10 +152,11 @@ struct Painter {
     }
   }
 
-  void Graph(const OverlayFrameHistory& h, float shadow) const {
+  void Graph(const OverlayFrameHistory& h, float shadow, UINT32 accent) const {
     constexpr float left = 13, right = 68;
     if (!h.count) {
-      canvas->DrawLine({left, kCenter}, {right, kCenter}, Ink(kWhite, .32f));
+      if (shadow > .15f) canvas->DrawLine({left, kCenter}, {right, kCenter}, Ink(0, shadow), 3);
+      canvas->DrawLine({left, kCenter}, {right, kCenter}, Ink(accent, .54f), 1.4f);
       return;
     }
     const unsigned count = std::min(h.count, h.capacity);
@@ -187,15 +188,15 @@ struct Painter {
         sink->AddLine({left, 28});
         sink->EndFigure(D2D1_FIGURE_END_OPEN);
         if (SUCCEEDED(sink->Close())) {
-          canvas->FillGeometry(path.Get(), Ink(kGreen, .13f));
+          canvas->FillGeometry(path.Get(), Ink(accent, .13f));
           if (shadow > .15f) canvas->DrawGeometry(path.Get(), Ink(0, shadow), 3.4f);
-          canvas->DrawGeometry(path.Get(), Ink(kGreen), 1.55f);
+          canvas->DrawGeometry(path.Get(), Ink(accent), 1.55f);
         }
       }
     }
-    canvas->FillEllipse({tip, 4.2f, 4.2f}, Ink(kGreen, .20f));
+    canvas->FillEllipse({tip, 4.2f, 4.2f}, Ink(accent, .20f));
     if (shadow > .15f) canvas->FillEllipse({tip, 3, 3}, Ink(0, shadow));
-    canvas->FillEllipse({tip, 2.2f, 2.2f}, Ink(kGreen));
+    canvas->FillEllipse({tip, 2.2f, 2.2f}, Ink(accent));
   }
 };
 
@@ -203,28 +204,31 @@ struct Painter {
 
 void DrawHudWidget(ID2D1RenderTarget* canvas, IDWriteFactory* writer, HudMetric metric,
                    const HudSettings& style, const OverlayFrameHistory& history, double ping, float alpha) {
-  const float width = static_cast<float>(HudWidth(metric, style.graph));
+  const float width = static_cast<float>(HudWidth(metric, style));
   if (!canvas || !writer || width <= 0 || !std::isfinite(alpha) || alpha <= 0) return;
+  const auto accent = kHudAccents[std::clamp(style.accent, 0, static_cast<int>(std::size(kHudAccents)) - 1)];
   const bool graph = metric == HudMetric::Fps && style.graph;
-  const float start = graph ? 76.f : metric == HudMetric::Fps ? 27.f : 32.f;
+  const bool text_only = !graph && !style.icons;
+  const float start = graph ? 76.f : text_only ? 8.f : metric == HudMetric::Fps ? 27.f : 32.f;
   thread_local TextCache cache;
-  const auto content = Format(metric, history.current, ping);
+  const auto content = Format(metric, history.current, ping, style.compact);
   auto* layout = cache.Get(writer, metric, content, width - start - 8);
   ComPtr<ID2D1SolidColorBrush> brush;
   if (!layout || FAILED(canvas->CreateSolidColorBrush(D2D1::ColorF(kWhite), &brush))) return;
   const Painter p{canvas, brush.Get(), std::min(alpha, 1.f)};
-  const float opacity = std::clamp(style.opacity / 100.f, 0.f, 1.f);
-  const float shadow = std::clamp((.7f - opacity) * 1.55f, .12f, .85f);
-  const auto pill = D2D1::RoundedRect({.6f, .6f, width - .6f, kHudHeight - .6f}, kCenter, kCenter);
+  const float opacity = style.style == 2 ? 0.f : std::clamp(style.opacity / 100.f, 0.f, 1.f);
+  const float shadow = std::clamp((.74f - opacity) * 1.55f, .12f, .85f);
   if (opacity > 0) {
-    canvas->FillRoundedRectangle(pill, p.Ink(0x0e0e12, opacity));
-    canvas->DrawRoundedRectangle(pill, p.Ink(0xffffff, .17f * opacity));
+    const float radius = style.style == 1 ? 9.f : kCenter;
+    const auto panel = D2D1::RoundedRect({.6f, .6f, width - .6f, kHudHeight - .6f}, radius, radius);
+    canvas->FillRoundedRectangle(panel, p.Ink(0x0e0e12, opacity));
+    canvas->DrawRoundedRectangle(panel, p.Ink(0xffffff, .17f * opacity));
   }
   if (graph) {
-    p.Graph(history, shadow);
-  } else {
+    p.Graph(history, shadow, accent);
+  } else if (style.icons) {
     if (shadow > .15f) p.Icon(metric, p.Ink(0, shadow), 3.4f);
-    p.Icon(metric, p.Ink(kWhite, .94f), 1.6f);
+    p.Icon(metric, p.Ink(accent), 1.6f);
   }
   const auto draw = [&](float x, float y, ID2D1Brush* ink) {
     canvas->DrawTextLayout({start + x, y}, layout, ink, D2D1_DRAW_TEXT_OPTIONS_NO_SNAP);
@@ -235,7 +239,7 @@ void DrawHudWidget(ID2D1RenderTarget* canvas, IDWriteFactory* writer, HudMetric 
     draw(0, -1.15f, p.Ink(0, shadow));
   }
   draw(0, 1, p.Ink(0, shadow));
-  draw(0, 0, p.Ink(kWhite));
+  draw(0, 0, p.Ink(text_only ? accent : kWhite));
 }
 
 }

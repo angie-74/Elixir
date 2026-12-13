@@ -116,11 +116,11 @@ export default function ProfilesMenu({profiles,state,view,play,add,switchView}:P
         </div>
         {error ? <p role="alert">{error}</p> : !rows.length && <p>Sign in through Roblox to add an account here.</p>}
         {selected && <button className="profile-view" onClick={()=>{show(false);view()}}>View profile</button>}
-        {installed && <button className={rows.length && !state.running ? 'profile-view' : 'profile-play'}
+        {installed && <button className={rows.length || state.running ? 'profile-view' : 'profile-play'}
           disabled={state.busy} onClick={()=>{show(false);add()}}>
           <UserPlus size={17}/>{rows.length || state.running ? 'Sign in with another account' : 'Sign in with Roblox'}
         </button>}
-        {(!installed || (rows.length > 0 && !state.running)) && <button className="profile-play" disabled={state.busy}
+        {(!installed || rows.length > 0 || state.running) && <button className="profile-play" disabled={state.busy}
           onClick={()=>{show(false);play()}}><GameController size={17}/>{installed ? 'Choose account to play' : 'Install Roblox'}</button>}
       </div>
     </dialog>}

@@ -19,6 +19,105 @@ bool MergePreferences(Json& current, const Json& patch) {
 }
 }
 
+void App::ChooseDesktopWindow(std::string join) {
+  RefreshInstanceAccounts();
+  desktop_targets_.clear();
+  desktop_join_.reset();
+  const bool playing = !join.empty();
+  if (playing) desktop_join_ = PendingJoin{std::move(join), GetTickCount64()};
+  Overlay picker;
+  picker.id = L"desktop.targets";
+  picker.title = L"Choose an account";
+  if (runtime_.running || !extra_windows_.empty()) {
+    picker.body = playing ? L"Join in an open window or start another one." : L"Open Roblox in another window.";
+  }
+  const auto add = [&](DesktopTarget target, std::wstring label) {
+    desktop_targets_.push_back(std::move(target));
+    picker.actions.push_back({L"desktop.select", std::move(label)});
+  };
+  const auto open = [&](int number, DWORD pid, const std::wstring& root) {
+    const auto id = SignedInAccountId(root);
+    std::wstring label = L"Roblox " + std::to_wstring(number);
+    for (const auto& row : instance_accounts_) {
+      if (row.account.id == id) label += L" · " + SavedAccountLabel(row.account);
+    }
+    add({number, pid, id}, std::move(label));
+  };
+  if (playing) {
+    if (runtime_.running) open(1, runtime_.pid, paths_.data_root);
+    for (const auto& extra : extra_windows_) {
+      if (extra.window_shown && extra.connected && extra.ipc_pipe && !extra.join &&
+          WaitForSingleObject(extra.process, 0) == WAIT_TIMEOUT)
+        open(extra.number, extra.pid, InstancePaths(paths_, extra.number).data_root);
+    }
+  }
+  for (const auto& row : instance_accounts_) {
+    if (row.use != AccountUse::kNotOpen) continue;
+    add({0, 0, row.account.id}, SavedAccountLabel(row.account));
+  }
+  add({}, L"Add account");
+  picker.actions.push_back({L"overlay.close", L"Cancel"});
+  ShowOverlay(std::move(picker));
+}
+
+void App::SelectDesktopWindow(std::size_t index) {
+  if (index >= desktop_targets_.size()) return;
+  const auto target = desktop_targets_[index];
+  const bool confirmed = overlay_.id == L"desktop.leave";
+  auto join = std::move(desktop_join_);
+  CloseOverlay();
+  if (switching_ || opening_window_ || runtime_.stopping ||
+      (join && GetTickCount64() - join->received > kPendingJoinMaxAgeMs)) {
+    ShowToast(L"Choose the game and account again.");
+    return;
+  }
+  if (target.number > 0) {
+    auto* extra = target.number > 1 ? FindExtra(target.pid) : nullptr;
+    const bool alive = target.number == 1 ? runtime_.running && runtime_.pid == target.pid :
+        extra && extra->number == target.number && extra->connected && extra->ipc_pipe && !extra->join &&
+        WaitForSingleObject(extra->process, 0) == WAIT_TIMEOUT;
+    if (!join || !alive) {
+      ShowToast(L"That window is no longer available. Choose another window.");
+      return;
+    }
+    const auto root = extra ? InstancePaths(paths_, target.number).data_root : paths_.data_root;
+    if (!target.account.empty() && target.account != SignedInAccountId(root)) {
+      ShowToast(L"The account in that window changed. Choose it again.");
+      return;
+    }
+    if (!extra) {
+      OnLinkRequest(std::move(join->request));
+      return;
+    }
+    if (extra->in_game && !confirmed) {
+      desktop_targets_ = {target};
+      desktop_join_ = std::move(join);
+      Overlay prompt;
+      prompt.id = L"desktop.leave";
+      prompt.title = L"Leave this experience?";
+      prompt.body = L"Roblox " + std::to_wstring(extra->number) + L" will leave its current game and join the one you chose.";
+      prompt.actions = {{L"desktop.select", L"Join", ButtonStyle::kPlay}, {L"overlay.close", L"Stay"}};
+      ShowOverlay(std::move(prompt));
+      return;
+    }
+    extra->join = std::move(join);
+    SendExtraJoin(*extra);
+    return;
+  }
+  RefreshInstanceAccounts();
+  int row = static_cast<int>(instance_accounts_.size());
+  if (!target.account.empty()) {
+    const auto it = std::find_if(instance_accounts_.begin(), instance_accounts_.end(),
+                                 [&](const auto& entry) { return entry.account.id == target.account; });
+    if (it == instance_accounts_.end() || it->use != AccountUse::kNotOpen) {
+      ShowToast(L"That account is no longer available. Choose an account again.");
+      return;
+    }
+    row = static_cast<int>(it - instance_accounts_.begin());
+  }
+  StartAccount(row, runtime_.running ? AccountTarget::kNewInstance : AccountTarget::kPlay, std::move(join));
+}
+
 std::string App::HomeAction(std::string_view request) {
   std::string error;
   const auto data = Json::Parse(request, &error);
@@ -119,17 +218,8 @@ std::string App::HomeAction(std::string_view request) {
         static_cast<std::size_t>(index) >= overlay_.actions.size())
       return R"({"error":"This prompt has already changed."})";
     const auto id = overlay_.actions[static_cast<std::size_t>(index)].id;
-    const bool place_picker = overlay_.id == L"desktop.place-accounts";
-    if ((overlay_.id == L"desktop.accounts" || place_picker) && id == L"account.play") {
-      CloseOverlay();
-      if (!runtime_.running && !switching_ && static_cast<std::size_t>(index) <= instance_accounts_.size())
-        StartAccount(static_cast<int>(index), AccountTarget::kPlay);
-      else if (place_picker)
-        DropPendingJoin();
-    } else {
-      if (place_picker) DropPendingJoin();
-      OnOverlayAction(id);
-    }
+    if (id == L"desktop.select") SelectDesktopWindow(static_cast<std::size_t>(index));
+    else OnOverlayAction(id);
   } else if (action == "attach") {
     if (const auto window = reinterpret_cast<HWND>(data->GetInt("hwnd", 0))) {
       if (!OwnsDesktopWindow(window)) return R"({"error":"The launcher window is no longer available."})";
@@ -143,6 +233,8 @@ std::string App::HomeAction(std::string_view request) {
   } else if (action == "activity") {
     if (!activity_.loading) RefreshActivity();
   } else if (action == "replay") {
+    if (account_selection_busy() || (runtime_.running && !runtime_.window_shown))
+      return R"({"error":"Wait for the current launch to finish."})";
     const auto place = data->GetString("place");
     const auto& games = activity_.games;
     const auto found = std::find_if(games.begin(), games.end(), [&](const ActivityGame& game) {
@@ -184,8 +276,8 @@ std::string App::HomeAction(std::string_view request) {
     const bool play = action != "update";
     const bool from_place = action == "play-place";
     const bool choose = action == "account-picker";
-    if (choose && runtime_.running) return R"({"error":"Close Roblox before choosing an account to play."})";
-    if (choose && account_selection_busy()) return R"({"error":"Finish the current account selection first."})";
+    if (play && (account_selection_busy() || (runtime_.running && !runtime_.window_shown && !from_place)))
+      return R"({"error":"Wait for the current launch or account selection to finish."})";
     if (choose && (!RobloxReady() || !PathIsFile(paths_.runtime_exe)))
       return R"({"error":"Install Roblox before choosing an account to play."})";
     LinkRequest link;
@@ -205,12 +297,12 @@ std::string App::HomeAction(std::string_view request) {
           update_.stage == UpdateFlow::Stage::kDownloading || update_.stage == UpdateFlow::Stage::kInstalling))
         return R"({"error":"Wait for the current launch or installation to finish."})";
     }
-    if (from_place && runtime_.running) {
+    if (play && ((runtime_.running && runtime_.window_shown) || (!runtime_.running && !extra_windows_.empty()))) {
+      ChooseDesktopWindow(std::move(link.join));
+    } else if (from_place && runtime_.running) {
       OnLinkRequest(std::move(link.join));
     } else if (from_place && (!RobloxReady() || !PathIsFile(paths_.runtime_exe))) {
       Play();
-    } else if (play && runtime_.running) {
-      return R"({"error":"Roblox is already open."})";
     } else if (!play || !RobloxReady()) {
       if (RobloxUpdateRunning() || PackageWorkRunning() || cache_.clearing) {
         return R"({"error":"Wait for the current installation to finish."})";
@@ -220,20 +312,8 @@ std::string App::HomeAction(std::string_view request) {
       StartRobloxUpdate(false);
     } else if (choose || from_place || !UpdateBeforePlaying()) {
       int focus = 0;
-      if (choose) RefreshInstanceAccounts();
       if (choose || PlayAccountChoice(&focus)) {
-        Overlay picker;
-        picker.id = from_place ? L"desktop.place-accounts" : L"desktop.accounts";
-        if (from_place) {
-          DropPendingJoin();
-          pending_join_ = PendingJoin{std::move(link.join), GetTickCount64()};
-        }
-        picker.title = L"Choose an account";
-        for (const auto& entry : instance_accounts_)
-          picker.actions.push_back({L"account.play", SavedAccountLabel(entry.account)});
-        picker.actions.push_back({L"account.play", L"Add account"});
-        picker.actions.push_back({L"overlay.close", L"Cancel"});
-        ShowOverlay(std::move(picker));
+        ChooseDesktopWindow(std::move(link.join));
       } else if (from_place) {
         OnLinkRequest(std::move(link.join));
       } else {
