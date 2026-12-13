@@ -213,7 +213,7 @@ fn main() -> ExitCode {
                 })
                 .on_new_window(|_, _| NewWindowResponse::Deny)
                 .build()?;
-            native::round_window(&window)?;
+            native::configure_window(&window)?;
             let handle = app.handle().clone();
             thread::Builder::new()
                 .name("launcher-input".into())

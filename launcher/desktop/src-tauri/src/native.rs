@@ -24,7 +24,10 @@ use windows_sys::Win32::{
         },
         HiDpi::GetDpiForWindow,
         Shell::ShellExecuteW,
-        WindowsAndMessaging::{GetWindowRect, IsIconic, IsZoomed, SW_SHOWNORMAL},
+        WindowsAndMessaging::{
+            GetWindowRect, IsIconic, IsZoomed, SendMessageW, ICON_BIG, ICON_SMALL, SW_SHOWNORMAL,
+            WM_GETICON, WM_SETICON,
+        },
     },
 };
 
@@ -69,8 +72,14 @@ fn round_region(hwnd: HWND) {
     }
 }
 
-pub fn round_window(window: &WebviewWindow) -> tauri::Result<()> {
+pub fn configure_window(window: &WebviewWindow) -> tauri::Result<()> {
     let handle = window.hwnd()?.0;
+    unsafe {
+        let icon = SendMessageW(handle, WM_GETICON, ICON_SMALL as usize, 0);
+        if icon != 0 {
+            SendMessageW(handle, WM_SETICON, ICON_BIG as usize, icon);
+        }
+    }
     let attribute = |key: i32, value: i32| unsafe {
         DwmSetWindowAttribute(
             handle,
