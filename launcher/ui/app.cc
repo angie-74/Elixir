@@ -28,7 +28,6 @@
 #include "core/shared_settings.h"
 #include "core/util.h"
 #include "core/i18n.h"
-#include "resource.h"
 #include "ui/theme.h"
 
 #ifndef ELIXIR_VERSION
@@ -42,27 +41,6 @@ namespace {
 constexpr wchar_t kWindowClass[] = L"ElixirLauncherWindow";
 constexpr UINT kTaskMessage = WM_APP + 1;
 constexpr UINT_PTR kAnimationTimer = 1;
-
-std::uint32_t ReadWindowsControlAccent() {
-  BYTE palette[32] = {};
-  DWORD size = sizeof(palette);
-  constexpr int kAccentOffset = 4;
-  if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Accent",
-                   L"AccentPalette", RRF_RT_REG_BINARY, nullptr, palette, &size) == ERROR_SUCCESS &&
-      size >= kAccentOffset + 4) {
-    const BYTE* color = palette + kAccentOffset;
-    return (static_cast<std::uint32_t>(color[0]) << 16) | (static_cast<std::uint32_t>(color[1]) << 8) | color[2];
-  }
-
-  DWORD colorization = 0;
-  BOOL opaque = FALSE;
-  if (FAILED(DwmGetColorizationColor(&colorization, &opaque))) return kDefaultControlAccentRgb;
-  const auto light2 = [colorization](unsigned shift) {
-    const auto channel = (colorization >> shift) & 0xFFu;
-    return ((channel + 256u) / 2u) << shift;
-  };
-  return light2(16) | light2(8) | light2(0);
-}
 
 double NowMs() {
   static const double frequency = [] {
@@ -102,11 +80,6 @@ bool Contains(const D2D1_RECT_F& rect, D2D1_POINT_2F point, float slack_x = 0.0f
 bool IsTabStop(const ControlRecord& record) {
   if (!record.focusable || !record.enabled || record.kind == ControlKind::kStatic) return false;
   return true;
-}
-
-HICON LoadAppIcon(int size) {
-  return static_cast<HICON>(
-      LoadImageW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(IDI_ELIXIR), IMAGE_ICON, size, size, LR_DEFAULTCOLOR));
 }
 
 }
@@ -153,14 +126,14 @@ const char* PageKey(Page page) {
 SIZE MinimumWindowSize(UINT dpi, const RECT& work_area) {
   RECT frame{0, 0, static_cast<LONG>(theme::kMinWindowWidth * dpi / 96.0f),
              static_cast<LONG>(theme::kMinWindowHeight * dpi / 96.0f)};
-  AdjustWindowRectExForDpi(&frame, WS_OVERLAPPEDWINDOW, FALSE, 0, dpi);
+  AdjustWindowRectExForDpi(&frame, WS_OVERLAPPEDWINDOW, FALSE, WS_EX_DLGMODALFRAME, dpi);
   const LONG work_width = std::max<LONG>(1, work_area.right - work_area.left);
   const LONG work_height = std::max<LONG>(1, work_area.bottom - work_area.top);
   return SIZE{std::min(frame.right - frame.left, work_width), std::min(frame.bottom - frame.top, work_height)};
 }
 
 Page StartPage(const LauncherConfig& config) {
-  const bool installed = config.platform == kPlatformMac ? config.mac.present() : config.installed.present();
+  const bool installed = config.installed.present();
   return installed ? Page::kActivity : Page::kInstall;
 }
 
@@ -189,14 +162,8 @@ App::App(AppOptions options)
   if (!EnsureLauncherDirectories(paths_, &error)) save_error_ = SettingsSaveError(error);
   load_result_ = store_.Load();
   config_ = load_result_.config;
-  paths_.mac_client = config_.platform == kPlatformMac;
   load_notice_ = load_result_.outcome == LoadOutcome::kRecoveredFromBackup ||
                  load_result_.outcome == LoadOutcome::kResetToDefaults || !load_result_.saved;
-  config_.graphics.present_mode = PresentMode::kFifo;
-  config_.performance.high_priority = false;
-  config_.performance.disable_power_throttling = true;
-  config_.performance.timer_resolution_1ms = true;
-  config_.performance.mmcss = true;
   RefreshControlAccent();
   RefreshMotionSetting();
   apk_ = LocateApkComponent(paths_.exe_dir);
@@ -214,8 +181,6 @@ App::~App() {
   if (roblox_version_.pending) *roblox_version_.pending = true;
   if (roblox_update_.cancel) *roblox_update_.cancel = true;
   if (roblox_list_.cancel) *roblox_list_.cancel = true;
-  if (mac_list_.cancel) *mac_list_.cancel = true;
-  if (mac_list_.check_cancel) *mac_list_.check_cancel = true;
   if (hwnd_ != nullptr) DestroyWindow(hwnd_);
   for (int waited = 0; BackgroundWorkers().load() > 0 && waited < 10000; waited += 5) Sleep(5);
   if (runtime_.process != nullptr) CloseHandle(runtime_.process);
@@ -232,8 +197,6 @@ bool App::Create() {
     window_class.style = CS_HREDRAW | CS_VREDRAW;
     window_class.lpfnWndProc = &App::WindowProc;
     window_class.hInstance = GetModuleHandleW(nullptr);
-    window_class.hIcon = LoadAppIcon(GetSystemMetrics(SM_CXICON));
-    window_class.hIconSm = LoadAppIcon(GetSystemMetrics(SM_CXSMICON));
     window_class.hCursor = LoadCursorW(nullptr, IDC_ARROW);
     window_class.lpszClassName = kWindowClass;
     if (!RegisterClassExW(&window_class) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) return false;
@@ -259,7 +222,7 @@ bool App::Create() {
     height = frame.bottom - frame.top;
   }
   const wchar_t* title = options_.mode == AppMode::kInstaller ? L"Elixir Installer" : L"Elixir";
-  hwnd_ = CreateWindowExW(0, kWindowClass, title, style, x, y, width, height, nullptr, nullptr,
+  hwnd_ = CreateWindowExW(WS_EX_DLGMODALFRAME, kWindowClass, title, style, x, y, width, height, nullptr, nullptr,
                           GetModuleHandleW(nullptr), this);
   if (hwnd_ == nullptr) return false;
   if (options_.mode != AppMode::kLauncher) {
@@ -271,11 +234,7 @@ bool App::Create() {
   if (options_.launch_now) {
     StartLauncherServices();
     if (!overlay_.open) {
-      if (config_.platform == kPlatformMac && !RobloxReady() && MacSupportAvailable()) {
-        play_after_roblox_install_ = true;
-        page_ = Page::kInstall;
-        StartMacInstall();
-      } else if (config_.platform != kPlatformMac && !config_.installed.present() && RobloxUpdatePossible()) {
+      if (!config_.installed.present() && RobloxUpdatePossible()) {
         play_after_roblox_install_ = true;
         page_ = Page::kInstall;
         StartRobloxUpdate(false);
@@ -290,6 +249,10 @@ bool App::Create() {
       UpdateWindow(hwnd_);
       SetForegroundWindow(hwnd_);
     }
+    return true;
+  }
+  if (options_.home) {
+    StartLauncherServices();
     return true;
   }
   if (options_.compact_start) {
@@ -311,7 +274,7 @@ SIZE App::WindowSizeForMode(UINT dpi, DWORD style) const {
   if (options_.mode == AppMode::kPrompt) return PromptWindowSize(dpi);
   RECT frame{0, 0, static_cast<LONG>(theme::kWindowWidth * dpi / 96.0f),
              static_cast<LONG>(theme::kWindowHeight * dpi / 96.0f)};
-  AdjustWindowRectExForDpi(&frame, style, FALSE, 0, dpi);
+  AdjustWindowRectExForDpi(&frame, style, FALSE, WS_EX_DLGMODALFRAME, dpi);
   return SIZE{frame.right - frame.left, frame.bottom - frame.top};
 }
 
@@ -388,7 +351,7 @@ void App::PlayFromMenu() {
   if (UpdateBeforePlaying()) return;
   play_from_menu_ = true;
   Play();
-  if (!runtime_.running) {
+  if (!runtime_.running && !options_.home) {
     if (overlay_.open) play_from_menu_ = false;
     ShowWindow(hwnd_, SW_SHOWNORMAL);
     SetForegroundWindow(hwnd_);
@@ -480,7 +443,6 @@ LRESULT App::HandleMessage(UINT message, WPARAM wparam, LPARAM lparam) {
       RefreshControlAccent();
       break;
     case WM_SETTINGCHANGE:
-      RefreshMotionSetting();
       if (lparam != 0 && std::wstring_view(reinterpret_cast<const wchar_t*>(lparam)) == L"ImmersiveColorSet") {
         RefreshControlAccent();
       }
@@ -700,6 +662,10 @@ LRESULT App::HandleMessage(UINT message, WPARAM wparam, LPARAM lparam) {
     case WM_CLOSE:
       if (options_.mode == AppMode::kInstaller && !ConfirmInstallerClose()) return 0;
       if (options_.mode == AppMode::kLauncher && GuardFastFlags(std::nullopt, true)) return 0;
+      if (options_.home) {
+        ShowWindow(hwnd_, SW_HIDE);
+        return 0;
+      }
       DestroyWindow(hwnd_);
       return 0;
     case WM_DESTROY:
@@ -733,28 +699,8 @@ void App::ApplyBackdrop() {
   if (FAILED(DwmSetWindowAttribute(hwnd_, 20 , &dark, sizeof(dark)))) {
     DwmSetWindowAttribute(hwnd_, 19 , &dark, sizeof(dark));
   }
-  HIGHCONTRASTW contrast{};
-  contrast.cbSize = sizeof(contrast);
-  SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(contrast), &contrast, 0);
-  const bool high_contrast = (contrast.dwFlags & HCF_HIGHCONTRASTON) != 0;
-  const DWORD build = CollectWindowsInfo().build;
-  mica_ = false;
-  if (options_.backdrop == Backdrop::kAuto && !high_contrast) {
-    if (build >= 22621) {
-      const int backdrop = 2;
-      mica_ = SUCCEEDED(DwmSetWindowAttribute(hwnd_, 38 , &backdrop, sizeof(backdrop)));
-    } else if (build >= 22000) {
-      const BOOL mica = TRUE;
-      mica_ = SUCCEEDED(DwmSetWindowAttribute(hwnd_, 1029, &mica, sizeof(mica)));
-    }
-  }
-  if (mica_) {
-    const MARGINS margins{-1, -1, -1, -1};
-    DwmExtendFrameIntoClientArea(hwnd_, &margins);
-  } else {
-    const COLORREF caption = ToColorRef(theme::kWindowRgb);
-    DwmSetWindowAttribute(hwnd_, 35 , &caption, sizeof(caption));
-  }
+  const COLORREF caption = ToColorRef(theme::kWindowRgb);
+  DwmSetWindowAttribute(hwnd_, 35, &caption, sizeof(caption));
   const int corners = 2;
   DwmSetWindowAttribute(hwnd_, 33 , &corners, sizeof(corners));
 }
@@ -997,16 +943,20 @@ void App::StopFrameClock() {
 }
 
 void App::RefreshMotionSetting() {
-  BOOL enabled = TRUE;
-  if (!SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &enabled, 0)) enabled = TRUE;
-  if (motion_enabled_ != (enabled != FALSE)) {
-    motion_enabled_ = enabled != FALSE;
+  std::string text;
+  if (paths_.data_root.empty() ||
+      !ReadFileBytes(JoinPath(paths_.data_root, L"home-layout.json"), &text, nullptr, 4096)) return;
+  const auto layout = Json::Parse(text, nullptr);
+  const bool enabled = !layout || layout->GetBool("animations", true);
+  if (motion_enabled_ != enabled) {
+    motion_enabled_ = enabled;
     Invalidate();
   }
 }
 
 void App::RefreshControlAccent() {
-  const auto accent = options_.control_accent_probe ? options_.control_accent_probe() : ReadWindowsControlAccent();
+  if (!options_.test_mode || !options_.control_accent_probe) return;
+  const auto accent = options_.control_accent_probe();
   if (accent == state_.control_accent_rgb) return;
   state_.control_accent_rgb = accent;
   Invalidate();
@@ -2051,15 +2001,6 @@ void App::Play() {
     ShowOverlay(std::move(overlay));
     return;
   }
-  if (config_.platform == kPlatformMac && config_.mac.present() && !RobloxReady() && MacSupportAvailable() &&
-      (!options_.test_mode || options_.mac_install_runner)) {
-    if (!MacInstallRunning()) {
-      play_after_roblox_install_ = true;
-      Navigate(Page::kInstall);
-      StartMacInstall();
-    }
-    return;
-  }
   if (!RobloxReady()) {
     Overlay overlay;
     overlay.id = L"play.noapp";
@@ -2071,7 +2012,6 @@ void App::Play() {
     ShowOverlay(std::move(overlay));
     return;
   }
-  if (MacUpdateBeforePlaying()) return;
   if (options_.test_mode) return;
   if (switching_) {
     ShowToast(T(L"Roblox is being updated. Press Play again in a moment."));
@@ -2085,8 +2025,7 @@ void App::LaunchRuntimeNow() {
     return;
   }
   if (preparing_assets_) return;
-  const bool android = config_.platform != kPlatformMac;
-  const std::wstring install_dir = android ? Utf8ToWide(config_.installed.install_dir) : std::wstring();
+  const std::wstring install_dir = Utf8ToWide(config_.installed.install_dir);
   if (!install_dir.empty() && !PathIsDirectory(JoinPath(install_dir, L"assets"))) {
     preparing_assets_ = true;
     ShowLaunchProgress(T(L"Configuring Roblox…"), false);
@@ -2113,7 +2052,7 @@ void App::LaunchRuntimeNow() {
     return;
   }
   if (putting_assets_back_) return;
-  if (android && !assets_put_back_for_launch_ && AssetLeftoversWait(paths_, paths_)) {
+  if (!assets_put_back_for_launch_ && AssetLeftoversWait(paths_, paths_)) {
     putting_assets_back_ = true;
     ShowLaunchProgress(T(L"Configuring Roblox…"), false);
     const LauncherPaths paths = paths_;
@@ -2192,11 +2131,9 @@ void App::StopRuntime() {
   }
   runtime_.stopping = true;
   const DWORD pid = runtime_.pid;
-  const bool asked = SendRuntimeStop(runtime_.ipc_pipe);
-  const bool ends_itself = asked && config_.platform == kPlatformMac;
-  RunInBackground([process, pid, ends_itself]() -> std::function<void()> {
-    if (!ends_itself) {
-      EnumWindows(
+  SendRuntimeStop(runtime_.ipc_pipe);
+  RunInBackground([process, pid]() -> std::function<void()> {
+    EnumWindows(
           [](HWND window, LPARAM target) -> BOOL {
             DWORD owner = 0;
             GetWindowThreadProcessId(window, &owner);
@@ -2204,8 +2141,7 @@ void App::StopRuntime() {
             return TRUE;
           },
           static_cast<LPARAM>(pid));
-    }
-    if (WaitForSingleObject(process, ends_itself ? 8000 : 5000) == WAIT_TIMEOUT) {
+    if (WaitForSingleObject(process, 5000) == WAIT_TIMEOUT) {
       TerminateProcess(process, kStoppedByLauncherExitCode);
     }
     CloseHandle(process);
@@ -2234,9 +2170,15 @@ void App::NoteRuntimeEnding(const RuntimeEnding& ending, const FILETIME& started
 
 void App::ShowLaunchProgress(const std::wstring& message, bool can_cancel) {
   if (options_.test_mode || hwnd_ == nullptr) return;
+  if (options_.home) {
+    desktop_progress_ = message;
+    desktop_can_cancel_ = can_cancel;
+    SetTimer(hwnd_, kLaunchProgressTimer, kLaunchProgressMaxMs, nullptr);
+    return;
+  }
   LaunchProgress::View view;
   view.message = message;
-  if (RobloxReady()) view.version = TF(L"Version: {0}", Utf8ToWide(InstalledRobloxVersion(config_)));
+  if (RobloxReady()) view.version = TF(L"Version: {0}", Utf8ToWide(config_.installed.version_name));
   view.cancel_enabled = can_cancel;
   launch_progress_.Show(std::move(view), [this] {
     Post([this] {
@@ -2248,6 +2190,8 @@ void App::ShowLaunchProgress(const std::wstring& message, bool can_cancel) {
 }
 
 void App::CloseLaunchProgress() {
+  desktop_progress_.clear();
+  desktop_can_cancel_ = false;
   if (hwnd_ != nullptr) KillTimer(hwnd_, kLaunchProgressTimer);
   launch_progress_.Close();
 }
@@ -2331,7 +2275,7 @@ void App::OnRuntimeExited(DWORD exit_code) {
     play_from_menu_ = false;
     if (overlay_.open) {
       BringToFront();
-    } else {
+    } else if (!options_.home) {
       ShowWindow(launch_menu_.hwnd(), SW_SHOWNORMAL);
       SetForegroundWindow(launch_menu_.hwnd());
     }
@@ -2487,6 +2431,7 @@ void App::InstallDownloadedUpdate() {
   CloseHandle(process.hThread);
   CloseHandle(process.hProcess);
   CloseLaunchProgress();
+  options_.home = false;
   PostMessageW(hwnd_, WM_CLOSE, 0, 0);
 }
 
@@ -2554,6 +2499,7 @@ void App::ShowOverlay(Overlay overlay) {
   closing_overlay_ = Overlay{};
   overlay_ = std::move(overlay);
   overlay_.open = true;
+  if (options_.home) ++desktop_prompt_;
   state_.hovered.clear();
   state_.focused = overlay_.actions.empty() ? std::wstring() : overlay_.actions.front().id;
   PositionNativeChildren();

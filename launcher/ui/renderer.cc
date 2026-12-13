@@ -12,7 +12,6 @@
 #include <functional>
 
 #include "core/i18n.h"
-#include "resource.h"
 
 namespace elixir::launcher::ui {
 
@@ -107,7 +106,6 @@ bool Renderer::Initialize() {
   right_to_left_ = CurrentLanguageIsRightToLeft();
   language_generation_ = LanguageGeneration();
   if (!CreateFormats()) return false;
-  bitmap_sources_[IDR_ELIXIR_LOGO_PNG] = LoadPngResource(wic_.Get(), IDR_ELIXIR_LOGO_PNG);
   return true;
 }
 
@@ -420,15 +418,6 @@ ID2D1Geometry* Renderer::Icon(wchar_t glyph) {
   const lucide::Icon icon = lucide::IconFor(glyph);
   if (!icon.svg.empty() && !lucide::BuildGeometry(factory_.Get(), icon.svg, &geometry)) geometry.Reset();
   return icons_.emplace(glyph, std::move(geometry)).first->second.Get();
-}
-
-ID2D1StrokeStyle* Renderer::IconStroke() {
-  if (!icon_stroke_ && factory_) {
-    const D2D1_STROKE_STYLE_PROPERTIES properties = D2D1::StrokeStyleProperties(
-        D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND, D2D1_LINE_JOIN_ROUND, 10.0f);
-    factory_->CreateStrokeStyle(properties, nullptr, 0, &icon_stroke_);
-  }
-  return icon_stroke_.Get();
 }
 
 ID2D1Bitmap* Renderer::ResourceBitmap(int resource_id, UINT width_px, UINT height_px) {

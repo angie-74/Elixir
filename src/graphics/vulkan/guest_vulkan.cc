@@ -624,34 +624,9 @@ bool HostQueryImageInfo(VkDevice device, const VkImageCreateInfo* guest, Emulate
   return etc2->HostImageCreateInfo(device, prepared->create_info, host);
 }
 
-void PrepareEtc2Submit(std::uint32_t submit_count, const VkSubmitInfo* submits) {
-  VulkanEtc2Emulation* etc2 = ActiveEtc2();
-  if (submits == nullptr || etc2 == nullptr || !etc2->HasPendingUploads()) return;
-  if (submit_count == 1) {
-    etc2->PrepareSubmit(submits->pCommandBuffers, submits->commandBufferCount);
-    return;
-  }
-  std::vector<VkCommandBuffer> command_buffers;
-  for (std::uint32_t index = 0; index < submit_count; ++index) {
-    if (submits[index].commandBufferCount != 0 && submits[index].pCommandBuffers != nullptr) {
-      command_buffers.insert(command_buffers.end(), submits[index].pCommandBuffers,
-                             submits[index].pCommandBuffers + submits[index].commandBufferCount);
-    }
-  }
-  etc2->PrepareSubmit(command_buffers.data(), static_cast<std::uint32_t>(command_buffers.size()));
-}
-
-void PrepareEtc2Submit2(std::uint32_t submit_count, const VkSubmitInfo2* submits) {
-  VulkanEtc2Emulation* etc2 = ActiveEtc2();
-  if (submits == nullptr || etc2 == nullptr || !etc2->HasPendingUploads()) return;
-  std::vector<VkCommandBuffer> command_buffers;
-  for (std::uint32_t index = 0; index < submit_count; ++index) {
-    if (submits[index].pCommandBufferInfos == nullptr) continue;
-    for (std::uint32_t info = 0; info < submits[index].commandBufferInfoCount; ++info) {
-      command_buffers.push_back(submits[index].pCommandBufferInfos[info].commandBuffer);
-    }
-  }
-  etc2->PrepareSubmit(command_buffers.data(), static_cast<std::uint32_t>(command_buffers.size()));
+template <typename Submit>
+void PrepareEtc2Submit(std::uint32_t submit_count, const Submit* submits) {
+  if (auto* etc2 = ActiveEtc2()) etc2->PrepareSubmissions(submits, submit_count);
 }
 
 }
@@ -2095,7 +2070,7 @@ ELIXIR_SYSV VkResult elixir_vk_intercept_vkDeviceWaitIdle(VkDevice device) {
 
 ELIXIR_SYSV VkResult elixir_vk_intercept_vkQueueSubmit2(VkQueue queue, uint32_t submitCount,
                                                         const VkSubmitInfo2* pSubmits, VkFence fence) {
-  vk::PrepareEtc2Submit2(submitCount, pSubmits);
+  vk::PrepareEtc2Submit(submitCount, pSubmits);
   const elixir::platform::GuestThreadResume resume;
   vk::SendSkyMaps(queue);
   const vk::CallTimer timer(vk::kTimedSubmit);
@@ -2112,7 +2087,7 @@ ELIXIR_SYSV VkResult elixir_vk_intercept_vkQueueSubmit2(VkQueue queue, uint32_t 
 
 ELIXIR_SYSV VkResult elixir_vk_intercept_vkQueueSubmit2KHR(VkQueue queue, uint32_t submitCount,
                                                            const VkSubmitInfo2* pSubmits, VkFence fence) {
-  vk::PrepareEtc2Submit2(submitCount, pSubmits);
+  vk::PrepareEtc2Submit(submitCount, pSubmits);
   const elixir::platform::GuestThreadResume resume;
   vk::SendSkyMaps(queue);
   const vk::CallTimer timer(vk::kTimedSubmit);

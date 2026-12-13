@@ -11,14 +11,17 @@ layout(push_constant) uniform Push {
 
 layout(location = 0) out vec4 colour;
 
-vec3 Read(vec2 at, float x, float y) {
-    return textureLod(source, at + vec2(x, y) * push.size.zw, 0.0).rgb;
-}
-
 void main() {
-    vec2 at = gl_FragCoord.xy * push.size.xy;
-    vec3 middle = Read(at, 0.0, 0.0);
-    vec3 edges = Read(at, 0.0, -1.0) + Read(at, -1.0, 0.0) + Read(at, 1.0, 0.0) + Read(at, 0.0, 1.0);
-    vec3 corners = Read(at, -1.0, -1.0) + Read(at, 1.0, -1.0) + Read(at, -1.0, 1.0) + Read(at, 1.0, 1.0);
-    colour = vec4((middle * 4.0 + edges * 2.0 + corners) * 0.0625, 1.0);
+    vec2 stepSize = push.size.zw;
+    vec2 sourcePixel = gl_FragCoord.xy * push.size.xy / stepSize - 0.5;
+    vec2 base = floor(sourcePixel);
+    vec2 f = sourcePixel - base;
+    vec2 leftWeight = 3.0 - 2.0 * f;
+    vec2 rightWeight = 1.0 + 2.0 * f;
+    vec2 lo = (base + 0.5 - (1.0 - f) / leftWeight) * stepSize;
+    vec2 hi = (base + 1.5 + f / rightWeight) * stepSize;
+    vec2 t = rightWeight * 0.25;
+    vec3 top = mix(textureLod(source, lo, 0.0).rgb, textureLod(source, vec2(hi.x, lo.y), 0.0).rgb, t.x);
+    vec3 bottom = mix(textureLod(source, vec2(lo.x, hi.y), 0.0).rgb, textureLod(source, hi, 0.0).rgb, t.x);
+    colour = vec4(mix(top, bottom, t.y), 1.0);
 }

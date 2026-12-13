@@ -49,14 +49,9 @@ class LaunchMenu {
   HFONT button_font_ = nullptr;
   Microsoft::WRL::ComPtr<ID2D1Factory> icon_factory_;
   Microsoft::WRL::ComPtr<ID2D1PathGeometry> chevron_;
-  Microsoft::WRL::ComPtr<ID2D1StrokeStyle> icon_stroke_;
   Microsoft::WRL::ComPtr<ID2D1DCRenderTarget> icon_target_;
   Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> icon_brush_;
-  HICON brand_icon_ = nullptr;
-  HICON small_icon_ = nullptr;
-  HICON large_icon_ = nullptr;
   HBRUSH background_ = nullptr;
-  RECT brand_bounds_{};
 };
 
 }

@@ -314,11 +314,13 @@ float App::BuildInstallerCompletion(Ui& ui, float x, float y, float width) {
     const D2D1_RECT_F rect = D2D1::RectF(x, y, x + width, y + 62.0f);
     ui.Fill(rect, theme::kCard, theme::kControlRadius);
     ui.Stroke(rect, theme::kCardBorder, theme::kControlRadius);
-    if (ui.ListItem(id, rect, false, title, description, L"", 0, kActionGroup)) {
+    const bool launch = next == InstallerAction::kLaunch;
+    if (ui.ListItem(id, rect, false, title, description, L"", 0, kActionGroup, 0,
+                    launch ? ButtonStyle::kPlay : ButtonStyle::kStandard)) {
       Defer([this, next] { FinishInstaller(next); });
     }
     ui.Glyph(rect.right - 22.0f, (rect.top + rect.bottom) / 2.0f, glyph::kChevronRight, TextStyle::kIconSmall,
-             theme::kTextSecondary);
+             launch ? theme::kTextOnPlay : theme::kTextSecondary);
     y += 62.0f + 8.0f;
   };
   action(L"installer.settings", T(L"Configure Elixir’s settings"), T(L"Tweak with all the features it has to offer"),
@@ -382,7 +384,7 @@ void App::BuildPromptFrame(Ui& ui, float width, float height) {
       RECT client{};
       GetClientRect(hwnd_, &client);
       RECT frame{0, 0, client.right, static_cast<LONG>(std::lround(needed * scale()))};
-      AdjustWindowRectExForDpi(&frame, WindowStyleForMode(), FALSE, 0, dpi_);
+      AdjustWindowRectExForDpi(&frame, WindowStyleForMode(), FALSE, WS_EX_DLGMODALFRAME, dpi_);
       RECT now{};
       GetWindowRect(hwnd_, &now);
       const int new_height = frame.bottom - frame.top;

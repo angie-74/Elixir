@@ -91,7 +91,6 @@ class Renderer {
   ID2D1Bitmap* ResourceBitmap(int resource_id, UINT width_px, UINT height_px);
   ID2D1Bitmap* FileBitmap(const std::wstring& path, UINT width_px, UINT height_px);
   ID2D1Geometry* Icon(wchar_t glyph);
-  ID2D1StrokeStyle* IconStroke();
 
   const std::wstring& text_family() const { return text_family_; }
   const std::wstring& icon_family() const { return icon_family_; }
@@ -128,7 +127,6 @@ class Renderer {
   static constexpr std::size_t kMaxScaledFiles = 32;
   std::vector<ScaledFile> files_;
   std::unordered_map<wchar_t, ComPtr<ID2D1PathGeometry>> icons_;
-  ComPtr<ID2D1StrokeStyle> icon_stroke_;
   std::array<ComPtr<IDWriteTextFormat>, static_cast<int>(TextStyle::kCount)> formats_;
   ComPtr<IDWriteInlineObject> ellipsis_sign_[static_cast<int>(TextStyle::kCount)];
   struct LayoutEntry {

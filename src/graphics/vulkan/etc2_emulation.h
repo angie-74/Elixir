@@ -109,6 +109,8 @@ class VulkanEtc2Emulation final {
 
   bool HasPendingUploads() const;
   void PrepareSubmit(const VkCommandBuffer* command_buffers, std::uint32_t count);
+  void PrepareSubmissions(const VkSubmitInfo* submits, std::uint32_t count);
+  void PrepareSubmissions(const VkSubmitInfo2* submits, std::uint32_t count);
   void ReleaseCommandBuffer(VkCommandBuffer command_buffer);
 
   Etc2Statistics Statistics() const;

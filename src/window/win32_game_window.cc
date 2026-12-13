@@ -1140,6 +1140,7 @@ std::uint64_t GameWindow::PaceInputPump() {
   const std::uint64_t start = MonotonicNs();
   const auto hold_gap = [this, start]() -> std::uint64_t {
     const std::uint64_t now = MonotonicNs();
+    pacer_->RebaseAfterEarlyWake(now);
     const std::uint64_t since_pump = now - pump_started_ns_;
     if (pace_timer_ != nullptr && since_pump < kMinimumPumpGapNs) {
       LARGE_INTEGER due{};
@@ -1171,7 +1172,6 @@ std::uint64_t GameWindow::PaceInputPump() {
                                                          MWMO_INPUTAVAILABLE);
         if (result != WAIT_OBJECT_0) {
           CancelWaitableTimer(pace_timer_);
-          pacer_->RebaseAfterEarlyWake(MonotonicNs());
           ++stats_.pace_input_wakes;
           return hold_gap();
         }

@@ -21,9 +21,6 @@ namespace {
 constexpr wchar_t kSharedName[] = L"roblox-settings.xml";
 constexpr wchar_t kBaseName[] = L"roblox-settings.base.xml";
 constexpr wchar_t kBackupName[] = L"roblox-settings.before-sharing.xml";
-constexpr wchar_t kMacSharedName[] = L"roblox-settings-mac.xml";
-constexpr wchar_t kMacBaseName[] = L"roblox-settings-mac.base.xml";
-constexpr wchar_t kMacBackupName[] = L"roblox-settings-mac.before-sharing.xml";
 constexpr DWORD kMaxBytes = 4u << 20;
 
 std::mutex& Lock() {
@@ -66,7 +63,6 @@ std::optional<Settings> ReadSettings(const LauncherPaths& paths) {
 
 bool WriteSettings(const LauncherPaths& paths, const std::string& bytes, bool read_only) {
   const std::wstring file = GlobalSettingsFile(paths);
-  if (paths.mac_client && !PathIsDirectory(ParentDirectory(file))) EnsureDirectory(ParentDirectory(file), nullptr);
   if (!IsRealDirectoryBelow(paths.data_root, ParentDirectory(file))) return false;
   const DWORD found = GetFileAttributesW(file.c_str());
   const bool was_locked = found != INVALID_FILE_ATTRIBUTES && (found & FILE_ATTRIBUTE_READONLY) != 0;
@@ -148,15 +144,15 @@ bool Collect(const LauncherPaths& first) {
 }
 
 std::wstring SharedSettingsFile(const LauncherPaths& first) {
-  return JoinPath(first.data_root, first.mac_client ? kMacSharedName : kSharedName);
+  return JoinPath(first.data_root, kSharedName);
 }
 
 std::wstring SharedSettingsBaseFile(const LauncherPaths& window) {
-  return JoinPath(window.data_root, window.mac_client ? kMacBaseName : kBaseName);
+  return JoinPath(window.data_root, kBaseName);
 }
 
 std::wstring SharedSettingsBackupFile(const LauncherPaths& window) {
-  return JoinPath(window.data_root, window.mac_client ? kMacBackupName : kBackupName);
+  return JoinPath(window.data_root, kBackupName);
 }
 
 bool CollectSharedSettings(const LauncherPaths& first) {

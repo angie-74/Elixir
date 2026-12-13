@@ -106,13 +106,13 @@ bool RetargetOwnShader(const std::uint32_t* words, std::size_t count, std::vecto
     const auto set = sets.find(variable.first);
     if (variable.second.storage == kStorageUniform) {
       if (set == sets.end() || set->second != kTranslatedBufferSet || members.count(pointer->second.pointee) == 0) {
-        return Fail(why, "it reads values from a place the Mac client's layout does not have");
+        return Fail(why, "it reads values from a place the target shader layout does not have");
       }
       blocks[pointer->second.pointee] = true;
       block_variables[variable.first] = true;
     } else if (variable.second.storage == kStoragePictures) {
       if (set == sets.end() || set->second != kTranslatedPictureSet) {
-        return Fail(why, "it reads a picture from a place the Mac client's layout does not have");
+        return Fail(why, "it reads a picture from a place the target shader layout does not have");
       }
       if (model != kModelFragment) return Fail(why, "only a pixel shader's pictures can be carried over");
       if (sampler_type != 0 && pointer->second.pointee == sampler_type) {
@@ -124,7 +124,7 @@ bool RetargetOwnShader(const std::uint32_t* words, std::size_t count, std::vecto
         continue;
       }
       const auto image = joined.find(pointer->second.pointee);
-      if (image == joined.end()) return Fail(why, "it reads a picture in a way the Mac client's layout does not have");
+      if (image == joined.end()) return Fail(why, "it reads a picture in a way the target shader layout does not have");
       Split split;
       split.joined_type = pointer->second.pointee;
       split.image_type = image->second;

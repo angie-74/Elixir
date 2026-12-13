@@ -36,8 +36,6 @@
 #include "core/instance.h"
 #include "core/instances.h"
 #include "core/link_request.h"
-#include "core/mac_client.h"
-#include "core/mac_versions.h"
 #include "core/roblox_download.h"
 #include "core/roblox_links.h"
 #include "core/roblox_update.h"
@@ -128,19 +126,10 @@ struct AppOptions {
   std::function<bool()> runtime_probe;
   std::function<std::uint32_t()> control_accent_probe;
   std::function<RobloxReleaseList()> roblox_version_probe;
-  std::function<MacLatest()> mac_latest_probe;
-  ULONGLONG mac_check_fresh_ms = 10 * 60 * 1000;
-  std::function<MacInstallResult(const LauncherPaths&, const MacInstalled&, const MacProgressCallback&,
-                                 const std::atomic<bool>*)>
-      mac_install_runner;
-  std::function<MacInstallResult(const LauncherPaths&, const MacInstalled&, const update::MacClientVersion&,
-                                 const MacProgressCallback&, const std::atomic<bool>*)>
-      mac_install_version_runner;
-  std::function<MacVersionList()> mac_versions_probe;
-  std::function<update::MacRemoteVerdict(const std::string&)> mac_archive_probe;
   std::function<RobloxUpdateOutcome(const RobloxUpdateRequest&, const RobloxUpdateProgressCallback&,
                                     const std::atomic<bool>*)>
       roblox_update_runner;
+  bool home = false;
   bool compact_start = false;
   bool launch_now = false;
   bool installed = false;
@@ -171,6 +160,12 @@ class App final : public AccessibilityHost {
   App& operator=(const App&) = delete;
 
   bool Create();
+  std::string HomeAction(std::string_view request);
+  std::string DesktopFlags(const Json& request);
+  std::string DesktopGlobal(const Json& request);
+  std::string DesktopAbout(const Json& request);
+  std::string DesktopInstall(const Json& request);
+  std::string DesktopShortcuts(const Json& request);
   bool TranslateLaunchMenu(MSG* message);
   HWND hwnd() const { return hwnd_; }
   HWND launch_menu_hwnd() const { return launch_menu_.hwnd(); }
@@ -590,61 +585,8 @@ class App final : public AccessibilityHost {
   void SwitchToInstalledVersion(const InstalledApp& next, SwitchDone done);
   void AskRollBackRoblox();
   void RollBackRoblox();
-  struct MacInstallFlow {
-    enum class Stage { kIdle, kRunning, kFailed };
-    Stage stage = Stage::kIdle;
-    MacStage phase = MacStage::kChecking;
-    int percent = -1;
-    std::wstring error;
-    std::shared_ptr<std::atomic<bool>> cancel;
-    bool asked = false;
-    bool checking = false;
-    bool installed_now = false;
-    bool play_when_checked = false;
-    bool checked_for_play = false;
-    ULONGLONG checked_tick = 0;
-    MacLatest latest;
-    bool chosen = false;
-    std::string newest_at_start;
-    bool engine_only = false;
-    bool engine_refresh_failed = false;
-  };
-  struct MacVersionListView {
-    enum class Stage { kIdle, kLoading, kListed, kFailed };
-    Stage stage = Stage::kIdle;
-    MacVersionList list;
-    std::string selected;
-    bool show_all = false;
-    bool asked = false;
-    bool checking = false;
-    std::shared_ptr<std::atomic<bool>> cancel;
-    std::shared_ptr<std::atomic<bool>> check_cancel;
-  };
-  bool MacUpdateBeforePlaying();
-  MacInstallFlow mac_install_;
-  MacVersionListView mac_list_;
-  void LoadMacVersions();
-  void CheckMacVersionRow(const std::string& upload);
-  void InstallSelectedMacVersion();
-  std::string NewestMacUploadKnown() const;
-  float BuildMacVersions(Ui& ui, float x, float y, float width);
-  bool RobloxReady() const;
-  bool MacOffered() const;
-  bool MacInstallRunning() const { return mac_install_.stage == MacInstallFlow::Stage::kRunning; }
-  void ChoosePlatform(int index);
-  std::wstring MacInstallStatus() const;
-  void CheckMacVersion();
-  void StartMacInstall(const update::MacClientVersion* wanted = nullptr);
-  void StartMacEngineRefresh();
-  void FinishMacInstall(const MacInstallResult& result);
-  void AskRollBackMac();
-  void RollBackMac();
-  void AppendMacInstallLog(const std::string& log);
-  float BuildPlatformChoice(Ui& ui, float x, float y, float width, D2D1_RECT_F* button, bool* open);
-  void BuildPlatformMenu(Ui& ui, const D2D1_RECT_F& button);
-  float BuildMacInstall(Ui& ui, float x, float y, float width);
+  bool RobloxReady() const { return config_.installed.present(); }
   float BuildAndroidInstall(Ui& ui, float x, float y, float width);
-  static constexpr wchar_t kPlatformControl[] = L"install.platform";
   void LaunchRuntimeNow();
   std::wstring BackupsRoot() const { return JoinPath(paths_.data_root, L"backups"); }
   float BuildRobloxUpdates(Ui& ui, float x, float y, float width);
@@ -835,6 +777,11 @@ class App final : public AccessibilityHost {
   bool assets_put_back_for_launch_ = false;
   std::shared_ptr<std::atomic<int>> pending_work_ = std::make_shared<std::atomic<int>>(0);
 
+  HWND home_window_ = nullptr;
+  std::int64_t desktop_prompt_ = 0;
+  std::string desktop_page_;
+  std::wstring desktop_progress_;
+  bool desktop_can_cancel_ = false;
   HWND hwnd_ = nullptr;
   HWND editor_ = nullptr;
   HFONT editor_font_ = nullptr;

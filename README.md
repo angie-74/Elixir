@@ -3,25 +3,34 @@
 </p>
 
 <p align="center">
-  The Android and macOS versions of Roblox, running natively on Windows desktops.
+  Roblox for Android on Windows, with a Tauri launcher.
 </p>
 
 ## Install
 
 Download `Elixir.exe` from the [latest release](https://github.com/angie-74/Elixir/releases/latest) and run it.
-It installs itself, and Roblox is installed the first time you launch it.
+Run Elixir.exe to open Home. Choose **Install & play** to install Roblox. Run
+`Elixir.exe --install` for the separate installer or to upgrade an existing installation.
 
-Elixir needs 64-bit Windows 10 or 11 and a graphics card with Vulkan.
+Elixir needs 64-bit Windows 10 or 11, the Microsoft Edge WebView2 Runtime and a graphics card with Vulkan.
 
-## Roblox's Mac client
+## Desktop launcher
 
-In Installation, Platform can be set to macOS (Intel). Elixir then runs Roblox's Mac client in place of the
-Android one. This is experimental. It downloads a separate engine, [Rosemary](https://github.com/microlift/rosemary)
-(GPL-3.0), built for Elixir; the engine's source is published with each release as `elixir-mac-engine-source.zip`.
+Home shows the selected game and a **Continue** row from Elixir history on this PC. Select a cover and press **Play**. **Library** lists your activity, play time and available servers.
+
+**Charts** shows live categories including Top Trending, Up-and-Coming and Fun with Friends. Search for a game, select its cover to see the details, then press **Play**. Press **Ctrl+K** for local games, news and settings or choose **Search Roblox** to send a query to Roblox.
+
+Select **Profiles** at the top of the launcher to follow the active Roblox account or view a saved profile. Select **Choose account to play** to launch Roblox with its account picker. Use **Add account** there to sign in to another account.
+
+**Friends → Connections** shows the selected profile’s public connection count and a separate list of people pinned on this PC. Use **Find people** to look up a username or **Import** to pin user IDs or profile links. Open Roblox to see the full signed-in friends list, messages and requests. You can also browse public avatars, communities and Marketplace items in Elixir.
+
+Use **Settings → Display** to change launcher animations or hide news on Home. Use **Settings → Installation** to manage Roblox versions. The **Fast Flags** page
+includes presets, a searchable editor and JSON import. **Mods** controls both mods and effects.
+The launcher runs the x86-64 Android client on Windows.
 
 ## Build
 
-Elixir builds with Visual Studio 2022 Build Tools, CMake, Ninja and the Android NDK:
+Elixir builds with Visual Studio 2022 Build Tools, CMake, Ninja, the Android NDK, Rust stable for MSVC, Cargo and Node.js 22.12 or later with npm. CMake stages the React frontend and Rust host in the build directory and embeds the Tauri app in the launcher.
 
 ```powershell
 git clone --recursive https://github.com/angie-74/Elixir.git
@@ -29,17 +38,16 @@ cd Elixir
 powershell -ExecutionPolicy Bypass -File tools\build.ps1 -Guest -Config Release
 ```
 
-The program is `build\windows\Elixir.exe`. Add `-Define ELIXIR_WITH_MAC=ON` to build with the Mac client's support.
+The program is `build\windows\Elixir.exe`.
 
 ## Credits
 
 Elixir is built on [Mocktail](https://github.com/komaruworld/mocktail), and its launcher follows
-[Fishstrap](https://github.com/fishstrap/fishstrap). The Credits and Licenses tabs in Elixir list everything else.
+[Fishstrap](https://github.com/fishstrap/fishstrap). The home screen takes layout inspiration from [Kuro Launcher](https://github.com/blasteur1916/kuro-launcher). The desktop uses [Phosphor Icons](https://github.com/phosphor-icons/core).
 
 ## License
 
 Elixir is licensed under the [Apache License 2.0](LICENSE). Third-party code keeps its own licenses, listed in
-[THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt). The engine for the Mac client is a separate program under the
-GPL-3.0 and is not part of `Elixir.exe`.
+[THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt).
 
 Elixir is not affiliated with Roblox Corporation.

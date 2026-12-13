@@ -70,13 +70,6 @@
 #include "android/android.h"
 #endif
 
-#if defined(ELIXIR_RUNTIME_HAS_MAC)
-#include "elixir_runtime/mac_client.h"
-#endif
-#if defined(ELIXIR_RUNTIME_HAS_MAC_SIGN_IN)
-#include "elixir_runtime/mac_sign_in.h"
-#endif
-
 #if defined(ELIXIR_RUNTIME_HAS_WINDOW)
 #include "elixir_runtime/background_window.h"
 #include "elixir_runtime/game_session.h"
@@ -200,7 +193,6 @@ int Fail(int code, const std::string& message) {
 }
 
 std::atomic<bool> g_stop_requested{false};
-std::atomic<void (*)() noexcept> g_stop_sink{nullptr};
 
 struct LoadedModule {
   std::string name;
@@ -445,7 +437,7 @@ int BuildRuntimeFlagsDocument(const RuntimeSettings& settings, std::string* json
 }
 
 #if defined(ELIXIR_RUNTIME_HAS_VULKAN)
-void ConfigureSky(const LaunchOptions& options, const std::filesystem::path& shader_pack, bool translated) {
+void ConfigureSky(const LaunchOptions& options, const std::filesystem::path& shader_pack) {
   vulkan::SkyOptions sky;
   sky.sky = options.sky;
   ShaderStrengths shader_strengths{};
@@ -457,7 +449,6 @@ void ConfigureSky(const LaunchOptions& options, const std::filesystem::path& sha
   sky.hide_interface = hide_interface != nullptr && (hide_interface[0] == '1' || hide_interface[0] == '2');
   sky.keep_interface_boxes = hide_interface != nullptr && hide_interface[0] == '2';
   sky.shader_pack = shader_pack.wstring();
-  sky.translated = translated;
   const char* trace_pipelines = std::getenv("ELIXIR_VK_TRACE_PIPELINES");
   sky.trace_pipelines = trace_pipelines != nullptr && trace_pipelines[0] == '1';
   sky.light_match = options.sky_light.value_or(false);
@@ -634,201 +625,6 @@ int RunElixirRuntime(const std::vector<std::string>& arguments) {
     }
     Log("memory limit: commit-charge watchdog at " + std::to_string(config.config.performance().memory_limit_mb) +
         " MiB (MOCKTAIL_MEMORY_LIMIT_MB); past it the runtime ends with exit code 137");
-  }
-
-  if (options.platform == "mac") {
-#if defined(ELIXIR_RUNTIME_HAS_MAC)
-    if (!run_mode) return shutdown(Fail(kExitUsage, "--platform mac only runs Roblox's Mac client"));
-    bool mac_present_policy_is_default = false;
-    {
-      const auto unset = [](const char* name) {
-        const char* value = std::getenv(name);
-        return value == nullptr || value[0] == '\0';
-      };
-      if (!options.present_mode.empty()) {
-        _putenv_s("ELIXIR_PRESENT_MODE", options.present_mode.c_str());
-      } else if (unset("ELIXIR_PRESENT_MODE") && unset("ELIXIR_VSYNC")) {
-        _putenv_s("ELIXIR_VSYNC", "on");
-        mac_present_policy_is_default = true;
-      }
-    }
-    MacClientRequest mac;
-    {
-      DEVMODEW mode{};
-      mode.dmSize = sizeof(mode);
-      const unsigned monitor_hz =
-          EnumDisplaySettingsW(nullptr, ENUM_CURRENT_SETTINGS, &mode) && mode.dmDisplayFrequency > 1
-              ? static_cast<unsigned>(mode.dmDisplayFrequency)
-              : 0;
-      const unsigned cap = options.frame_rate_cap > 0 ? static_cast<unsigned>(options.frame_rate_cap) : 0;
-      if (monitor_hz > 0 && cap > monitor_hz) {
-        mac.told_refresh_hz = cap;
-        if (mac_present_policy_is_default) _putenv_s("ELIXIR_VSYNC", "off");
-        Log("display: the main screen refreshes at " + std::to_string(monitor_hz) +
-            " Hz and Roblox's frame-rate cap is " + std::to_string(cap) + "; Roblox is told " + std::to_string(cap) +
-            " Hz" + (mac_present_policy_is_default ? ", and frames are not held for the display" : ""));
-      } else if (monitor_hz > 0) {
-        Log("display: the main screen refreshes at " + std::to_string(monitor_hz) + " Hz" +
-            (cap > 0 ? "; Roblox's frame-rate cap is " + std::to_string(cap) : std::string()));
-      }
-    }
-    mac.engine = options.mac_engine;
-    mac.app_dir = options.app_dir;
-    mac.guest_runtime = paths.guest_runtime_root();
-    mac.shared_root = !options.mac_root.empty() ? options.mac_root : paths.data_root() / L"mac";
-    mac.home = paths.data_root() / L"mac" / L"home";
-    const char* park = std::getenv("ELIXIR_MAC_TEST_PARK_WINDOWS");
-    mac.park_windows = park != nullptr && park[0] == '1';
-    {
-      const UserFlags user = settings.user_fflags ? LoadUserFlags(settings.fflags_file) : UserFlags{};
-      if (!user.error.empty()) {
-        return shutdown(Fail(kExitConfiguration, "cannot load Fast Flags from " + NativeUtf8(settings.fflags_file) +
-                                                     ": " + user.error));
-      }
-      const elixir::fflags::Resolution resolution = elixir::fflags::ResolveOverrides(
-          elixir::fflags::FlagSet{}, elixir::fflags::FlagSet{}, user.flags, elixir::fflags::Allowlist::Builtin());
-      std::string flags_error;
-      if (!WriteMacClientFlags(mac.app_dir, resolution.effective, &flags_error)) {
-        return shutdown(Fail(kExitConfiguration, "cannot give the Mac client its Fast Flags: " + flags_error));
-      }
-      Log("fast flags: " + std::to_string(user.flags.size()) + " user flag(s) from " +
-          NativeUtf8(settings.fflags_file) + (user.loaded ? "" : " (no file)") + ", " +
-          std::to_string(resolution.applied_count) + " given to the Mac client in " +
-          NativeUtf8(MacClientFlagsFile(mac.app_dir)));
-      for (const elixir::fflags::FlagReport& report : resolution.user) {
-        if (report.status == elixir::fflags::FlagStatus::kApplied) continue;
-        Log("fast flag " + report.name + " not applied: " + elixir::fflags::FlagStatusName(report.status) +
-            (report.detail.empty() ? std::string() : " (" + report.detail + ")"));
-      }
-    }
-    EmitEvent(1, "payload", "Roblox's Mac client");
-    if (options.expect_join) {
-      mr::RobloxExperienceLaunchRequest join;
-      bool taken = false;
-      for (int waited = 0; waited < 5000 && !taken && !g_stop_requested.load(); waited += 25) {
-        taken = TakeWaitingLinkJoin(&join);
-        if (!taken) Sleep(25);
-      }
-      if (taken) {
-        std::string link = MacJoinLink(join);
-        Log("link join: place " + std::to_string(join.place_id) + " is given to the Mac client as it starts");
-        mac.client_arguments = {"-protocolString", link};
-        SecureZeroMemory(link.data(), link.size());
-        WipeLinkJoin(&join);
-      } else {
-        Log("link join: the launcher named a join and sent none; Roblox starts without it");
-      }
-    }
-    SendLinkJoinsTo(&OfferMacJoin);
-    if (g_stop_requested.load()) {
-      EmitEvent(3, "stopped", "before the Mac engine was loaded");
-      return shutdown(kExitOk);
-    }
-#if defined(ELIXIR_RUNTIME_HAS_EXPERIENCE)
-    std::unique_ptr<DiscordPresence> mac_discord;
-    std::unique_ptr<ActivityJournal> mac_activity;
-    mac.user = std::make_shared<std::atomic<long long>>(0);
-    if (!options.discord_app.empty()) {
-      DiscordPresenceOptions discord_options;
-      discord_options.application_id = options.discord_app;
-      discord_options.show_game = options.discord_game.value_or(true);
-      discord_options.join_button = options.discord_join.value_or(false);
-      discord_options.game_presence = options.discord_rpc.value_or(true);
-      discord_options.http = std::make_shared<WinHttpClient>();
-      mac_discord = std::make_unique<DiscordPresence>(std::move(discord_options));
-      mac_discord->Start();
-      mac.presence = mac_discord->observer();
-      Log("discord: Rich Presence is on; it shows once you're in an experience");
-    }
-    if (!options.activity_dir.empty()) {
-      ActivityJournalOptions journal_options;
-      journal_options.folder = Absolute(options.activity_dir);
-      journal_options.next = mac.presence;
-      journal_options.user = [user = mac.user] { return user->load(); };
-      mac_activity = std::make_unique<ActivityJournal>(std::move(journal_options));
-      mac.presence = mac_activity->observer();
-      Log("activity: the games you play are noted for the launcher's Activity page");
-    }
-#endif
-#if defined(ELIXIR_RUNTIME_HAS_VULKAN)
-    ConfigureSky(options,
-                 mac.app_dir / kMacBundleName / L"Contents" / L"Resources" / L"shaders" / L"shaders_metal_osx.pack",
-                 true);
-    mac.shader_origins = vulkan::SkyShadersTranslated();
-    vulkan::SetClassicDrawingOnly(mac.shader_origins);
-    mac.in_game_changed = [](bool in_game) { vulkan::SetSkyInGame(in_game); };
-    vulkan::SetSkyInGame(false);
-    {
-      const RenderScale mac_scale = Normalized(RenderScale{
-          static_cast<float>(options.resolution_scale.value_or(config.launcher.resolution_scale)),
-          static_cast<float>(1.0 - options.stretch.value_or(config.launcher.stretch))});
-      if (mac_scale.smaller() && !config.config.headless()) {
-        vulkan::SetPresentStretchWanted(true);
-        vulkan::SetWindowSizePassAllowed(false);
-        mac.game_render_scale = mac_scale.y();
-        mac.game_render_stretch = mac_scale.stretch();
-        if (RendersSmaller(mac_scale.size)) {
-          Log("resolution scale: games render at " +
-              std::to_string(static_cast<int>(mac_scale.size * 100.0f + 0.5f)) +
-              "% of the window's size; Roblox's own pages stay at the window's size");
-        }
-        if (RendersSmaller(mac_scale.width)) {
-          Log("stretch: games render " + std::to_string(static_cast<int>((1.0f - mac_scale.width) * 100.0f + 0.5f)) +
-              "% narrower and are stretched to the window's width; Roblox's own pages are not stretched");
-        }
-      }
-    }
-#endif
-    mac.background.fps = options.background_fps;
-    mac.background.mute = options.background_mute.value_or(false);
-    mac.audio_output = options.audio_device;
-    mac.audio_input = options.audio_input_device;
-    mac.mods_dir = options.mods_dir;
-#if defined(ELIXIR_RUNTIME_HAS_MAC_SIGN_IN)
-    const auto mac_account_use = std::make_shared<AccountUse>();
-    std::unique_ptr<MacSignIn> mac_sign_in;
-    {
-      MacSignIn::Options sign_in;
-      sign_in.cookie_file = MacCookieFile(MacClientLayoutIn(mac.shared_root, mac.home).prefix);
-      sign_in.marker_file = paths.auth_root() / kMacSignedOutMarker;
-      sign_in.store = std::make_shared<RobloxSessionStore>(paths.auth_root() / kMacSessionFileName);
-      sign_in.identity.http_client = std::make_shared<WinHttpClient>();
-      sign_in.identity.log = [](std::string_view line) { Log(line); };
-      sign_in.identity.account_file = paths.auth_root() / kMacAccountFileName;
-      sign_in.identity.accounts = std::make_shared<AccountBook>(
-          options.accounts_dir.empty() ? paths.auth_root() / L"accounts" : Absolute(options.accounts_dir));
-      sign_in.identity.account_changed = [mac_account_use, user = mac.user](long long user_id) {
-        if (user != nullptr) user->store(user_id);
-        mac_account_use->SetAccount(user_id);
-      };
-      mac_sign_in = MacSignIn::Start(std::move(sign_in));
-    }
-    mac.at_end = [&mac_sign_in] {
-      if (mac_sign_in != nullptr) mac_sign_in->Finish();
-    };
-    mac.in_game_changed = [mac_account_use, sky = mac.in_game_changed](bool in_game) {
-      if (sky) sky(in_game);
-      mac_account_use->SetInGame(in_game);
-    };
-#endif
-    g_stop_sink.store(&StopMacClient);
-    if (g_stop_requested.load()) {
-      g_stop_sink.store(nullptr);
-      RefuseLinkJoins();
-      EmitEvent(3, "stopped", "before the Mac engine was loaded");
-      return shutdown(kExitOk);
-    }
-    if (options.stop_after_ms) StopMacClientAfter(static_cast<std::uint64_t>(*options.stop_after_ms));
-    std::string mac_error;
-    const int mac_code = RunMacClient(mac, &mac_error);
-    g_stop_sink.store(nullptr);
-    RefuseLinkJoins();
-    if (!mac_error.empty()) return shutdown(Fail(kExitPayloadLoad, mac_error));
-    EmitEvent(3, "ended", "the Mac engine returned " + std::to_string(mac_code));
-    return shutdown(mac_code == 0 ? kExitOk : kExitGuestRuntime);
-#else
-    return shutdown(Fail(kExitNotImplemented, "this build cannot run Roblox's Mac client"));
-#endif
   }
 
   PayloadRequest request;
@@ -1075,8 +871,7 @@ int RunElixirRuntime(const std::vector<std::string>& arguments) {
   }
   ConfigureSky(options, location.app_dir.empty()
                             ? std::filesystem::path()
-                            : location.app_dir / L"assets" / L"shaders" / L"shaders_vulkan_mobile.pack",
-               false);
+                            : location.app_dir / L"assets" / L"shaders" / L"shaders_vulkan_mobile.pack");
 #endif
   if (renders_smaller && RendersSmaller(render_scale.size)) {
     Log("resolution scale: games render at " + std::to_string(static_cast<int>(render_scale.size * 100.0f + 0.5f)) +
@@ -1473,7 +1268,6 @@ int RunElixirRuntime(const std::vector<std::string>& arguments) {
 
 void RequestStop() noexcept {
   g_stop_requested.store(true);
-  if (const auto sink = g_stop_sink.load()) sink();
 }
 
 }

@@ -28,6 +28,10 @@ namespace {
 
 constexpr wchar_t kVersion[] = L"" ELIXIR_VERSION;
 
+float SearchTop(bool portable) {
+  return theme::kHeaderHeight + (portable ? 34.0f : 2.0f);
+}
+
 std::wstring FormatPercent(double value) {
   wchar_t text[16];
   std::swprintf(text, 16, L"%.0f%%", value * 100.0);
@@ -240,18 +244,10 @@ void App::BuildOverlays(Ui& ui, float width, float height) {
 void App::BuildChrome(Ui& ui, float width, float height) {
   if (mica_) ui.Fill(D2D1::RectF(0, 0, width, height), theme::kMicaTint);
 
-  const float logo_height = 34.0f;
-  const float logo_width = std::round(logo_height * 886.0f / 320.0f);
-  const D2D1_RECT_F logo = D2D1::RectF(22.0f, (theme::kHeaderHeight - logo_height) / 2.0f, 22.0f + logo_width,
-                                       (theme::kHeaderHeight + logo_height) / 2.0f);
-  ui.Logo(logo);
-  ui.Label(logo, L"Elixir");
-
   if (paths_.portable) {
     const std::wstring& label = T(L"Portable");
-    const float right = width - 20.0f;
-    const float text_width = ui.TextWidth(label, TextStyle::kCaption);
-    const D2D1_RECT_F rect = D2D1::RectF(right - text_width - 22.0f, 20.0f, right, 44.0f);
+    const float right = std::min(theme::kSidebarWidth - 10.0f, ui.TextWidth(label, TextStyle::kCaption) + 32.0f);
+    const D2D1_RECT_F rect = D2D1::RectF(10.0f, theme::kHeaderHeight, right, theme::kHeaderHeight + 24.0f);
     ui.Fill(rect, theme::kInfoFill, 12.0f);
     ui.Stroke(rect, theme::kInfoBorder, 12.0f);
     ui.TextLine(rect, label, TextStyle::kCaption, theme::kText, Align::kCenter);
@@ -271,8 +267,8 @@ void App::BuildChrome(Ui& ui, float width, float height) {
   const float left = 10.0f;
   const float right = theme::kSidebarWidth - 10.0f;
 
-  const D2D1_RECT_F search = D2D1::RectF(left, theme::kHeaderHeight + 2.0f, right,
-                                         theme::kHeaderHeight + 2.0f + theme::kSearchHeight);
+  const float search_top = SearchTop(paths_.portable);
+  const D2D1_RECT_F search = D2D1::RectF(left, search_top, right, search_top + theme::kSearchHeight);
   if (ui.TextField(L"nav.search", search, &search_text_, T(L"Search settings"), T(L"Search settings"))) {
     UpdateSearch(search_text_);
   }
@@ -365,7 +361,7 @@ void App::BuildBottomBar(Ui& ui, float width, float height) {
     if (MenuOpen(kInstanceAccountControl)) BuildInstanceAccountMenu(ui, another);
     return;
   }
-  if (ui.Button(kPlayAccountControl, button, T(L"Play"), ButtonStyle::kStandard, true)) {
+  if (ui.Button(kPlayAccountControl, button, T(L"Play"), ButtonStyle::kPlay, true, glyph::kPlay)) {
     Defer([this] { ChoosePlayAccount(); });
   }
   if (MenuOpen(kPlayAccountControl)) BuildInstanceAccountMenu(ui, button);
@@ -452,7 +448,7 @@ constexpr SearchEntry kSearchIndex[] = {
     {Page::kMods, ELIXIR_TR(L"Custom font"), L"mods font custom text typeface", L"mods.font.choose"},
     {Page::kMods, ELIXIR_TR(L"Sky"), L"sky skies clouds sunset dusk rain storm snow aurora weather", L"mods.sky"},
     {Page::kMods, ELIXIR_TR(L"Light from the sky"), L"sky light lighting time of day night dark dim tint", L"mods.sky.light"},
-    {Page::kMods, ELIXIR_TR(L"Shaders"),
+    {Page::kMods, ELIXIR_TR(L"Effects"),
      L"shaders shader sharpen vibrance contrast warmth vignette bloom motion blur colors picture look rtx graphics",
      L"mods.shader.sharpen"},
     {Page::kMods, ELIXIR_TR(L"Reflections"), L"shaders reflections ssr mirror ground floor walls surfaces everything wet", L"mods.shader.reflections"},
@@ -524,7 +520,7 @@ void App::BuildSearchResults(Ui& ui) {
   const bool searching = state_.editing == L"nav.search" || !search_text_.empty();
   if (!searching || TrimWide(search_text_).empty()) return;
   const float left = 10.0f;
-  const float top = theme::kHeaderHeight + 2.0f + theme::kSearchHeight + 4.0f;
+  const float top = SearchTop(paths_.portable) + theme::kSearchHeight + 4.0f;
   const float width = 380.0f;
   const float row = 48.0f;
   const float rows_height = search_hits_.empty() ? 44.0f : row * static_cast<float>(search_hits_.size());
@@ -576,13 +572,7 @@ float App::BuildPage(Ui& ui, float x, float y, float width) {
 
 float App::BuildInstall(Ui& ui, float x, float y, float width) {
   y = PageHeader(ui, x, y, width, T(L"Installation"), L"");
-  D2D1_RECT_F platform_button{};
-  bool platform_open = false;
-  const bool offered = MacOffered();
-  if (offered) y = BuildPlatformChoice(ui, x, y, width, &platform_button, &platform_open);
-  y = config_.platform == kPlatformMac ? BuildMacInstall(ui, x, y, width) : BuildAndroidInstall(ui, x, y, width);
-  if (offered && platform_open) BuildPlatformMenu(ui, platform_button);
-  return y;
+  return BuildAndroidInstall(ui, x, y, width);
 }
 
 float App::BuildAndroidInstall(Ui& ui, float x, float y, float width) {

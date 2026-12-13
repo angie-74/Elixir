@@ -4,6 +4,7 @@
 
 #include <GameInput.h>
 #include <Xinput.h>
+#include <wrl/client.h>
 
 #include <SDL3/SDL_gamepad.h>
 
@@ -80,7 +81,7 @@ class XInputSource final : public GamepadSource {
   GamepadBackend kind() const override { return GamepadBackend::kXInput; }
 
   void Read(bool rescan, std::vector<GamepadDeviceReading>* devices) override {
-    devices->clear();
+    std::size_t count = 0;
     for (DWORD slot = 0; slot < XUSER_MAX_COUNT; ++slot) {
       if (!connected_[slot] && !rescan) {
         continue;
@@ -95,12 +96,13 @@ class XInputSource final : public GamepadSource {
         ++generation_[slot];
         Describe(slot);
       }
-      GamepadDeviceReading reading;
+      if (count == devices->size()) devices->emplace_back();
+      auto& reading = (*devices)[count++];
       reading.key = (std::uint64_t{generation_[slot]} << 8) | slot;
       reading.descriptor = descriptors_[slot];
       reading.sample = MapXInputGamepad(state.Gamepad);
-      devices->push_back(std::move(reading));
     }
+    devices->resize(count);
   }
 
  private:
@@ -196,11 +198,9 @@ class GameInputSource final : public GamepadSource {
           std::fprintf(stderr, "  [gamepad] GameInput device callback did not stop in 500 ms\n");
         }
       }
+      snapshot_.clear();
       {
         std::lock_guard<std::mutex> lock(mutex_);
-        for (auto& entry : devices_) {
-          entry.second.device->Release();
-        }
         devices_.clear();
       }
       game_input_->Release();
@@ -227,50 +227,39 @@ class GameInputSource final : public GamepadSource {
 
   GamepadBackend kind() const override { return GamepadBackend::kGameInput; }
 
-  void Read(bool , std::vector<GamepadDeviceReading>* devices) override {
-    devices->clear();
-    std::vector<Entry> snapshot;
-    {
+  void Read(bool, std::vector<GamepadDeviceReading>* devices) override {
+    if (changed_.load(std::memory_order_acquire)) {
+      std::vector<std::shared_ptr<Entry>> next;
       std::lock_guard<std::mutex> lock(mutex_);
-      snapshot.reserve(devices_.size());
-      for (auto& entry : devices_) {
-        entry.second.device->AddRef();
-        snapshot.push_back(entry.second);
-      }
+      next.reserve(devices_.size());
+      for (const auto& entry : devices_) next.push_back(entry.second);
+      snapshot_.swap(next);
+      changed_.store(false, std::memory_order_release);
     }
-    for (const Entry& entry : snapshot) {
-      GamepadDeviceReading reading;
+    devices->resize(snapshot_.size());
+    for (std::size_t index = 0; index < snapshot_.size(); ++index) {
+      Entry& entry = *snapshot_[index];
+      auto& reading = (*devices)[index];
       reading.key = entry.key;
       reading.descriptor = entry.descriptor;
-      const auto last = last_samples_.find(entry.key);
-      if (last != last_samples_.end()) reading.sample = last->second;
       IGameInputReading* current = nullptr;
       if (SUCCEEDED(game_input_->GetCurrentReading(GameInputKindGamepad,
-                                                   entry.device, &current)) &&
+                                                   entry.device.Get(), &current)) &&
           current != nullptr) {
         GameInputGamepadState state{};
-        if (current->GetGamepadState(&state)) {
-          reading.sample = MapGameInputGamepad(state);
-          last_samples_[entry.key] = reading.sample;
-        }
+        if (current->GetGamepadState(&state)) entry.sample = MapGameInputGamepad(state);
         current->Release();
       }
-      entry.device->Release();
-      devices->push_back(std::move(reading));
-    }
-    for (auto it = last_samples_.begin(); it != last_samples_.end();) {
-      const bool present =
-          std::any_of(devices->begin(), devices->end(),
-                      [&](const GamepadDeviceReading& r) { return r.key == it->first; });
-      it = present ? std::next(it) : last_samples_.erase(it);
+      reading.sample = entry.sample;
     }
   }
 
  private:
   struct Entry {
     std::uint64_t key = 0;
-    IGameInputDevice* device = nullptr;
+    Microsoft::WRL::ComPtr<IGameInputDevice> device;
     platform::GamepadDescriptor descriptor;
+    GamepadSample sample;
   };
 
   static void CALLBACK OnDevice(GameInputCallbackToken, void* context,
@@ -288,7 +277,6 @@ class GameInputSource final : public GamepadSource {
       Entry entry;
       entry.key = ++self->next_device_key_;
       entry.device = device;
-      device->AddRef();
       const GameInputDeviceInfo* info = device->GetDeviceInfo();
       entry.descriptor.buttons = StandardGamepadButtonMask();
       entry.descriptor.axes = StandardGamepadAxisMask();
@@ -318,22 +306,20 @@ class GameInputSource final : public GamepadSource {
         entry.descriptor.family = platform::GamepadFamily::kXbox;
         entry.descriptor.name = "GameInput gamepad";
       }
-      self->devices_.emplace(key, std::move(entry));
+      self->devices_.emplace(key, std::make_shared<Entry>(std::move(entry)));
     } else {
-      const auto found = self->devices_.find(key);
-      if (found != self->devices_.end()) {
-        found->second.device->Release();
-        self->devices_.erase(found);
-      }
+      if (self->devices_.erase(key) == 0) return;
     }
+    self->changed_.store(true, std::memory_order_release);
   }
 
   IGameInput* game_input_ = nullptr;
   GameInputCallbackToken token_ = 0;
   std::mutex mutex_;
   std::uint64_t next_device_key_ = 0;
-  std::map<std::uint64_t, Entry> devices_;
-  std::map<std::uint64_t, GamepadSample> last_samples_;
+  std::atomic<bool> changed_{false};
+  std::map<std::uint64_t, std::shared_ptr<Entry>> devices_;
+  std::vector<std::shared_ptr<Entry>> snapshot_;
 };
 
 }
@@ -682,6 +668,8 @@ void Win32GamepadManager::Poll(std::uint64_t now_ns) {
       continue;
     }
     Tracked& tracked = found->second;
+    const std::uint32_t changed = tracked.last.buttons ^ reading.sample.buttons;
+    if (changed == 0 && tracked.last.axes == reading.sample.axes) continue;
     for (int axis = 0; axis < SDL_GAMEPAD_AXIS_COUNT; ++axis) {
       if ((tracked.descriptor.axes & Bit(axis)) != 0 &&
           tracked.last.axes[axis] != reading.sample.axes[axis]) {
@@ -690,8 +678,7 @@ void Win32GamepadManager::Poll(std::uint64_t now_ns) {
                                         reading.sample.axes[axis]});
       }
     }
-    const std::uint32_t changed = tracked.last.buttons ^ reading.sample.buttons;
-    for (int button = 0; button < SDL_GAMEPAD_BUTTON_COUNT; ++button) {
+    for (int button = 0; changed && button < SDL_GAMEPAD_BUTTON_COUNT; ++button) {
       if ((changed & Bit(button)) != 0 &&
           (tracked.descriptor.buttons & Bit(button)) != 0) {
         Emit(platform::GamepadButtonEvent{tracked.instance_id,

@@ -13,10 +13,11 @@
 #include <cstring>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <shared_mutex>
 #include <thread>
+#include <type_traits>
 #include <unordered_map>
-#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -268,6 +269,7 @@ struct CommandRecord {
   std::vector<Staging> staging;
   VkDeviceSize staging_used = 0;
   std::vector<VkCommandBuffer> secondaries;
+  std::uint64_t last_batch = 0;
 };
 
 struct PoolBinding {
@@ -516,8 +518,12 @@ struct VulkanEtc2Emulation::State {
   std::unordered_map<VkBuffer, BufferBinding> buffers;
   std::unordered_map<VkDeviceMemory, Mapping> mappings;
   std::unordered_map<VkCommandBuffer, CommandRecord> commands;
+  std::uint64_t batch = 0;
   std::unordered_map<VkCommandBuffer, PoolBinding> pools;
   std::atomic<bool> has_commands{false};
+  template <typename Submit>
+  void PrepareBatch(const Submit* submits, std::uint32_t count);
+  void DecodeUploads(const std::vector<PendingUpload>& uploads);
   TextureOverrides overrides = TextureOverrides::FromEnvironment();
   const std::uint32_t upscale = SmallTextureUpscale(std::getenv("ELIXIR_SMALL_TEXTURE_UPSCALE"));
 
@@ -627,7 +633,11 @@ struct VulkanEtc2Emulation::State {
   void Record(VkCommandBuffer command_buffer, std::vector<PendingUpload> uploads) {
     std::lock_guard<std::mutex> lock(commands_mutex);
     CommandRecord& record = commands[command_buffer];
-    record.uploads.insert(record.uploads.end(), uploads.begin(), uploads.end());
+    if (record.uploads.empty()) {
+      record.uploads = std::move(uploads);
+    } else {
+      record.uploads.insert(record.uploads.end(), uploads.begin(), uploads.end());
+    }
     has_commands.store(true, std::memory_order_release);
   }
 
@@ -673,6 +683,35 @@ struct VulkanEtc2Emulation::State {
     commands.erase(record);
     has_commands.store(!commands.empty(), std::memory_order_release);
     return doomed;
+  }
+
+  std::vector<Staging> TakePool(VkDevice device, VkCommandPool pool, bool destroyed) {
+    std::vector<Staging> released;
+    if (!destroyed && !has_commands.load(std::memory_order_acquire)) return released;
+    const auto matches = [device, pool](const PoolBinding& owner) {
+      return owner.device == device && (pool == VK_NULL_HANDLE || owner.pool == pool);
+    };
+    std::lock_guard<std::mutex> lock(commands_mutex);
+    for (auto it = commands.begin(); it != commands.end();) {
+      const auto owner = pools.find(it->first);
+      const auto& buffers = it->second.staging;
+      if ((owner != pools.end() && matches(owner->second)) ||
+          (pool == VK_NULL_HANDLE && std::any_of(buffers.begin(), buffers.end(), [device](const Staging& buffer) {
+             return buffer.device == device;
+           }))) {
+        released.insert(released.end(), buffers.begin(), buffers.end());
+        it = commands.erase(it);
+      } else {
+        ++it;
+      }
+    }
+    if (destroyed) {
+      for (auto it = pools.begin(); it != pools.end();) {
+        it = matches(it->second) ? pools.erase(it) : std::next(it);
+      }
+    }
+    has_commands.store(!commands.empty(), std::memory_order_release);
+    return released;
   }
 
   void DestroyAll(const std::vector<Staging>& doomed) {
@@ -865,24 +904,7 @@ void VulkanEtc2Emulation::RegisterDevice(VkDevice device, VkPhysicalDevice physi
 }
 
 void VulkanEtc2Emulation::DestroyDevice(VkDevice device) {
-  std::vector<Staging> doomed;
-  {
-    std::lock_guard<std::mutex> lock(state_->commands_mutex);
-    for (auto it = state_->commands.begin(); it != state_->commands.end();) {
-      const bool owned = std::any_of(it->second.staging.begin(), it->second.staging.end(),
-                                     [device](const Staging& staging) { return staging.device == device; });
-      if (owned) {
-        doomed.insert(doomed.end(), it->second.staging.begin(), it->second.staging.end());
-        it = state_->commands.erase(it);
-      } else {
-        ++it;
-      }
-    }
-    for (auto it = state_->pools.begin(); it != state_->pools.end();) {
-      it = it->second.device == device ? state_->pools.erase(it) : std::next(it);
-    }
-    state_->has_commands.store(!state_->commands.empty(), std::memory_order_release);
-  }
+  std::vector<Staging> doomed = state_->TakePool(device, VK_NULL_HANDLE, true);
   {
     std::lock_guard<std::mutex> lock(state_->mutex);
     for (auto it = state_->images.begin(); it != state_->images.end();) {
@@ -1311,129 +1333,119 @@ void VulkanEtc2Emulation::FreeCommandBuffers(std::uint32_t count, const VkComman
 }
 
 void VulkanEtc2Emulation::ReleaseCommandPool(VkDevice device, VkCommandPool pool, bool destroyed) {
-  std::vector<Staging> doomed;
-  {
-    std::lock_guard<std::mutex> lock(state_->commands_mutex);
-    for (auto it = state_->pools.begin(); it != state_->pools.end();) {
-      if (it->second.device != device || it->second.pool != pool) {
-        ++it;
-        continue;
-      }
-      std::vector<Staging> staging = state_->TakeLocked(it->first);
-      doomed.insert(doomed.end(), staging.begin(), staging.end());
-      it = destroyed ? state_->pools.erase(it) : std::next(it);
-    }
-  }
-  state_->ReleaseStaging(doomed);
+  if (pool != VK_NULL_HANDLE) state_->ReleaseStaging(state_->TakePool(device, pool, destroyed));
 }
 
 bool VulkanEtc2Emulation::HasPendingUploads() const { return state_->has_commands.load(std::memory_order_acquire); }
 
 void VulkanEtc2Emulation::PrepareSubmit(const VkCommandBuffer* command_buffers, std::uint32_t count) {
-  if (command_buffers == nullptr || count == 0 || !state_->has_commands.load(std::memory_order_acquire)) {
-    return;
-  }
-  struct Work {
-    PendingUpload upload;
-    std::uint8_t* source = nullptr;
-    VkDeviceMemory memory = VK_NULL_HANDLE;
-    VkDeviceSize memory_offset = 0;
-  };
+  state_->PrepareBatch(command_buffers, count);
+}
+
+void VulkanEtc2Emulation::PrepareSubmissions(const VkSubmitInfo* submits, std::uint32_t count) {
+  state_->PrepareBatch(submits, count);
+}
+
+void VulkanEtc2Emulation::PrepareSubmissions(const VkSubmitInfo2* submits, std::uint32_t count) {
+  state_->PrepareBatch(submits, count);
+}
+
+template <typename Submit>
+void VulkanEtc2Emulation::State::PrepareBatch(const Submit* submits, std::uint32_t count) {
+  if (!submits || !count || !has_commands.load(std::memory_order_acquire)) return;
   std::vector<PendingUpload> uploads;
   {
-    std::lock_guard<std::mutex> lock(state_->commands_mutex);
-    std::unordered_set<VkCommandBuffer> visited;
-    auto collect = [this, &uploads, &visited](VkCommandBuffer command_buffer) {
-      const auto record = state_->commands.find(command_buffer);
-      if (record == state_->commands.end() || !visited.insert(command_buffer).second) {
-        return;
-      }
+    std::lock_guard<std::mutex> lock(commands_mutex);
+    if (++batch == 0) {
+      for (auto& entry : commands) entry.second.last_batch = 0;
+      ++batch;
+    }
+    const auto collect = [&](VkCommandBuffer command_buffer) -> const CommandRecord* {
+      const auto record = commands.find(command_buffer);
+      if (record == commands.end() || record->second.last_batch == batch) return nullptr;
+      record->second.last_batch = batch;
       uploads.insert(uploads.end(), record->second.uploads.begin(), record->second.uploads.end());
+      return &record->second;
     };
-    for (std::uint32_t index = 0; index < count; ++index) {
-      collect(command_buffers[index]);
-      const auto record = state_->commands.find(command_buffers[index]);
-      if (record != state_->commands.end()) {
-        const std::vector<VkCommandBuffer> secondaries = record->second.secondaries;
-        for (VkCommandBuffer secondary : secondaries) {
-          collect(secondary);
-        }
+    const auto visit = [&](VkCommandBuffer command) {
+      if (const auto* record = collect(command)) {
+        for (const auto secondary : record->secondaries) collect(secondary);
       }
-    }
-  }
-  if (uploads.empty()) {
-    return;
-  }
-  std::vector<Work> work;
-  work.reserve(uploads.size());
-  std::unique_lock<std::mutex> memory_lock(state_->memory_mutex);
-  {
-    for (const PendingUpload& upload : uploads) {
-      const auto binding = state_->buffers.find(upload.source);
-      if (binding == state_->buffers.end()) {
-        LogFailure("upload source buffer has no tracked memory binding");
-        continue;
-      }
-      Work item;
-      item.upload = upload;
-      const VkDeviceSize absolute = binding->second.offset + upload.source_offset;
-      const auto mapping = state_->mappings.find(binding->second.memory);
-      if (mapping == state_->mappings.end()) {
-        item.memory = binding->second.memory;
-        item.memory_offset = absolute;
-      } else if (absolute >= mapping->second.offset &&
-                 (mapping->second.size == VK_WHOLE_SIZE ||
-                  (absolute - mapping->second.offset <= mapping->second.size &&
-                   upload.source_span <= mapping->second.size - (absolute - mapping->second.offset)))) {
-        item.source = static_cast<std::uint8_t*>(mapping->second.data) + (absolute - mapping->second.offset);
+    };
+    for (std::uint32_t i = 0; i < count; ++i) {
+      const auto& submit = submits[i];
+      if constexpr (std::is_same_v<Submit, VkCommandBuffer>) {
+        visit(submit);
+      } else if constexpr (std::is_same_v<Submit, VkSubmitInfo>) {
+        if (!submit.pCommandBuffers) continue;
+        for (std::uint32_t j = 0; j < submit.commandBufferCount; ++j) visit(submit.pCommandBuffers[j]);
       } else {
-        LogFailure("upload source lies outside the mapped range");
-        continue;
+        if (!submit.pCommandBufferInfos) continue;
+        for (std::uint32_t j = 0; j < submit.commandBufferInfoCount; ++j) visit(submit.pCommandBufferInfos[j].commandBuffer);
       }
-      work.push_back(item);
     }
   }
-  if (work.empty()) {
-    return;
-  }
+  if (!uploads.empty()) DecodeUploads(uploads);
+}
+
+void VulkanEtc2Emulation::State::DecodeUploads(const std::vector<PendingUpload>& uploads) {
   struct TemporaryMapping {
     const HostDevice* dev = nullptr;
     std::uint8_t* data = nullptr;
   };
-  std::unordered_map<VkDeviceMemory, TemporaryMapping> temporary;
+  std::optional<std::unordered_map<VkDeviceMemory, TemporaryMapping>> temporary;
   struct Copy {
-    const std::uint8_t* source = nullptr;
-    VkDeviceSize compressed = 0;
-    VkDeviceSize decoded = 0;
+    const PendingUpload* upload;
+    const std::uint8_t* source;
+    VkDeviceSize decoded;
   };
   std::vector<Copy> copies;
-  std::vector<const PendingUpload*> copied_uploads;
+  copies.reserve(uploads.size());
   VkDeviceSize compressed_total = 0;
   VkDeviceSize decoded_total = 0;
-  for (const Work& item : work) {
-    const PendingUpload& upload = item.upload;
-    const std::uint8_t* source = item.source;
-    if (source == nullptr) {
-      auto found = temporary.find(item.memory);
-      if (found == temporary.end()) {
-        const HostDevice* dev = state_->Find(upload.device);
+  std::size_t layers = 0;
+  std::unique_lock<std::mutex> memory_lock(memory_mutex);
+  for (const PendingUpload& upload : uploads) {
+    const auto binding = buffers.find(upload.source);
+    if (binding == buffers.end()) {
+      LogFailure("upload source buffer has no tracked memory binding");
+      continue;
+    }
+    const VkDeviceMemory memory = binding->second.memory;
+    const VkDeviceSize absolute = binding->second.offset + upload.source_offset;
+    const auto mapping = mappings.find(memory);
+    const std::uint8_t* source = nullptr;
+    if (mapping == mappings.end()) {
+      if (!temporary) temporary.emplace();
+      auto found = temporary->find(memory);
+      if (found == temporary->end()) {
+        const HostDevice* dev = Find(upload.device);
         void* data = nullptr;
         if (dev == nullptr || dev->map_memory == nullptr ||
-            dev->map_memory(dev->device, item.memory, 0, VK_WHOLE_SIZE, 0, &data) != VK_SUCCESS) {
+            dev->map_memory(dev->device, memory, 0, VK_WHOLE_SIZE, 0, &data) != VK_SUCCESS) {
           LogFailure("could not map an unmapped upload source");
           continue;
         }
-        found = temporary.emplace(item.memory, TemporaryMapping{dev, static_cast<std::uint8_t*>(data)}).first;
+        found = temporary->emplace(memory, TemporaryMapping{dev, static_cast<std::uint8_t*>(data)}).first;
       }
-      source = found->second.data + item.memory_offset;
+      source = found->second.data + absolute;
+    } else if (absolute >= mapping->second.offset &&
+               (mapping->second.size == VK_WHOLE_SIZE ||
+                (absolute - mapping->second.offset <= mapping->second.size &&
+                 upload.source_span <= mapping->second.size - (absolute - mapping->second.offset)))) {
+      source = static_cast<std::uint8_t*>(mapping->second.data) + (absolute - mapping->second.offset);
+    } else {
+      LogFailure("upload source lies outside the mapped range");
+      continue;
     }
-    const bool direct = upload.target_cached && upload.scale == 1 && !state_->overrides.enabled();
+    const bool direct = upload.target_cached && upload.scale == 1 && !overrides.enabled();
     const VkDeviceSize decoded = direct ? 0 : upload.decoded;
-    copies.push_back({source, upload.compressed, decoded});
-    copied_uploads.push_back(&upload);
+    copies.push_back({&upload, source, decoded});
+    layers += upload.layers;
     compressed_total += upload.compressed;
     decoded_total += decoded;
   }
+  if (copies.empty()) return;
 
   static thread_local std::vector<std::uint8_t> scratch_source;
   static thread_local std::vector<std::uint8_t> scratch_decoded;
@@ -1444,17 +1456,17 @@ void VulkanEtc2Emulation::PrepareSubmit(const VkCommandBuffer* command_buffers, 
     scratch_decoded.resize(decoded_total);
   }
   std::vector<EtcDecodeJob> jobs;
+  jobs.reserve(layers);
   VkDeviceSize compressed_offset = 0;
   VkDeviceSize decoded_offset = 0;
-  for (std::size_t index = 0; index < copies.size(); ++index) {
-    const Copy& copy = copies[index];
-    const PendingUpload& upload = *copied_uploads[index];
+  for (const Copy& copy : copies) {
+    const PendingUpload& upload = *copy.upload;
     std::uint8_t* source = scratch_source.data() + compressed_offset;
     std::uint8_t* decoded = copy.decoded == 0 ? upload.target : scratch_decoded.data() + decoded_offset;
     const VkDeviceSize compressed_layer = upload.compressed / upload.layers;
     const VkDeviceSize decoded_layer = upload.decoded / upload.layers;
-    if (upload.source_span == copy.compressed) {
-      CopyFromMapped(source, copy.source, copy.compressed);
+    if (upload.source_span == upload.compressed) {
+      CopyFromMapped(source, copy.source, upload.compressed);
     } else {
       const VkDeviceSize block_rows = (static_cast<VkDeviceSize>(upload.height) + 3) / 4;
       const VkDeviceSize packed_row = compressed_layer / block_rows;
@@ -1477,16 +1489,18 @@ void VulkanEtc2Emulation::PrepareSubmit(const VkCommandBuffer* command_buffers, 
       job.destination_bytes = decoded_layer;
       jobs.push_back(job);
     }
-    compressed_offset += copy.compressed;
+    compressed_offset += upload.compressed;
     decoded_offset += copy.decoded;
     if (ShouldLog(&g_decode_logs, 4)) {
       std::fprintf(stderr, "[vulkan] ETC2 upload decoded %ux%u layers=%u\n", upload.width, upload.height,
                    upload.layers);
     }
   }
-  for (const auto& [memory, mapping] : temporary) {
-    if (mapping.dev->unmap_memory != nullptr) {
-      mapping.dev->unmap_memory(mapping.dev->device, memory);
+  if (temporary) {
+    for (const auto& [memory, mapping] : *temporary) {
+      if (mapping.dev->unmap_memory != nullptr) {
+        mapping.dev->unmap_memory(mapping.dev->device, memory);
+      }
     }
   }
   memory_lock.unlock();
@@ -1503,7 +1517,7 @@ void VulkanEtc2Emulation::PrepareSubmit(const VkCommandBuffer* command_buffers, 
     }
   }
   Counters& counters = Stats();
-  counters.decoded_uploads.fetch_add(copied_uploads.size(), std::memory_order_relaxed);
+  counters.decoded_uploads.fetch_add(copies.size(), std::memory_order_relaxed);
   counters.compressed_bytes.fetch_add(compressed_total, std::memory_order_relaxed);
   counters.decoded_bytes.fetch_add(decoded_bytes, std::memory_order_relaxed);
   counters.decode_microseconds.fetch_add(decode_microseconds, std::memory_order_relaxed);
@@ -1514,13 +1528,12 @@ void VulkanEtc2Emulation::PrepareSubmit(const VkCommandBuffer* command_buffers, 
   }
   compressed_offset = 0;
   decoded_offset = 0;
-  for (std::size_t index = 0; index < copied_uploads.size(); ++index) {
-    if (copies[index].decoded != 0) {
-      state_->EmitUpload(*copied_uploads[index], scratch_source.data() + compressed_offset,
-                         scratch_decoded.data() + decoded_offset);
+  for (const Copy& copy : copies) {
+    if (copy.decoded != 0) {
+      EmitUpload(*copy.upload, scratch_source.data() + compressed_offset, scratch_decoded.data() + decoded_offset);
     }
-    compressed_offset += copies[index].compressed;
-    decoded_offset += copies[index].decoded;
+    compressed_offset += copy.upload->compressed;
+    decoded_offset += copy.decoded;
   }
 }
 

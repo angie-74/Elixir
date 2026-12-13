@@ -230,7 +230,7 @@ bool WriteDefaultAppListing(const LinkRegistry& registry, const std::wstring& ic
             SetString(registry.root, prog_id + L"\\shell\\open\\command", nullptr, command) &&
             SetString(registry.root, registry.capabilities, L"ApplicationName", kRegisteredApplicationName) &&
             SetString(registry.root, registry.capabilities, L"ApplicationDescription",
-                      L"Runs the Android and macOS versions of Roblox on Windows.") &&
+                      L"Runs Roblox for Android on Windows.") &&
             SetString(registry.root, registry.capabilities, L"ApplicationIcon", icon);
   for (const wchar_t* scheme : kLinkSchemes) {
     ok = ok && SetString(registry.root, registry.capabilities + L"\\URLAssociations", scheme, kLinkProgId);

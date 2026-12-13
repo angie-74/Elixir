@@ -583,6 +583,17 @@ namespace {
 constexpr std::uint64_t kBlocksPerBand = 8192;
 constexpr unsigned kHelperThreads = kEtcMaximumDecodeThreads - 1;
 
+constexpr std::uint32_t Blocks(std::uint32_t pixels) { return pixels / 4 + (pixels % 4 != 0); }
+
+bool LargeBatch(const EtcDecodeJob* jobs, std::size_t count) {
+  std::uint64_t blocks = 0;
+  for (std::size_t i = 0; i < count; ++i) {
+    blocks += static_cast<std::uint64_t>(Blocks(jobs[i].width)) * Blocks(jobs[i].height);
+    if (blocks >= kEtcParallelMinimumBlocks) return true;
+  }
+  return false;
+}
+
 bool ImageFits(EtcFormat format, const std::uint8_t* source, std::size_t source_bytes, std::uint32_t width,
                std::uint32_t height, const std::uint8_t* destination, std::size_t destination_bytes) {
   if (source == nullptr || destination == nullptr || width == 0 || height == 0) {
@@ -629,7 +640,7 @@ bool DecodeRows(EtcFormat format, const std::uint8_t* source, std::size_t source
 
 bool DecodeEtcImage(EtcFormat format, const std::uint8_t* source, std::size_t source_bytes, std::uint32_t width,
                     std::uint32_t height, std::uint8_t* destination, std::size_t destination_bytes) {
-  return DecodeEtcImageBlockRows(format, source, source_bytes, width, height, 0, (height + 3) / 4, destination,
+  return DecodeEtcImageBlockRows(format, source, source_bytes, width, height, 0, Blocks(height), destination,
                                  destination_bytes);
 }
 
@@ -753,7 +764,13 @@ unsigned DecodeWorkerCount() {
 }
 
 void DecodeEtcJobs(EtcDecodeJob* jobs, std::size_t count, unsigned worker_count) {
-  if (jobs == nullptr) {
+  if (jobs == nullptr || count == 0) return;
+  if (worker_count <= 1 || !LargeBatch(jobs, count)) {
+    for (std::size_t index = 0; index < count; ++index) {
+      EtcDecodeJob& job = jobs[index];
+      job.ok = DecodeEtcImage(job.format, job.source, job.source_bytes, job.width, job.height,
+                              job.destination, job.destination_bytes);
+    }
     return;
   }
   DecodeBandQueue queue;
@@ -766,8 +783,8 @@ void DecodeEtcJobs(EtcDecodeJob* jobs, std::size_t count, unsigned worker_count)
     if (!job.ok) {
       continue;
     }
-    const auto blocks_wide = static_cast<std::uint32_t>((static_cast<std::uint64_t>(job.width) + 3) / 4);
-    const auto blocks_high = static_cast<std::uint32_t>((static_cast<std::uint64_t>(job.height) + 3) / 4);
+    const auto blocks_wide = Blocks(job.width);
+    const auto blocks_high = Blocks(job.height);
     const auto rows_per_band =
         static_cast<std::uint32_t>(std::max<std::uint64_t>(1, kBlocksPerBand / blocks_wide));
     for (std::uint32_t row = 0; row < blocks_high; row += rows_per_band) {

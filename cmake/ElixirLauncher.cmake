@@ -27,8 +27,6 @@ add_library(elixir_launcher_core STATIC
   ${ELIXIR_LAUNCHER_DIR}/core/instances.cc
   ${ELIXIR_LAUNCHER_DIR}/core/json.cc
   ${ELIXIR_LAUNCHER_DIR}/core/link_request.cc
-  ${ELIXIR_LAUNCHER_DIR}/core/mac_client.cc
-  ${ELIXIR_LAUNCHER_DIR}/core/mac_versions.cc
   ${ELIXIR_LAUNCHER_DIR}/core/paths.cc
   ${ELIXIR_LAUNCHER_DIR}/core/mods.cc
   ${ELIXIR_LAUNCHER_DIR}/core/notices.cc
@@ -67,30 +65,6 @@ endif()
 target_compile_definitions(elixir_launcher_core PRIVATE
   ELIXIR_DISCORD_APPLICATION_ID="${ELIXIR_DISCORD_APPLICATION_ID}")
 
-set(ELIXIR_MAC_ENGINE_URL "" CACHE STRING
-  "Where the engine that runs Roblox's macOS client is downloaded from (empty: no macOS choice)")
-set(ELIXIR_MAC_ENGINE_SHA256 "" CACHE STRING "SHA-256 of that download")
-set(ELIXIR_MAC_ENGINE_SIZE "0" CACHE STRING "Size of that download in bytes")
-if(ELIXIR_WITH_MAC AND ELIXIR_MAC_ENGINE_URL STREQUAL "")
-  set(ELIXIR_MAC_ENGINE_URL "https://github.com/angie-74/Elixir/releases/download/v0.1.40/elixir-mac-engine.zip")
-  set(ELIXIR_MAC_ENGINE_SHA256 "8a03ab2d64b96599e66e4624dcd3800886d22526733f7a7f5f8e3100872e516a")
-  set(ELIXIR_MAC_ENGINE_SIZE "15651972")
-endif()
-if(NOT ELIXIR_MAC_ENGINE_URL STREQUAL "")
-  if(NOT ELIXIR_MAC_ENGINE_URL MATCHES "^https://github[.]com/[A-Za-z0-9._/-]+$" OR
-     NOT ELIXIR_MAC_ENGINE_SHA256 MATCHES "^[0-9a-f]+$" OR NOT ELIXIR_MAC_ENGINE_SIZE MATCHES "^[1-9][0-9]*$")
-    message(FATAL_ERROR "ELIXIR_MAC_ENGINE_URL, _SHA256 and _SIZE must name a GitHub download, its digest and its size")
-  endif()
-  string(LENGTH "${ELIXIR_MAC_ENGINE_SHA256}" _elixir_mac_engine_digest_length)
-  if(NOT _elixir_mac_engine_digest_length EQUAL 64)
-    message(FATAL_ERROR "ELIXIR_MAC_ENGINE_SHA256 must be 64 hexadecimal digits")
-  endif()
-  target_compile_definitions(elixir_launcher_core PRIVATE
-    ELIXIR_MAC_ENGINE_URL="${ELIXIR_MAC_ENGINE_URL}"
-    ELIXIR_MAC_ENGINE_SHA256="${ELIXIR_MAC_ENGINE_SHA256}"
-    ELIXIR_MAC_ENGINE_SIZE=${ELIXIR_MAC_ENGINE_SIZE}ull)
-endif()
-
 if(TARGET elixir_apk_download)
   target_link_libraries(elixir_launcher_core PUBLIC elixir_apk_download)
   target_compile_definitions(elixir_launcher_core PRIVATE ELIXIR_WITH_ROBLOX_DOWNLOAD=1)
@@ -109,13 +83,18 @@ endif()
 
 if(EXISTS "${ELIXIR_LAUNCHER_DIR}/ui/app.cc")
   add_library(elixir_launcher_ui STATIC
+    ${ELIXIR_LAUNCHER_DIR}/home.cc
+    ${ELIXIR_LAUNCHER_DIR}/desktop_flags.cc
+    ${ELIXIR_LAUNCHER_DIR}/desktop_global.cc
+    ${ELIXIR_LAUNCHER_DIR}/desktop_about.cc
+    ${ELIXIR_LAUNCHER_DIR}/desktop_install.cc
+    ${ELIXIR_LAUNCHER_DIR}/desktop_shortcuts.cc
     ${ELIXIR_LAUNCHER_DIR}/ui/accessibility.cc
     ${ELIXIR_LAUNCHER_DIR}/ui/account_list.cc
     ${ELIXIR_LAUNCHER_DIR}/ui/account_picker.cc
     ${ELIXIR_LAUNCHER_DIR}/ui/app.cc
     ${ELIXIR_LAUNCHER_DIR}/ui/app_extras.cc
     ${ELIXIR_LAUNCHER_DIR}/ui/app_links.cc
-    ${ELIXIR_LAUNCHER_DIR}/ui/app_mac.cc
     ${ELIXIR_LAUNCHER_DIR}/ui/app_roblox.cc
     ${ELIXIR_LAUNCHER_DIR}/ui/installer_pages.cc
     ${ELIXIR_LAUNCHER_DIR}/ui/launch_menu.cc
@@ -147,6 +126,7 @@ if(EXISTS "${ELIXIR_LAUNCHER_DIR}/ui/app.cc")
     VERBATIM)
   add_custom_target(elixir_launcher_artwork DEPENDS "${_elixir_download_package_png}")
 
+  include("${ELIXIR_LAUNCHER_ROOT}/cmake/ElixirDesktop.cmake")
   enable_language(RC)
   file(TO_NATIVE_PATH "${ELIXIR_ICON_ICO}" _elixir_rc_icon)
   file(TO_NATIVE_PATH "${ELIXIR_BRANDING_DIR}/elixir-logo-886x320.png" _elixir_rc_logo)
@@ -157,6 +137,7 @@ if(EXISTS "${ELIXIR_LAUNCHER_DIR}/ui/app.cc")
   set(ELIXIR_RC_BUNDLE "")
   set(_elixir_rc_bundle_files "")
   set(_elixir_bundle_entries
+    "140|${_desktop_exe}"
     "130|${ELIXIR_LAUNCHER_ROOT}/config/roblox_signing_certificates.json"
     "131|${ELIXIR_LAUNCHER_ROOT}/config/roblox_compatibility.json"
     "132|${ELIXIR_LAUNCHER_ROOT}/config/roblox_download_sources.json")
@@ -199,12 +180,14 @@ if(EXISTS "${ELIXIR_LAUNCHER_DIR}/ui/app.cc")
 
   add_executable(elixir_launcher WIN32
     ${ELIXIR_LAUNCHER_DIR}/main.cc
+    ${ELIXIR_LAUNCHER_DIR}/desktop.cc
     "${ELIXIR_LAUNCHER_RC}"
     ${ELIXIR_LAUNCHER_DIR}/Elixir.manifest)
   elixir_target(elixir_launcher)
   set_target_properties(elixir_launcher PROPERTIES OUTPUT_NAME Elixir)
   target_include_directories(elixir_launcher PRIVATE "${ELIXIR_LAUNCHER_ROOT}/src")
   target_link_libraries(elixir_launcher PRIVATE elixir_launcher_ui elixir_runtime_host elixir_apk_tool_lib shell32)
+  add_dependencies(elixir_launcher elixir_desktop)
   target_link_options(elixir_launcher PRIVATE /STACK:16777216)
   add_dependencies(elixir_launcher elixir_branding elixir_launcher_artwork)
 endif()
@@ -222,8 +205,6 @@ if(BUILD_TESTING)
     ${_elixir_launcher_tests}/roblox_links_test.cc
     ${_elixir_launcher_tests}/instance_test.cc
     ${_elixir_launcher_tests}/link_request_test.cc
-    ${_elixir_launcher_tests}/mac_client_test.cc
-    ${_elixir_launcher_tests}/mac_versions_test.cc
     ${_elixir_launcher_tests}/instances_test.cc
     ${_elixir_launcher_tests}/shared_settings_test.cc
     ${_elixir_launcher_tests}/i18n_test.cc
@@ -257,6 +238,10 @@ if(BUILD_TESTING)
     set(ELIXIR_GTEST_RESOURCE_LOCK elixir_launcher_windows)
     elixir_gtest(elixir_launcher_ui_test
       ${_elixir_launcher_tests}/ui_smoke_test.cc
+      ${_elixir_launcher_tests}/desktop_flags_test.cc
+      ${_elixir_launcher_tests}/desktop_global_test.cc
+      ${_elixir_launcher_tests}/desktop_about_test.cc
+      ${_elixir_launcher_tests}/desktop_install_test.cc
       ${_elixir_launcher_tests}/launch_menu_test.cc
       ${_elixir_launcher_tests}/motion_test.cc
       ${_elixir_launcher_tests}/lucide_test.cc

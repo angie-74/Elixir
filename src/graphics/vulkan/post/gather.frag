@@ -46,7 +46,9 @@ void main() {
     vec3 now = (a + b + c + d) * 0.25;
     vec3 then = texelFetch(before, ivec2(gl_FragCoord.xy), 0).rgb;
     vec3 apart = abs(now - then);
-    float moved = clamp((max(apart.r, max(apart.g, apart.b)) - push.more.y) * push.more.z, 0.0, 1.0);
-    trail = vec4(mix(now, then, push.more.x), moved * push.more.w);
+    float gap = max(apart.r, max(apart.g, apart.b));
+    float trust = 1.0 - smoothstep(0.35, 0.70, gap);
+    float moved = clamp((gap - push.more.y) * push.more.z, 0.0, 1.0);
+    trail = vec4(mix(now, then, push.more.x * trust), moved * trust * push.more.w);
 #endif
 }

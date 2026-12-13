@@ -8,12 +8,12 @@
 #include <zlib.h>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cstdio>
 #include <cstring>
 #include <memory>
 #include <mutex>
-#include <set>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -123,31 +123,48 @@ class ZipIndex {
 
   const std::uint8_t* Data(const ZipEntry& entry) const { return file_->data() + entry.data_offset; }
 
-  bool Extract(const ZipEntry& entry, std::vector<std::uint8_t>* out) const {
-    out->resize(entry.uncompressed_size);
-    if (entry.method == 0) {
-      std::memcpy(out->data(), Data(entry), entry.uncompressed_size);
-    } else {
-      z_stream stream{};
-      if (inflateInit2(&stream, -MAX_WBITS) != Z_OK) return false;
-      stream.next_in = const_cast<Bytef*>(Data(entry));
-      stream.avail_in = entry.compressed_size;
-      stream.next_out = out->data();
-      stream.avail_out = entry.uncompressed_size;
-      const int status = inflate(&stream, Z_FINISH);
-      const bool complete = status == Z_STREAM_END && stream.total_out == entry.uncompressed_size;
-      inflateEnd(&stream);
-      if (!complete) return false;
+  std::shared_ptr<const std::vector<std::uint8_t>> Inflate(const ZipEntry& entry) {
+    const bool cacheable = entry.uncompressed_size <= 256 * 1024;
+    auto& slot = inflated_[entry.crc32 % inflated_.size()];
+    if (cacheable) {
+      std::lock_guard<std::mutex> lock(inflate_mutex_);
+      if (slot.entry == &entry) return slot.bytes;
     }
-    return crc32(0L, out->data(), static_cast<uInt>(out->size())) == entry.crc32;
+    auto out = std::make_shared<std::vector<std::uint8_t>>(entry.uncompressed_size);
+    z_stream stream{};
+    if (inflateInit2(&stream, -MAX_WBITS) != Z_OK) return nullptr;
+    std::uint8_t empty = 0;
+    stream.next_in = const_cast<Bytef*>(Data(entry));
+    stream.avail_in = entry.compressed_size;
+    stream.next_out = out->empty() ? &empty : out->data();
+    stream.avail_out = out->empty() ? 1 : entry.uncompressed_size;
+    const int status = inflate(&stream, Z_FINISH);
+    const bool complete = status == Z_STREAM_END && stream.total_out == entry.uncompressed_size;
+    inflateEnd(&stream);
+    if (!complete || crc32(0L, out->data(), static_cast<uInt>(out->size())) != entry.crc32) return nullptr;
+    if (cacheable) {
+      std::lock_guard<std::mutex> lock(inflate_mutex_);
+      if (slot.entry == &entry) return slot.bytes;
+      slot = {&entry, out};
+    }
+    return out;
   }
 
-  void ListFiles(const std::string& prefix, std::set<std::string>* names) const {
-    for (const auto& [name, entry] : entries_) {
-      if (!entry.usable || name.size() <= prefix.size() || name.compare(0, prefix.size(), prefix) != 0) continue;
-      const std::string_view rest(name.data() + prefix.size(), name.size() - prefix.size());
-      if (rest.find('/') == std::string_view::npos) names->insert(std::string(rest));
-    }
+  void ListFiles(std::string_view prefix, std::vector<std::string>* names) {
+    std::call_once(directory_once_, [this] {
+      decltype(directories_) directories;
+      for (const auto& [name, entry] : entries_) {
+        const std::string_view path(name);
+        if (!entry.usable || path.substr(0, 7) != "assets/" || path.back() == '/') continue;
+        const auto start = path.rfind('/') + 1;
+        directories[path.substr(0, start)].push_back(path.substr(start));
+      }
+      directories_ = std::move(directories);
+    });
+    const auto it = directories_.find(prefix);
+    if (it == directories_.end()) return;
+    names->reserve(names->size() + it->second.size());
+    for (const auto name : it->second) names->emplace_back(name);
   }
 
   const std::wstring& path() const { return path_; }
@@ -258,6 +275,14 @@ class ZipIndex {
   std::wstring path_;
   std::shared_ptr<MappedFile> file_;
   std::unordered_map<std::string, ZipEntry> entries_;
+  std::once_flag directory_once_;
+  std::unordered_map<std::string_view, std::vector<std::string_view>> directories_;
+  struct Inflated {
+    const ZipEntry* entry = nullptr;
+    std::shared_ptr<const std::vector<std::uint8_t>> bytes;
+  };
+  std::mutex inflate_mutex_;
+  std::array<Inflated, 32> inflated_;
 };
 
 struct Sources {
@@ -309,14 +334,14 @@ std::string_view StripAndroidAssetPrefix(std::string_view path) {
 }
 
 std::vector<std::string> Candidates(std::string_view requested) {
-  const std::string full(requested);
-  const std::string stripped(StripAndroidAssetPrefix(requested));
-  std::vector<std::string> candidates = {full, stripped, "ExtraContent/" + full, "ExtraContent/" + stripped};
-  std::vector<std::string> unique;
-  for (std::string& candidate : candidates) {
-    if (std::find(unique.begin(), unique.end(), candidate) == unique.end()) unique.push_back(std::move(candidate));
-  }
-  return unique;
+  const std::string_view stripped = StripAndroidAssetPrefix(requested);
+  std::vector<std::string> candidates;
+  candidates.reserve(stripped == requested ? 2 : 4);
+  candidates.emplace_back(requested);
+  if (stripped != requested) candidates.emplace_back(stripped);
+  candidates.push_back("ExtraContent/" + candidates[0]);
+  if (stripped != requested) candidates.push_back("ExtraContent/" + candidates[1]);
+  return candidates;
 }
 
 bool RegularFileExists(const std::wstring& path) {
@@ -349,7 +374,7 @@ struct AAsset {
   std::uint64_t length = 0;
   std::uint64_t position = 0;
   const std::uint8_t* data = nullptr;
-  std::vector<std::uint8_t> owned;
+  std::shared_ptr<const std::vector<std::uint8_t>> owned;
   bool loaded = false;
   bool transcoded = false;
   bool compressed = false;
@@ -373,13 +398,13 @@ bool EnsureLoaded(AAsset* asset) {
     if (asset->entry->method == 0) {
       asset->data = asset->archive->Data(*asset->entry);
     } else {
-      if (!asset->archive->Extract(*asset->entry, &asset->owned)) {
+      asset->owned = asset->archive->Inflate(*asset->entry);
+      if (!asset->owned) {
         g_archive_asset_read_failures.fetch_add(1, std::memory_order_relaxed);
         Log(kLogError, "asset %s: corrupt deflate stream or CRC mismatch", asset->logical_path.c_str());
-        std::vector<std::uint8_t>().swap(asset->owned);
         return false;
       }
-      asset->data = asset->owned.data();
+      asset->data = asset->owned->data();
     }
   } else {
     asset->data = asset->file->data();
@@ -390,11 +415,12 @@ bool EnsureLoaded(AAsset* asset) {
 
 bool Transcode(AAsset* asset) {
   if (!EnsureLoaded(asset)) return false;
+  if (asset->length == 0) return true;
   std::vector<unsigned char> bytes(asset->data, asset->data + asset->length);
   if (!libc_shim::TranscodeEtc1SkyTextureForVulkan(asset->logical_path.c_str(), &bytes)) return true;
-  asset->owned.assign(bytes.begin(), bytes.end());
-  asset->data = asset->owned.data();
-  asset->length = asset->owned.size();
+  asset->owned = std::make_shared<const std::vector<std::uint8_t>>(std::move(bytes));
+  asset->data = asset->owned->data();
+  asset->length = asset->owned->size();
   asset->transcoded = true;
   return true;
 }
@@ -496,7 +522,8 @@ AAssetDir* OpenDirectory(const char* directory_name) {
   while (!requested.empty() && requested.back() == '/') requested.remove_suffix(1);
   if (!requested.empty() && HasUnsafePathSegment(requested)) return nullptr;
   const std::shared_ptr<const Sources> sources = CurrentSources();
-  std::set<std::string> names;
+  auto dir = std::make_unique<AAssetDir>();
+  auto& names = dir->names;
   for (const std::string& directory : sources->directories) {
     const std::wstring pattern =
         Widen(directory + "/" + std::string(requested) + (requested.empty() ? "*" : "/*"));
@@ -509,15 +536,15 @@ AAssetDir* OpenDirectory(const char* directory_name) {
       if (length <= 1) continue;
       std::string name(static_cast<std::size_t>(length - 1), '\0');
       WideCharToMultiByte(CP_UTF8, 0, data.cFileName, -1, name.data(), length, nullptr, nullptr);
-      names.insert(std::move(name));
+      names.push_back(std::move(name));
     } while (FindNextFileW(find, &data));
     FindClose(find);
   }
   const std::string prefix = requested.empty() ? "assets/" : "assets/" + std::string(requested) + "/";
   for (const std::shared_ptr<ZipIndex>& archive : sources->archives) archive->ListFiles(prefix, &names);
-  auto* dir = new AAssetDir();
-  dir->names.assign(names.begin(), names.end());
-  return dir;
+  std::sort(names.begin(), names.end());
+  names.erase(std::unique(names.begin(), names.end()), names.end());
+  return dir.release();
 }
 
 }

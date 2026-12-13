@@ -526,7 +526,13 @@ void App::SwitchToInstalledVersion(const InstalledApp& next, SwitchDone done) {
       config_.roblox.previous_snapshot = WideToUtf8(snapshot->path);
     }
     config_.installed = next;
-    SaveConfig();
+    if (options_.home && next.package == kRobloxPackage) {
+      const auto newer = [&](const RobloxRelease& release) { return release.version_code > next.version_code; };
+      const auto& listed = roblox_list_.list.releases;
+      if (current.version_code > next.version_code || std::any_of(listed.begin(), listed.end(), newer))
+        config_.roblox.auto_update = false;
+    }
+    SaveConfigNow();
     if (!save_error_.empty()) {
       config_.installed = current;
       config_.roblox = before;
@@ -634,7 +640,8 @@ void App::RollBackRoblox() {
       config_.roblox.previous = current;
       config_.roblox.previous_snapshot = WideToUtf8(replaced.path);
       config_.installed = previous;
-      SaveConfig();
+      if (previous.version_code < current.version_code) config_.roblox.auto_update = false;
+      SaveConfigNow();
       if (!save_error_.empty()) {
         config_.installed = current;
         config_.roblox = saved;
@@ -663,11 +670,6 @@ bool App::OnRobloxOverlayAction(const std::wstring& id) {
   if (id == L"overlay.rollback") {
     CloseOverlay();
     RollBackRoblox();
-    return true;
-  }
-  if (id == L"overlay.mac.rollback") {
-    CloseOverlay();
-    RollBackMac();
     return true;
   }
   if (id == L"fflags.guard.save") {

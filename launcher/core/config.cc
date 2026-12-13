@@ -216,27 +216,12 @@ Json ConfigToJson(const LauncherConfig& config) {
 
   if (config.installed.present()) app_json(root.Set("installed", Json::MakeObject()), config.installed);
 
-  root.Set("platform", PlatformOrDefault(config.platform));
-  const auto mac_json = [&root](const char* name, const MacInstalled& installed) {
-    Json& mac = root.Set(name, Json::MakeObject());
-    mac.Set("version", installed.version);
-    mac.Set("upload", installed.upload);
-    mac.Set("install_dir", installed.install_dir);
-    mac.Set("engine", installed.engine);
-    mac.Set("installed_at", installed.installed_at);
-  };
-  if (config.mac.present()) mac_json("mac", config.mac);
-  if (config.mac.present() && config.mac_previous.present()) mac_json("mac_previous", config.mac_previous);
-  if (config.mac.present() && !config.mac_skipped.empty()) root.Set("mac_skipped", config.mac_skipped);
+  root.Set("platform", kPlatformAndroid);
 
   Json& ui = root.Set("ui", Json::MakeObject());
   ui.Set("last_page", config.last_page);
   ui.Set("language", LanguageOrAutomatic(config.language));
   return root;
-}
-
-std::string PlatformOrDefault(std::string_view platform) {
-  return platform == kPlatformMac ? std::string(kPlatformMac) : std::string(kPlatformAndroid);
 }
 
 std::string LanguageOrAutomatic(std::string_view language) {
@@ -408,29 +393,6 @@ LauncherConfig ConfigFromJson(const Json& json, std::vector<std::string>* warnin
     if (!app.package.empty()) config.installed = app;
   }
 
-  if (const Json* platform = json.Find("platform"); platform != nullptr) {
-    const std::string named = platform->is_string() ? platform->AsString() : std::string();
-    config.platform = PlatformOrDefault(named);
-    if (named != config.platform) reader.Warn("platform is not android or mac; using android");
-  }
-  const auto read_mac = [&reader](const char* name, MacInstalled* out) {
-    const Json* mac = reader.Section(name);
-    if (mac == nullptr) return;
-    MacInstalled installed;
-    reader.String(mac, name, "version", &installed.version);
-    reader.String(mac, name, "upload", &installed.upload);
-    reader.String(mac, name, "install_dir", &installed.install_dir);
-    reader.String(mac, name, "engine", &installed.engine);
-    reader.String(mac, name, "installed_at", &installed.installed_at);
-    if (installed.present()) *out = installed;
-  };
-  read_mac("mac", &config.mac);
-  if (config.mac.present()) {
-    read_mac("mac_previous", &config.mac_previous);
-    if (const Json* skipped = json.Find("mac_skipped"); skipped != nullptr && skipped->is_string()) {
-      config.mac_skipped = skipped->AsString();
-    }
-  }
 
   if (const Json* ui = reader.Section("ui")) {
     reader.String(ui, "ui", "last_page", &config.last_page);

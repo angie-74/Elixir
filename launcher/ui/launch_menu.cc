@@ -7,8 +7,8 @@
 #include <algorithm>
 #include <utility>
 
-#include "resource.h"
 #include "ui/lucide.h"
+#include "ui/theme.h"
 #include "ui/ui.h"
 #include "core/i18n.h"
 
@@ -25,9 +25,9 @@ constexpr int kRowStep = 56;
 constexpr int kRowsHeight = kRowStep * 2 + kRowHeight;
 constexpr int kStackThreshold = 370;
 constexpr DWORD kWindowStyle = WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_CLIPCHILDREN;
-constexpr DWORD kExStyle = WS_EX_APPWINDOW;
-constexpr COLORREF kSurface = RGB(32, 32, 32);
-constexpr COLORREF kForeground = RGB(242, 242, 242);
+constexpr DWORD kExStyle = WS_EX_APPWINDOW | WS_EX_DLGMODALFRAME;
+constexpr COLORREF kSurface = theme::kWindowRgb;
+constexpr COLORREF kForeground = theme::kTextRgb;
 
 #pragma pack(push, 2)
 struct EmptyDialog {
@@ -52,24 +52,12 @@ void SetFont(HFONT& font, int dips, int weight, UINT dpi, const wchar_t* family)
   }
 }
 
-void SetIcon(HICON& icon, int pixels) {
-  HICON replacement = static_cast<HICON>(LoadImageW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(IDI_ELIXIR),
-                                                     IMAGE_ICON, pixels, pixels, LR_DEFAULTCOLOR));
-  if (replacement != nullptr) {
-    if (icon != nullptr) DestroyIcon(icon);
-    icon = replacement;
-  }
-}
-
 }
 
 LaunchMenu::~LaunchMenu() {
   if (hwnd_ != nullptr) DestroyWindow(hwnd_);
   for (auto font : {title_font_, version_font_, button_font_}) {
     if (font != nullptr) DeleteObject(font);
-  }
-  for (auto icon : {brand_icon_, small_icon_, large_icon_}) {
-    if (icon != nullptr) DestroyIcon(icon);
   }
   if (background_ != nullptr) DeleteObject(background_);
 }
@@ -224,6 +212,8 @@ void LaunchMenu::SetAppearance() {
   if (FAILED(DwmSetWindowAttribute(hwnd_, 20 , &dark, sizeof(dark)))) {
     DwmSetWindowAttribute(hwnd_, 19, &dark, sizeof(dark));
   }
+  const COLORREF caption = high_contrast_ ? 0xFFFFFFFFu : kSurface;
+  DwmSetWindowAttribute(hwnd_, 35, &caption, sizeof(caption));
 }
 
 void LaunchMenu::SetDpi(UINT dpi) {
@@ -236,11 +226,6 @@ void LaunchMenu::SetDpi(UINT dpi) {
   for (int id : {kLaunchMenuPlayId, kLaunchMenuActivityId, kLaunchMenuConfigureId}) {
     SendDlgItemMessageW(hwnd_, id, WM_SETFONT, reinterpret_cast<WPARAM>(button_font_), TRUE);
   }
-  SetIcon(brand_icon_, Px(60, dpi_));
-  SetIcon(small_icon_, GetSystemMetricsForDpi(SM_CXSMICON, dpi_));
-  SetIcon(large_icon_, GetSystemMetricsForDpi(SM_CXICON, dpi_));
-  SendMessageW(hwnd_, WM_SETICON, ICON_SMALL, reinterpret_cast<LPARAM>(small_icon_));
-  SendMessageW(hwnd_, WM_SETICON, ICON_BIG, reinterpret_cast<LPARAM>(large_icon_));
 }
 
 void LaunchMenu::Layout() {
@@ -249,17 +234,16 @@ void LaunchMenu::Layout() {
   const int width = MulDiv(client.right, 96, dpi_);
   const int height = MulDiv(client.bottom, 96, dpi_);
   const bool stacked = width < kStackThreshold;
-  const int group_width = 161;
-  const int brand_left = stacked ? (width - group_width) / 2 : (width * 44 / 100 - group_width) / 2;
-  const int brand_top = stacked ? 10 : (height - 60) / 2;
+  const int left = stacked ? 16 : width * 36 / 100;
+  const int title_x = stacked ? 16 : 28;
+  const int title_y = stacked ? 10 : (height - 54) / 2;
+  const int title_width = (stacked ? width : left) - title_x - 12;
   const auto px = [this](int d) { return Px(d, dpi_); };
-  brand_bounds_ = {px(brand_left), px(brand_top), px(brand_left + 60), px(brand_top + 60)};
   const auto move = [&](int id, int x, int y, int w, int h) {
     SetWindowPos(GetDlgItem(hwnd_, id), nullptr, px(x), px(y), px(w), px(h), SWP_NOZORDER | SWP_NOACTIVATE);
   };
-  move(kTitleId, brand_left + 72, brand_top + 5, 92, 33);
-  move(kVersionId, brand_left + 73, brand_top + 39, 106, 20);
-  const int left = stacked ? 16 : width * 44 / 100;
+  move(kTitleId, title_x, title_y, title_width, 33);
+  move(kVersionId, title_x, title_y + 34, title_width, 20);
   const int row_top = stacked ? 82 : (height - kRowsHeight) / 2;
   const int row_width = std::max(0, width - left - 16);
   move(kLaunchMenuPlayId, left, row_top, row_width, kRowHeight);
@@ -272,9 +256,6 @@ void LaunchMenu::DrawBackground(HDC dc) const {
   RECT client{};
   GetClientRect(hwnd_, &client);
   FillRect(dc, &client, high_contrast_ ? GetSysColorBrush(COLOR_WINDOW) : background_);
-  if (brand_icon_) DrawIconEx(dc, brand_bounds_.left, brand_bounds_.top, brand_icon_,
-                              brand_bounds_.right - brand_bounds_.left, brand_bounds_.bottom - brand_bounds_.top,
-                              0, nullptr, DI_NORMAL);
 }
 
 bool LaunchMenu::PrepareIcons() {
@@ -284,11 +265,7 @@ bool LaunchMenu::PrepareIcons() {
       return lucide::BuildGeometry(icon_factory_.Get(), lucide::IconFor(glyph).svg, result);
     };
     if (!build(glyph::kChevronRight, chevron_.GetAddressOf())) return false;
-    const auto style = D2D1::StrokeStyleProperties(D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND,
-                                                   D2D1_LINE_JOIN_ROUND);
-    icon_factory_->CreateStrokeStyle(style, nullptr, 0, icon_stroke_.GetAddressOf());
   }
-  if (!icon_stroke_) return false;
   if (!icon_target_) {
     const auto properties = D2D1::RenderTargetProperties(
         D2D1_RENDER_TARGET_TYPE_DEFAULT, D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_IGNORE),
@@ -311,7 +288,7 @@ void LaunchMenu::DrawIconGeometry(HDC dc, ID2D1Geometry* geometry, int left, int
   const float scale = static_cast<float>(size) / 24.0f;
   icon_target_->SetTransform(D2D1::Matrix3x2F::Scale(scale, scale));
   icon_brush_->SetColor(D2DColor(foreground));
-  icon_target_->DrawGeometry(geometry, icon_brush_.Get(), 2.0f, icon_stroke_.Get());
+  icon_target_->FillGeometry(geometry, icon_brush_.Get());
   if (FAILED(icon_target_->EndDraw())) {
     icon_brush_.Reset();
     icon_target_.Reset();
@@ -326,8 +303,11 @@ void LaunchMenu::DrawAction(const NMCUSTOMDRAW& draw) {
   const bool hot = (draw.uItemState & CDIS_HOT) != 0;
   SelectObject(draw.hdc, GetStockObject(DC_PEN));
   SelectObject(draw.hdc, GetStockObject(DC_BRUSH));
+  const bool play = draw.hdr.idFrom == kLaunchMenuPlayId;
+  const auto color = play ? (pressed ? theme::kPlayPressed : hot ? theme::kPlayHover : theme::kPlayFill)
+                          : (pressed ? theme::kButtonPressed : hot ? theme::kButtonHover : theme::kButton);
+  const COLORREF fill = RGB(color.r * 255 + 0.5f, color.g * 255 + 0.5f, color.b * 255 + 0.5f);
   SetDCPenColor(draw.hdc, RGB(64, 64, 64));
-  const COLORREF fill = pressed ? RGB(41, 41, 41) : hot ? RGB(54, 54, 54) : RGB(45, 45, 45);
   SetDCBrushColor(draw.hdc, fill);
   RoundRect(draw.hdc, rect.left, rect.top, rect.right, rect.bottom, Px(10, dpi_), Px(10, dpi_));
   SetBkMode(draw.hdc, TRANSPARENT);
@@ -344,7 +324,8 @@ void LaunchMenu::DrawAction(const NMCUSTOMDRAW& draw) {
   const int arrow_left = text.right - arrow_size;
   if (GetTextExtentPoint32W(draw.hdc, label, lstrlenW(label), &label_size) &&
       text.left + label_size.cx + Px(12, dpi_) <= arrow_left) {
-    DrawIconGeometry(draw.hdc, chevron_.Get(), arrow_left, center_y, arrow_size, RGB(184, 184, 184), fill);
+    DrawIconGeometry(draw.hdc, chevron_.Get(), arrow_left, center_y, arrow_size,
+                     RGB(184, 184, 184), fill);
     text.right = arrow_left - Px(8, dpi_);
   }
   const UINT reading = CurrentLanguageIsRightToLeft() ? DT_RTLREADING : 0;

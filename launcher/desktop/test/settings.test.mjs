@@ -1,0 +1,258 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { launch } from './helper.mjs'
+
+const button = (root, name) => root.getByRole('button', { name, exact: true })
+const check = (page, name) => page.getByRole('checkbox', { name, exact: true })
+const combo = (page, name) => page.getByRole('combobox', { name, exact: true })
+const option = (page, name) => page.getByRole('option', { name, exact: true })
+const dialog = (page, action) => button(page.getByRole('dialog'), action).click()
+const section = (page, name) => button(page.getByRole('navigation', { name: 'Settings sections' }), name).click()
+const calls = (page, action) => page.evaluate(key => window.requests.filter(r => r.action === key), action)
+const sent = (page, action) => page.waitForFunction(key => window.requests.some(r => r.action === key), action)
+
+async function settings(t, replies = {}) {
+  const config = {
+    graphics: { gpu_id: '', gpu_name: '', resolution_scale: 1, stretch: 0 },
+    audio: { input_device_id: '', input_device_name: '', output_device_id: '', output_device_name: '' },
+    windows: { background_fps: 15, background_fps_on: false, background_mute: false, memory_limit_mb: 2048, memory_limit_on: false },
+    performance: { high_priority: false, disable_power_throttling: false, timer_resolution_1ms: false, mmcss: true },
+    mods: { enabled: true, sky: '', sky_light: false, reflect: 'ground', shaders: { bloom: { on: false, strength: 40 } } },
+    integrations: { activity_history: true, server_location: false, discord_rich_presence: false,
+      discord_show_game: false, discord_join_button: false, discord_allow_game_presence: false },
+    updates: { auto_update: true },
+    roblox: { auto_update: true },
+  }
+  const page = await launch(t, {
+    width: 960, height: 650, state: { config, cards: [{ id: 'card-1', name: 'Graphics adapter' }] },
+    replies: {
+      'global-read': { quality: 0, fps: -1, sensitivity: 1, textSize: 1, transparency: 0, readOnly: false },
+      devices: { inputs: [{ id: 'input-2', name: 'Headset' }], outputs: [] },
+      ...replies,
+    },
+  })
+  await button(page, 'Settings').click()
+  await page.getByLabel('Graphics quality').waitFor()
+  return page
+}
+
+test('settings preserve edits across sections, unlock first and save only changed fields', async t => {
+  const page = await settings(t, {
+    'global-read': { quality: 0, fps: -1, sensitivity: 1, textSize: 1, transparency: 0, readOnly: true },
+    'global-save': req => ({ [req.field]: req.value, readOnly: false }),
+  })
+  assert.ok(await page.getByLabel('Graphics quality').isDisabled())
+  await section(page, 'Display')
+  await check(page, 'Read-only').click()
+  await section(page, 'Graphics')
+  await page.getByLabel('Graphics quality').press('End')
+  await page.getByLabel('Frame rate cap in FPS').fill('165')
+  await combo(page, 'Graphics card').click()
+  await option(page, 'Graphics adapter').click()
+  await section(page, 'Effects')
+  await check(page, 'Bloom').click()
+  await page.getByLabel('Bloom strength').press('End')
+  await section(page, 'Audio devices')
+  await combo(page, 'Microphone').press('Space')
+  await page.keyboard.press('ArrowDown')
+  await page.keyboard.press('Enter')
+  await section(page, 'Performance')
+  await check(page, 'High process priority').click()
+  await button(page, 'Home').click()
+  await dialog(page, 'Cancel')
+  assert.equal((await calls(page, 'save')).length, 0)
+  await page.keyboard.press('Control+s')
+  await sent(page, 'save')
+  assert.deepEqual((await calls(page, 'global-save')).map(r => [r.field, r.value]),
+    [['readOnly', false], ['quality', 10], ['fps', '165']])
+  assert.deepEqual((await calls(page, 'save'))[0].patch, {
+    graphics: { gpu_id: 'card-1', gpu_name: 'Graphics adapter' },
+    mods: { shaders: { bloom: { on: true, strength: 100 } } },
+    audio: { input_device_id: 'input-2', input_device_name: 'Headset' },
+    performance: { high_priority: true },
+  })
+  await button(page, 'Save changes').waitFor({ state: 'hidden' })
+})
+
+test('checkmarks draw and erase for keyboard and installation actions, then respect Interface animations', async t => {
+  const page = await settings(t, {
+    'install-read': (_, state) => ({ versionsLoading: true, launcherStage: 'current', autoUpdate: state.config.roblox.auto_update }),
+    save: ({ patch }, state) => {
+      if (patch.roblox) state.config.roblox.auto_update = patch.roblox.auto_update
+      return state
+    },
+  })
+  await page.evaluate(() => {
+    window.marks = []
+    document.addEventListener('transitionend', event => {
+      const box = event.target.closest('[role=checkbox]')
+      if (box && event.propertyName === 'stroke-dashoffset')
+        window.marks.push([box.getAttribute('aria-label'), parseFloat(getComputedStyle(event.target).strokeDashoffset)])
+    })
+  })
+  await section(page, 'Performance')
+  const priority = check(page, 'High process priority')
+  await priority.press('Space')
+  await page.waitForFunction(() => window.marks.length >= 1)
+  assert.equal(await priority.getAttribute('aria-checked'), 'true')
+  await priority.press('Enter')
+  await page.waitForFunction(() => window.marks.length >= 2)
+  assert.equal(await priority.getAttribute('aria-checked'), 'false')
+  await section(page, 'Installation')
+  await check(page, 'Automatic Roblox updates').click()
+  await page.waitForFunction(() => window.marks.length >= 3)
+  const marks = await page.evaluate(() => window.marks)
+  assert.deepEqual(marks[0], ['High process priority', 0])
+  assert.ok(marks[1][1] > 1)
+  assert.equal(marks[2][0], 'Automatic Roblox updates')
+  assert.ok(marks[2][1] > 1)
+  await section(page, 'Display')
+  await check(page, 'Interface animations').click()
+  await button(page, 'Save changes').click()
+  await page.locator('.app[data-motion=false]').waitFor()
+  const news = check(page, 'Latest news on Home')
+  await news.press('Space')
+  assert.equal(await news.getAttribute('aria-checked'), 'false')
+  assert.ok(await news.evaluate(node => node.getAnimations({ subtree: true }).length === 0 &&
+    parseFloat(getComputedStyle(node.querySelector('path')).strokeDashoffset) > 1))
+})
+
+test('translucent choices stay in view, scroll to keyboard focus and dismiss without closing Settings', async t => {
+  const inputs = Array.from({ length: 20 }, (_, i) => ({ id: String(i), name: 'Input ' + i }))
+  const page = await settings(t, { devices: { inputs, outputs: [] } })
+  await page.setViewportSize({ width: 840, height: 560 })
+  await section(page, 'Audio devices')
+  const trigger = combo(page, 'Microphone')
+  const menu = page.getByRole('listbox', { name: 'Microphone' })
+  await trigger.click()
+  await menu.waitFor()
+  assert.equal(await trigger.getAttribute('aria-controls'), await menu.getAttribute('id'))
+  await page.waitForFunction(() => {
+    const trigger = document.querySelector('button[role=combobox][aria-expanded=true]').getBoundingClientRect()
+    const menu = document.querySelector('[role=listbox]').getBoundingClientRect()
+    return Math.min(Math.abs(menu.top - trigger.bottom - 6), Math.abs(trigger.top - menu.bottom - 6)) < 1
+  })
+  await page.keyboard.press('End')
+  const last = option(page, 'Input 19')
+  assert.equal(await trigger.getAttribute('aria-activedescendant'), await last.getAttribute('id'))
+  assert.ok(await menu.evaluate(list => {
+    const box = list.getBoundingClientRect()
+    const style = getComputedStyle(list)
+    const item = list.lastElementChild.getBoundingClientRect()
+    return list.scrollTop > 0 && box.top >= 0 && box.bottom <= innerHeight && item.bottom <= box.bottom &&
+      style.backdropFilter.includes('blur(') && style.backgroundColor.startsWith('rgba(')
+  }))
+  await page.keyboard.press('Escape')
+  await menu.waitFor({ state: 'hidden' })
+  assert.ok(await page.getByRole('dialog', { name: 'Settings' }).isVisible())
+  assert.equal(await trigger.innerText(), 'Windows default')
+  await trigger.click()
+  await page.getByRole('heading', { name: 'Audio devices' }).click()
+  await menu.waitFor({ state: 'hidden' })
+  await trigger.press('Enter')
+  await page.keyboard.press('End')
+  await page.keyboard.press('Enter')
+  assert.equal(await trigger.innerText(), 'Input 19')
+  assert.ok(await trigger.evaluate(button => document.activeElement === button))
+})
+
+test('Fast Flags combines presets, local search and validated JSON with revision-aware saving', async t => {
+  const flags = {
+    enabled: true, revision: 'first', flags: { DFIntQuality: '2' },
+    available: [{ name: 'FFlagExample', type: 'bool', group: 'Geometry' }, { name: 'DFIntQuality', type: 'int', group: 'Quality' }],
+    presets: [{ id: 'example', title: 'Example preset', group: 'Geometry', control: 'toggle', keys: ['FFlagExample'],
+      options: ['Off', 'On'], values: [{}, { FFlagExample: 'True' }] }],
+  }
+  const page = await settings(t, {
+    'flags-read': flags,
+    'flags-save': { ...flags, revision: 'second', flags: { FFlagExample: 'True' } },
+  })
+  await section(page, 'Fast Flags')
+  await check(page, 'Example preset').click()
+  assert.equal(await check(page, 'Example preset').locator('path').getAttribute('pathLength'), '1')
+  await page.keyboard.press('Control+f')
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'flag-search')
+  await page.keyboard.type('geometry')
+  assert.equal(await combo(page, 'FFlagExample').innerText(), 'True')
+  assert.ok(await page.getByLabel('DFIntQuality').isHidden())
+  await page.evaluate(() => { window.importFlags = '{"DFIntQuality":3}' })
+  await button(page, 'Import JSON').click()
+  await button(page, 'Edit JSON').click()
+  const input = page.getByLabel('Fast Flags JSON')
+  assert.deepEqual(JSON.parse(await input.inputValue()), { DFIntQuality: '3', FFlagExample: 'True' })
+  await input.fill('{"Unknown":1}')
+  assert.ok(await button(page, 'Save changes').isDisabled())
+  await input.fill('{')
+  assert.ok(await button(page, 'List view').isDisabled())
+  assert.equal((await calls(page, 'flags-save')).length, 0)
+  await input.fill('{"FFlagExample":true}')
+  await button(page, 'Save changes').click()
+  await sent(page, 'flags-save')
+  const request = (await calls(page, 'flags-save'))[0]
+  assert.equal(request.revision, 'first')
+  assert.deepEqual(request.flags, { DFIntQuality: null, FFlagExample: 'True' })
+})
+
+test('shortcut management polls and confirms removals, and About reads the selected report', async t => {
+  const shortcuts = { desktop: true, startMenu: false, games: [{ name: 'Island', place: '189707', automatic: true }] }
+  const page = await settings(t, {
+    'shortcuts-read': { busy: true },
+    'shortcuts-poll': shortcuts,
+    'shortcuts-rename': { ...shortcuts, games: [{ name: 'Coast', place: '189707', automatic: false }] },
+    'shortcuts-remove': { ...shortcuts, games: [] },
+    'about-read': { reports: [{ id: 'recent', date: 'Today' }, { id: 'older', date: 'Yesterday' }],
+      credits: 'Test contributors', licenses: 'License fixture' },
+    'about-report': req => ({ text: 'Report for ' + req.id }),
+  })
+  await section(page, 'Integrations')
+  await button(page, 'Rename').click()
+  await page.getByLabel('Shortcut name').fill('Coast')
+  await button(page, 'Save name').click()
+  await button(page, 'Remove Coast').click()
+  await dialog(page, 'Cancel')
+  assert.equal((await calls(page, 'shortcuts-remove')).length, 0)
+  await button(page, 'Remove Coast').click()
+  await dialog(page, 'Remove')
+  await sent(page, 'shortcuts-remove')
+  assert.equal((await calls(page, 'shortcuts-rename'))[0].newName, 'Coast')
+  const removal = (await calls(page, 'shortcuts-remove'))[0]
+  assert.deepEqual([removal.confirmed, removal.name, removal.place], [true, 'Coast', '189707'])
+  await section(page, 'About')
+  await combo(page, 'Crash report').click()
+  await option(page, 'Yesterday').click()
+  await page.getByText('Report for older').waitFor()
+  await page.getByText('License fixture').waitFor()
+})
+
+test('installation shows version pages and release notes, validates an APK and confirms older versions', async t => {
+  const installed = {
+    code: 5, installed: '2.5', canValidate: true, canDownload: true, autoUpdate: true,
+    currentVersion: '0.1.45', launcherStage: 'current', launcherInstalled: true, launcherAutoUpdate: true,
+    versions: [6, 5, 4, 3, 2].map(code => ({ code, name: '2.' + code, bytes: 1024, date: '2026-12-01' })),
+    releases: [{ name: 'Elixir 0.1.45', version: '0.1.45', installed: true, notes: 'Sample release notes', date: '2026-12-02' }],
+  }
+  const page = await settings(t, {
+    'install-read': installed,
+    'install-validate': { validatedCode: 7, file: 'sample.apk', validated: '2.7' },
+    'install-local': { ...installed, code: 7, installed: '2.7', validatedCode: 0 },
+    'install-version': { ...installed, code: 2, installed: '2.2', autoUpdate: false },
+  })
+  await section(page, 'Installation')
+  assert.ok(await button(page, 'Install Roblox 2.5').isDisabled())
+  await button(page, 'Show notes for 0.1.45').click()
+  await page.getByText('Sample release notes').waitFor()
+  await button(page, 'Next page of Roblox versions').click()
+  await button(page, 'Install Roblox 2.2').click()
+  await dialog(page, 'Cancel')
+  assert.equal((await calls(page, 'install-version')).length, 0)
+  await button(page, 'Install Roblox 2.2').click()
+  await dialog(page, 'Install version')
+  await sent(page, 'install-version')
+  assert.equal((await calls(page, 'install-version'))[0].code, 2)
+  await page.evaluate(() => { window.apkPath = 'C:\\fixtures\\sample.apk' })
+  await button(page, 'Choose APK').click()
+  await button(page, 'Install file').click()
+  await sent(page, 'install-local')
+  assert.equal((await calls(page, 'install-validate'))[0].path, 'C:\\fixtures\\sample.apk')
+  assert.equal((await calls(page, 'install-local'))[0].code, 7)
+})

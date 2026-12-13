@@ -7,7 +7,6 @@
 #include <cmath>
 #include <functional>
 
-#include "resource.h"
 #include "ui/theme.h"
 #include "core/i18n.h"
 
@@ -58,6 +57,21 @@ D2D1_COLOR_F ContrastingMarker(const D2D1_COLOR_F& fill) {
 
 D2D1_COLOR_F HoveredControlAccent(std::uint32_t rgb, float hover) {
   return Mix(theme::Rgb(rgb), theme::kField, 0.1f * hover);
+}
+
+void DrawCheck(Ui& ui, const D2D1_RECT_F& box, bool enabled, float on, float hover) {
+  const auto checked = enabled ? HoveredControlAccent(ui.state().control_accent_rgb, hover) : theme::kSelectionDisabled;
+  const auto empty = theme::White(0.04f + 0.04f * hover);
+  ui.Fill(box, Mix(empty, checked, on), 4.0f);
+  if (on < 1.0f) {
+    const auto outline = enabled ? theme::White(0.62f) : theme::White(0.25f);
+    ui.Stroke(box, WithAlpha(outline, outline.a * (1.0f - on)), 4.0f, 1.0f);
+  }
+  if (on > 0.0f) {
+    const auto mark = enabled ? ContrastingMarker(checked) : theme::White(0.6f);
+    ui.Glyph((box.left + box.right) / 2.0f, (box.top + box.bottom) / 2.0f, glyph::kCheck, TextStyle::kCaption,
+             WithAlpha(mark, mark.a * on));
+  }
 }
 
 D2D1_COLOR_F States(const D2D1_COLOR_F& base, const D2D1_COLOR_F& hover_color, const D2D1_COLOR_F& down_color,
@@ -345,10 +359,6 @@ void Ui::Glyph(float center_x, float center_y, wchar_t glyph_code, TextStyle sty
                               0, 0, ComPtr<IDWriteTextLayout>(layout)});
 }
 
-void Ui::Logo(const D2D1_RECT_F& rect) { Bitmap(rect, IDR_ELIXIR_LOGO_PNG); }
-
-void Ui::AppIcon(const D2D1_RECT_F& rect) { Bitmap(rect, IDR_ELIXIR_ICON_PNG); }
-
 void Ui::Bitmap(const D2D1_RECT_F& rect, int resource_id) {
   if (!painting()) return;
   Command command{Command::Type::kBitmap, rect, D2D1::ColorF(0, 0, 0, 1.0f), {}, 0, 0, nullptr};
@@ -429,7 +439,7 @@ float Ui::ButtonWidth(std::wstring_view label, wchar_t , bool large) {
 }
 
 bool Ui::Button(std::wstring_view id, const D2D1_RECT_F& rect, std::wstring_view label, ButtonStyle style,
-                bool enabled, wchar_t , std::wstring_view description) {
+                bool enabled, wchar_t icon, std::wstring_view description) {
   if (!painting()) return enabled && Hit(id) && interaction_->type == Interaction::Type::kActivate;
   if (ControlRecord* record = Record(id, ControlKind::kButton, rect, label, enabled)) {
     record->description = std::wstring(description);
@@ -443,10 +453,17 @@ bool Ui::Button(std::wstring_view id, const D2D1_RECT_F& rect, std::wstring_view
   const bool large = rect.bottom - rect.top >= 42.0f;
   D2D1_COLOR_F text_color = enabled ? theme::kText : theme::kTextDisabled;
   switch (style) {
+    case ButtonStyle::kPlay:
+      Fill(rect, enabled ? States(theme::kPlayFill, theme::kPlayHover, theme::kPlayPressed, h, d)
+                         : theme::kSubtlePressed, radius);
+      Stroke(rect, theme::kControlBorder, radius);
+      if (enabled) text_color = theme::kTextOnPlay;
+      break;
     case ButtonStyle::kStandard:
     case ButtonStyle::kDanger:
-      Fill(rect, States(theme::kSubtleFill, theme::kSubtleHover, theme::kSubtlePressed, h, d), radius);
-      Stroke(rect, theme::kControlBorder, radius);
+      Fill(rect, enabled ? States(theme::kButton, theme::kButtonHover, theme::kButtonPressed, h, d)
+                         : theme::kSubtlePressed, radius);
+      Stroke(rect, style == ButtonStyle::kDanger && enabled ? theme::kInfoBorder : theme::kControlBorder, radius);
       if (style == ButtonStyle::kDanger && enabled) text_color = theme::kFail;
       break;
     case ButtonStyle::kSubtle: {
@@ -457,7 +474,9 @@ bool Ui::Button(std::wstring_view id, const D2D1_RECT_F& rect, std::wstring_view
   }
   const TextStyle text_style = large ? TextStyle::kButtonLarge : TextStyle::kButton;
   const float text_width = std::min(TextWidth(label, text_style), rect.right - rect.left - 16.0f);
-  const float x = (rect.left + rect.right) / 2.0f - text_width / 2.0f;
+  const bool show_icon = style == ButtonStyle::kPlay && icon && text_width + 36.0f <= rect.right - rect.left;
+  const float x = (rect.left + rect.right - text_width) / 2.0f + (show_icon ? 10.0f : 0.0f);
+  if (show_icon) Glyph(x - 13.0f, (rect.top + rect.bottom) / 2.0f, icon, TextStyle::kIcon, text_color);
   TextLine(D2D1::RectF(x, rect.top, x + text_width + 1.0f, rect.bottom), label, text_style, text_color);
   FocusRing(id, rect, radius);
   return false;
@@ -501,26 +520,11 @@ bool Ui::Toggle(std::wstring_view id, const D2D1_RECT_F& rect, bool* value, std:
   const float on = AnimateKeyed(L"toggle:", id, *value ? 1.0f : 0.0f, kToggleMs);
   const float h = AnimateKeyed(L"hover:", id, hover ? 1.0f : 0.0f, kHoverMs);
   const float center_y = (rect.top + rect.bottom) / 2.0f;
-  const D2D1_RECT_F pill = D2D1::RectF(rect.right - 40.0f, center_y - 10.0f, rect.right, center_y + 10.0f);
-  D2D1_COLOR_F on_fill = theme::kSelectionDisabled;
-  D2D1_COLOR_F knob_on = theme::White(0.6f);
-  if (enabled && on > 0.0f) {
-    on_fill = HoveredControlAccent(state_->control_accent_rgb, h);
-    knob_on = ContrastingMarker(on_fill);
-  }
-  const D2D1_COLOR_F off_fill = theme::White(0.05f * h);
-  const D2D1_COLOR_F track = Mix(off_fill, on_fill, on);
-  if (track.a > 0.0f) Fill(pill, track, 10.0f);
-  const D2D1_COLOR_F outline = enabled ? theme::White(0.62f) : theme::White(0.25f);
-  if (on < 1.0f) Stroke(pill, WithAlpha(outline, outline.a * (1.0f - on)), 10.0f, 1.0f);
-  const float knob_x = (pill.left + 10.0f) + ((pill.right - 10.0f) - (pill.left + 10.0f)) * on;
-  const float knob_r = 5.0f + 1.0f * on;
-  const D2D1_COLOR_F knob_off = enabled ? theme::kTextSecondary : theme::kTextDisabled;
-  Fill(D2D1::RectF(knob_x - knob_r, center_y - knob_r, knob_x + knob_r, center_y + knob_r), Mix(knob_off, knob_on, on),
-       knob_r);
-  TextLine(D2D1::RectF(rect.left, rect.top, pill.left - 12.0f, rect.bottom), *value ? T(L"On") : T(L"Off"),
+  const D2D1_RECT_F box = D2D1::RectF(rect.right - 20.0f, center_y - 10.0f, rect.right, center_y + 10.0f);
+  DrawCheck(*this, box, enabled, on, h);
+  TextLine(D2D1::RectF(rect.left, rect.top, box.left - 12.0f, rect.bottom), *value ? T(L"On") : T(L"Off"),
            TextStyle::kBody, enabled ? theme::kText : theme::kTextDisabled, Align::kTrailing);
-  FocusRing(id, pill, 10.0f);
+  FocusRing(id, box, 4.0f);
   return false;
 }
 
@@ -541,7 +545,7 @@ bool Ui::ComboBox(std::wstring_view id, const D2D1_RECT_F& rect, std::wstring_vi
   TextLine(D2D1::RectF(rect.left + 12.0f, rect.top, rect.right - 36.0f, rect.bottom), value,
            TextStyle::kButton, enabled ? theme::kText : theme::kTextDisabled);
   Glyph(rect.right - 16.0f, (rect.top + rect.bottom) / 2.0f + 2.0f * std::max(d, open), glyph::kChevronDown,
-        TextStyle::kIconSmall, enabled ? theme::Rgb(state_->control_accent_rgb) : theme::kTextDisabled);
+        TextStyle::kIcon, enabled ? theme::Rgb(state_->control_accent_rgb) : theme::kTextDisabled);
   FocusRing(id, rect, theme::kControlRadius);
   return false;
 }
@@ -782,18 +786,7 @@ bool Ui::CheckBox(std::wstring_view id, const D2D1_RECT_F& rect, bool* checked, 
   const float h = Animate(Key(L"hover:", id), enabled && Hovered(id) ? 1.0f : 0.0f, kHoverMs);
   const float center_y = (rect.top + rect.bottom) / 2.0f;
   const D2D1_RECT_F box = D2D1::RectF(rect.left, center_y - 10.0f, rect.left + 20.0f, center_y + 10.0f);
-  const D2D1_COLOR_F checked_fill =
-      enabled ? HoveredControlAccent(state_->control_accent_rgb, h) : theme::kSelectionDisabled;
-  const D2D1_COLOR_F empty = theme::White(0.04f + 0.04f * h);
-  Fill(box, Mix(empty, checked_fill, on), 4.0f);
-  if (on < 1.0f) {
-    const D2D1_COLOR_F outline = enabled ? theme::White(0.62f) : theme::White(0.25f);
-    Stroke(box, WithAlpha(outline, outline.a * (1.0f - on)), 4.0f, 1.0f);
-  }
-  if (on > 0.0f) {
-    Glyph((box.left + box.right) / 2.0f, center_y, glyph::kCheck, TextStyle::kCaption,
-          WithAlpha(enabled ? ContrastingMarker(checked_fill) : theme::White(0.6f), on));
-  }
+  DrawCheck(*this, box, enabled, on, h);
   FocusRing(id, box, 4.0f);
   return false;
 }
@@ -848,7 +841,7 @@ bool Ui::TextField(std::wstring_view id, const D2D1_RECT_F& rect, std::wstring* 
 
 bool Ui::ListItem(std::wstring_view id, const D2D1_RECT_F& rect, bool selected, std::wstring_view title,
                   std::wstring_view subtitle, std::wstring_view trailing, wchar_t glyph_code, int group,
-                  int bitmap_resource) {
+                  int bitmap_resource, ButtonStyle style) {
   if (!painting()) return Hit(id) && interaction_->type == Interaction::Type::kActivate;
   if (ControlRecord* record = Record(id, ControlKind::kListItem, rect, title, true)) {
     record->checked = selected;
@@ -859,7 +852,10 @@ bool Ui::ListItem(std::wstring_view id, const D2D1_RECT_F& rect, bool selected, 
   const bool hover = Hovered(id);
   const float sel = AnimateKeyed(L"select:", id, selected ? 1.0f : 0.0f, kSelectMs);
   const float h = AnimateKeyed(L"hover:", id, hover && !selected ? 1.0f : 0.0f, kHoverMs);
-  const D2D1_COLOR_F fill = Mix(Mix(WithAlpha(theme::kNavHover, 0.0f), theme::kNavHover, h), theme::kNavSelected, sel);
+  const bool play = style == ButtonStyle::kPlay;
+  const D2D1_COLOR_F fill = play ? States(theme::kPlayFill, theme::kPlayHover, theme::kPlayPressed, h,
+                                         hover && Pressed(id) ? 1.0f : 0.0f)
+                                 : Mix(Mix(WithAlpha(theme::kNavHover, 0.0f), theme::kNavHover, h), theme::kNavSelected, sel);
   if (fill.a > 0.0f) Fill(rect, fill, theme::kControlRadius);
   float x = rect.left + 14.0f;
   if (bitmap_resource != 0) {
@@ -877,9 +873,9 @@ bool Ui::ListItem(std::wstring_view id, const D2D1_RECT_F& rect, bool selected, 
   const float trailing_width = trailing.empty() ? 0.0f : TextWidth(trailing, TextStyle::kCaption) + 8.0f;
   const float mid = (rect.top + rect.bottom) / 2.0f;
   TextLine(D2D1::RectF(x, rect.top + 6.0f, rect.right - 12.0f - trailing_width, mid + 1.0f), title, TextStyle::kBody,
-           theme::kText);
+           play ? theme::kTextOnPlay : theme::kText);
   TextLine(D2D1::RectF(x, mid - 1.0f, rect.right - 12.0f, rect.bottom - 6.0f), subtitle, TextStyle::kCaption,
-           theme::kTextTertiary);
+           play ? theme::kTextOnPlay : theme::kTextTertiary);
   if (!trailing.empty()) {
     TextLine(D2D1::RectF(rect.right - 12.0f - trailing_width, rect.top + 6.0f, rect.right - 12.0f, mid + 1.0f),
              trailing, TextStyle::kCaption, theme::kTextSecondary, Align::kTrailing);
@@ -1082,8 +1078,7 @@ void Ui::Flush() {
         target->GetTransform(&saved);
         target->SetTransform(D2D1::Matrix3x2F::Scale(icon_scale, icon_scale) *
                              D2D1::Matrix3x2F::Translation(snap(command.rect.left), snap(command.rect.top)) * saved);
-        target->DrawGeometry(geometry, renderer_->Brush(command.color), std::max(2.0f, 1.25f / icon_scale),
-                             renderer_->IconStroke());
+        target->FillGeometry(geometry, renderer_->Brush(command.color));
         target->SetTransform(saved);
         break;
       }

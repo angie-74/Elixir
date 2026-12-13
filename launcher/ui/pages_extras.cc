@@ -35,7 +35,7 @@ constexpr Credit kDesignCredits[] = {
     {L"Bloxstrap", ELIXIR_TR(L"Where it started: Fast Flags, mods, BloxstrapRPC"), L"https://github.com/bloxstraplabs/bloxstrap"},
     {L"Fishstrap", ELIXIR_TR(L"A fork of Bloxstrap. Elixir’s launcher follows it"), L"https://github.com/fishstrap/fishstrap"},
     {L"WPF UI", ELIXIR_TR(L"The look of the sliders"), L"https://github.com/lepoco/wpfui"},
-    {L"Lucide", ELIXIR_TR(L"Icons"), L"https://github.com/lucide-icons/lucide"},
+    {L"Phosphor", ELIXIR_TR(L"Icons"), L"https://github.com/phosphor-icons/core"},
     {L"discord-rpc-csharp", ELIXIR_TR(L"How Rich Presence talks to Discord"), L"https://github.com/Lachee/discord-rpc-csharp"},
 };
 
@@ -47,9 +47,7 @@ constexpr Credit kThanksCredits[] = {
     {L"libhybris", ELIXIR_TR(L"Reference"), L"https://github.com/libhybris/libhybris"},
     {L"Cordial", ELIXIR_TR(L"Published findings on the same client"), L"https://github.com/luohoa97/cordial"},
     {L"utf8proc", ELIXIR_TR(L"Unicode tables"), L"https://github.com/JuliaStrings/utf8proc"},
-    {L"Rosemary", ELIXIR_TR(L"The engine for Roblox’s macOS client, a separate download"),
-     L"https://github.com/microlift/rosemary"},
-    {L"SDL", ELIXIR_TR(L"Window, input and sound for the macOS client"), L"https://github.com/libsdl-org/SDL"},
+    {L"Tauri", ELIXIR_TR(L"Launcher interface"), L"https://github.com/tauri-apps/tauri"},
 };
 
 }
@@ -124,7 +122,7 @@ float App::BuildMods(Ui& ui, float x, float y, float width) {
   }
   y = EndOptions(cy) + 24.0f;
 
-  y = SectionTitle(ui, x, y, width, T(L"Shaders"));
+  y = SectionTitle(ui, x, y, width, T(L"Effects"));
   y += ui.Text(x, y - 4.0f, width, T(L"They change the game’s picture, not the interface or the mouse."),
                TextStyle::kSecondary, theme::kTextSecondary) +
        8.0f;
@@ -349,16 +347,13 @@ float App::BuildShortcuts(Ui& ui, float x, float y, float width) {
 float App::BuildAbout(Ui& ui, float x, float y, float width) {
   y = PageHeader(ui, x, y, width, T(L"About"), L"");
 
-  const float hero_height = 168.0f;
+  const float hero_height = 96.0f;
   ui.FillGradient(D2D1::RectF(x, y, x + width, y + hero_height), theme::kHeroTop, theme::kHeroBottom, 10.0f);
   ui.Stroke(D2D1::RectF(x, y, x + width, y + hero_height), theme::White(0.10f), 10.0f);
-  const float logo_height = 64.0f;
-  const float logo_width = std::round(logo_height * 886.0f / 320.0f);
-  ui.Logo(D2D1::RectF(x + 28.0f, y + 22.0f, x + 28.0f + logo_width, y + 22.0f + logo_height));
-  ui.Text(x + 32.0f, y + 98.0f, width - 64.0f, TF(L"Version {0}", kVersion) + L" · Apache License 2.0",
-          TextStyle::kSecondary, theme::kTextSecondary);
-  ui.Text(x + 32.0f, y + 122.0f, width - 64.0f,
-          T(L"Elixir lets users experience the Android and macOS versions of Roblox on their Windows desktops."),
+  ui.Text(x + 24.0f, y + 20.0f, width - 48.0f, TF(L"Version {0}", kVersion) + L" · Apache License 2.0",
+          TextStyle::kBodyStrong, theme::kText);
+  ui.Text(x + 24.0f, y + 50.0f, width - 48.0f,
+          T(L"Elixir runs Roblox for Android on Windows."),
           TextStyle::kSecondary, theme::kTextSecondary);
   ui.Label(D2D1::RectF(x, y, x + width, y + hero_height), TF(L"Elixir version {0}.", kVersion));
   y += hero_height + 16.0f;

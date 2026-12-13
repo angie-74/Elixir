@@ -17,6 +17,9 @@
 #include "core/instance.h"
 #include "core/link_request.h"
 #include "core/paths.h"
+#include "core/notices.h"
+#include "core/sha256.h"
+#include "resource.h"
 #include "core/process.h"
 #include "core/update.h"
 #include "core/util.h"
@@ -32,6 +35,9 @@
 #define ELIXIR_VERSION "0.0.0"
 #endif
 
+int RunDesktop(elixir::launcher::ui::App& app, const std::wstring& path, const std::wstring& root,
+               const std::wstring& page);
+
 namespace {
 
 using namespace elixir::launcher;
@@ -42,6 +48,7 @@ constexpr int kInstallFailed = 1603;
 constexpr int kCancelled = 1223;
 
 struct StartFlags {
+  bool install = false;
   bool settings = false;
   bool player = false;
   bool uninstall = false;
@@ -347,6 +354,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int show_command) {
       break;
     }
     if (IsFlag(argument, kSettingsFlag)) flags.settings = true;
+    if (argument == L"--install") flags.install = true;
     if (IsFlag(argument, kPlayerFlag)) flags.player = true;
     if (IsFlag(argument, kUninstallFlag)) flags.uninstall = true;
     if (IsFlag(argument, kQuietFlag)) flags.quiet = true;
@@ -379,11 +387,12 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int show_command) {
     int code = -1;
     if (flags.uninstall) {
       code = RunUninstall(environment, location, flags.quiet);
-    } else if (location.empty()) {
+    } else if (location.empty() && (flags.install || flags.quiet || flags.upgrade)) {
       code = RunInstall(environment, flags, argc, argv);
-    } else {
+    } else if (!location.empty()) {
       const std::wstring installed = InstalledExecutable(location);
-      if (!PathsEqual(ExecutablePath(), installed)) {
+      const bool here = PathsEqual(ExecutablePath(), installed);
+      if (!here && (flags.install || flags.upgrade || flags.quiet)) {
         const UpgradeOutcome upgrade = HandleUpgrade(environment, location, flags);
         if (upgrade != UpgradeOutcome::kDeclined && upgrade != UpgradeOutcome::kFailed &&
             StartProgram(installed, ArgumentsWithout(argc, argv, kUpgradeFlag))) {
@@ -391,8 +400,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int show_command) {
         }
       }
       options.paths = LauncherPathsForDataRoot(options.paths.exe_dir, location, false);
-      options.installed = true;
-      if (code < 0) EnsureInstalledLinks(location, environment);
+      options.installed = here;
+      if (here) EnsureInstalledLinks(location, environment);
     }
     if (code >= 0) {
       if (argv != nullptr) LocalFree(argv);
@@ -409,7 +418,9 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int show_command) {
     if (HasBundledFiles()) EnsureBundledFiles(options.paths.bundle_dir, &bundle_error);
   }
   options.launch_now = !link && flags.player;
-  options.compact_start = !link && initial_page.empty() && !flags.settings && !flags.player;
+  options.home = !link && !flags.player;
+  if (options.home) options.show_command = SW_HIDE;
+  if (initial_page == L"installation") initial_page = L"install";
   ui::Page requested_page{};
   const bool have_page = !initial_page.empty() && ui::PageFromKey(WideToUtf8(initial_page), &requested_page);
 
@@ -477,8 +488,26 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int show_command) {
           return InstanceReply::kAccepted;
         },
         &listen_error);
-    if (have_page) app.Navigate(requested_page);
-    exit_code = RunWindow(app);
+    if (have_page && !options.home) app.Navigate(requested_page);
+    if (options.home) {
+      std::string desktop;
+      std::wstring reason;
+      const std::wstring path = JoinPath(options.paths.bundle_dir, L"Elixir.Desktop.exe");
+      std::string hash;
+      if (!LoadResourceText(IDR_DESKTOP, &desktop) ||
+          ((!Sha256File(path, &hash, nullptr) || hash != Sha256Hex(desktop)) &&
+           !AtomicWriteFile(path, desktop, AtomicWriteBackup::kNone, &reason))) {
+        ShowBox(L"Could not prepare the Elixir desktop. " + reason, MB_ICONERROR);
+        exit_code = 1;
+      } else {
+        std::string().swap(desktop);
+        exit_code = RunDesktop(app, path, options.paths.data_root,
+                               initial_page.empty() && flags.settings ? L"graphics" : initial_page);
+        if (exit_code != 0) ShowBox(L"Elixir could not start the desktop window.", MB_ICONERROR);
+      }
+    } else {
+      exit_code = RunWindow(app);
+    }
     instance.Stop();
   }
   CoUninitialize();

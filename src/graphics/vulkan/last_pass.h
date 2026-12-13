@@ -100,6 +100,7 @@ float ShaderMotionShown(const ShaderLook& look);
 float ShaderMotionKept(const ShaderLook& look, double seconds);
 float ShaderMotionStart(const ShaderLook& look);
 float ShaderMotionRise(const ShaderLook& look);
+float ShaderMotionTrust(const float now[3], const float then[3]);
 float ShaderMotionMoved(const ShaderLook& look, const float now[3], const float then[3]);
 float ShaderBloomThreshold(const ShaderLook& look);
 float ShaderBloomKnee(const ShaderLook& look);

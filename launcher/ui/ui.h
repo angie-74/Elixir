@@ -19,7 +19,7 @@ namespace elixir::launcher::ui {
 enum class ControlKind {
   kButton, kNav, kToggle, kSegment, kSlider, kTextField, kListItem, kRadio, kLink, kStatic, kTextView, kComboBox
 };
-enum class ButtonStyle { kStandard, kSubtle, kDanger };
+enum class ButtonStyle { kStandard, kSubtle, kDanger, kPlay };
 
 struct ControlRecord {
   std::wstring id;
@@ -79,7 +79,7 @@ class Animator {
   bool moving_ = false;
 };
 
-inline constexpr std::uint32_t kDefaultControlAccentRgb = 0x4CC2FF;
+inline constexpr std::uint32_t kDefaultControlAccentRgb = 0xEDEDED;
 
 struct UiState {
   std::wstring hovered;
@@ -136,8 +136,6 @@ class Ui {
   float TextHeight(std::wstring_view text, TextStyle style, float width);
   float ToggleWidth();
   void Glyph(float center_x, float center_y, wchar_t glyph, TextStyle style, const D2D1_COLOR_F& color);
-  void Logo(const D2D1_RECT_F& rect);
-  void AppIcon(const D2D1_RECT_F& rect);
   float Image(const D2D1_RECT_F& rect, std::wstring_view path, bool fade_in = false);
   void Progress(const D2D1_RECT_F& rect, float fraction);
   bool animating() const { return animating_; }
@@ -172,7 +170,7 @@ class Ui {
                  std::wstring_view name, bool enabled = true);
   bool ListItem(std::wstring_view id, const D2D1_RECT_F& rect, bool selected, std::wstring_view title,
                 std::wstring_view subtitle, std::wstring_view trailing, wchar_t glyph, int group,
-                int bitmap_resource = 0);
+                int bitmap_resource = 0, ButtonStyle style = ButtonStyle::kStandard);
   bool Radio(std::wstring_view id, const D2D1_RECT_F& rect, bool selected, std::wstring_view label,
              std::wstring_view detail, int group);
   bool Link(std::wstring_view id, float x, float y, std::wstring_view text, float* out_width = nullptr,

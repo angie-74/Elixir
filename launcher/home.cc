@@ -1,0 +1,300 @@
+#include "ui/app.h"
+#include "core/mods.h"
+#include "core/util.h"
+
+namespace elixir::launcher::ui {
+
+namespace {
+bool MergePreferences(Json& current, const Json& patch) {
+  if (!patch.is_object() || !current.is_object()) return false;
+  for (const auto& [key, value] : patch.members()) {
+    const auto* field = current.Find(key);
+    if (!field || field->type() != value.type()) return false;
+    Json next = *field;
+    if (value.is_object() && !MergePreferences(next, value)) return false;
+    current.Set(key, value.is_object() ? next : value);
+  }
+  return true;
+}
+}
+
+std::string App::HomeAction(std::string_view request) {
+  std::string error;
+  const auto data = Json::Parse(request, &error);
+  if (!data || !data->is_object()) return R"({"error":"Invalid launcher request"})";
+  const std::string action = data->GetString("action");
+  if (action == "play" || action == "replay" || action == "play-place" || action == "account-picker")
+    RefreshMotionSetting();
+  if (action == "flags-read" || action == "flags-save") return DesktopFlags(*data);
+  if (action == "global-read" || action == "global-save") return DesktopGlobal(*data);
+  if (action == "about-read" || action == "about-report") return DesktopAbout(*data);
+  if (action.rfind("install-", 0) == 0) return DesktopInstall(*data);
+  if (action.rfind("shortcuts-", 0) == 0) return DesktopShortcuts(*data);
+  const auto account_selection_busy = [this] {
+    return overlay_.open || account_picker_.open() || AccountMenuOpen() || opening_window_ ||
+           switching_ || preparing_assets_ || putting_assets_back_ || runtime_.stopping ||
+           launch_progress_.open() || !desktop_progress_.empty();
+  };
+  const auto add_profiles = [this](Json& response, bool list) {
+    Json rows = Json::MakeArray();
+    Json active;
+    int open = 0;
+    for (const auto& row : instance_accounts_) {
+      const auto use = QueryAccountUse(row.account.id);
+      if (!list && use == AccountUse::kNotOpen) continue;
+      Json profile = Json::MakeObject();
+      profile.Set("id", WideToUtf8(row.account.id));
+      profile.Set("username", WideToUtf8(row.account.username));
+      profile.Set("displayName", WideToUtf8(row.account.display_name));
+      profile.Set("status", use == AccountUse::kInGame ? "in-game" : use == AccountUse::kOpen ? "open" : "saved");
+      if (use != AccountUse::kNotOpen && ++open == 1) active = profile;
+      if (list) rows.Push(std::move(profile));
+    }
+    response.Set("activeProfile", open == 1 ? std::move(active) : Json());
+    if (list) response.Set("accounts", std::move(rows));
+  };
+  if (action == "accounts") {
+    if (!account_selection_busy()) RefreshInstanceAccounts();
+    Json result = Json::MakeObject();
+    add_profiles(result, true);
+    if (!instance_accounts_.empty()) {
+      const auto current = SignedInAccountId(paths_.data_root);
+      if (!current.empty() && std::any_of(instance_accounts_.begin(), instance_accounts_.end(),
+          [&](const AccountRow& row) { return row.account.id == current; })) {
+        result.Set("signedInId", WideToUtf8(current));
+      }
+    }
+    return result.Dump(-1);
+  }
+  if (action == "devices") {
+    const auto devices = [](const std::vector<AudioDevice>& list) {
+      Json items = Json::MakeArray();
+      for (const auto& device : list) {
+        Json item = Json::MakeObject();
+        item.Set("id", WideToUtf8(device.id));
+        item.Set("name", WideToUtf8(device.name));
+        items.Push(std::move(item));
+      }
+      return items;
+    };
+    Json output = Json::MakeObject();
+    output.Set("outputs", devices(audio_devices_));
+    output.Set("inputs", devices(audio_input_devices_));
+    return output.Dump(-1);
+  }
+  if (action == "launch-cancel") {
+    if (desktop_can_cancel_ && runtime_.running && !runtime_.window_shown) {
+      CloseLaunchProgress();
+      StopRuntime();
+    }
+  } else if (action == "prompt") {
+    const auto index = data->GetInt("index", -1);
+    if (!overlay_.open || desktop_prompt_ != data->GetInt("serial", -1) || index < 0 ||
+        static_cast<std::size_t>(index) >= overlay_.actions.size())
+      return R"({"error":"This prompt has already changed."})";
+    const auto id = overlay_.actions[static_cast<std::size_t>(index)].id;
+    const bool place_picker = overlay_.id == L"desktop.place-accounts";
+    if ((overlay_.id == L"desktop.accounts" || place_picker) && id == L"account.play") {
+      CloseOverlay();
+      if (!runtime_.running && !switching_ && static_cast<std::size_t>(index) <= instance_accounts_.size())
+        StartAccount(static_cast<int>(index), AccountTarget::kPlay);
+      else if (place_picker)
+        DropPendingJoin();
+    } else {
+      if (place_picker) DropPendingJoin();
+      OnOverlayAction(id);
+    }
+  } else if (action == "attach") {
+    home_window_ = reinterpret_cast<HWND>(data->GetInt("hwnd", 0));
+    if (!activity_.loaded && !activity_.loading) RefreshActivity();
+  } else if (action == "activity") {
+    if (!activity_.loading) RefreshActivity();
+  } else if (action == "replay") {
+    const auto place = data->GetString("place");
+    const auto& games = activity_.games;
+    const auto found = std::find_if(games.begin(), games.end(), [&](const ActivityGame& game) {
+      return std::to_string(game.place_id) == place;
+    });
+    if (found == games.end()) return R"({"error":"This game is no longer in your activity."})";
+    if (!RobloxReady()) return R"({"error":"Install Roblox for Android before playing."})";
+    const bool same = data->GetBool("sameServer", false);
+    if (same && !IsActivityServerId(found->job_id)) return R"({"error":"This server is no longer available."})";
+    JoinActivityGame(static_cast<std::size_t>(found - games.begin()), same);
+  } else if (action == "save") {
+    const Json* patch = data->Find("patch");
+    if (patch == nullptr || !patch->is_object()) return R"({"error":"Missing preferences"})";
+    Json merged = ConfigToJson(config_);
+    for (const auto& [key, value] : patch->members()) {
+      if (key == "audio" || key == "mods" || key == "graphics" || key == "windows" || key == "integrations" ||
+          key == "updates" || key == "performance") {
+        Json field = *merged.Find(key);
+        if (!MergePreferences(field, value)) return R"({"error":"Invalid preference"})";
+        merged.Set(key, std::move(field));
+      } else if (key == "roblox") {
+        Json roblox = *merged.Find("roblox");
+        roblox.Set("auto_update", value.GetBool("auto_update", config_.roblox.auto_update));
+        merged.Set(key, std::move(roblox));
+      } else {
+        return R"({"error":"Unknown preference"})";
+      }
+    }
+    std::vector<std::string> warnings;
+    auto next = ConfigFromJson(merged, &warnings);
+    if (!warnings.empty()) return R"({"error":"Check the selected settings."})";
+    std::wstring reason;
+    if (!store_.Save(next, &reason)) return "{\"error\":" + JsonQuote(WideToUtf8(reason)) + "}";
+    config_ = std::move(next);
+    save_error_.clear();
+    Invalidate();
+  } else if (action == "play" || action == "update" || action == "play-place" || action == "account-picker") {
+    const bool play = action != "update";
+    const bool from_place = action == "play-place";
+    const bool choose = action == "account-picker";
+    if (choose && runtime_.running) return R"({"error":"Close Roblox before choosing an account to play."})";
+    if (choose && account_selection_busy()) return R"({"error":"Finish the current account selection first."})";
+    if (choose && (!RobloxReady() || !PathIsFile(paths_.runtime_exe)))
+      return R"({"error":"Install Roblox before choosing an account to play."})";
+    LinkRequest link;
+    if (from_place) {
+      const auto place = data->GetString("place");
+      if (place.empty() || place.size() > 19 || place[0] == '0' ||
+          place.find_first_not_of("0123456789") != std::string::npos)
+        return R"({"error":"Choose a valid Roblox place."})";
+      link = ParseLink(L"roblox://experiences/start?placeId=" + Utf8ToWide(place));
+      if (link.kind != LinkRequestKind::kJoin || std::to_string(link.place_id) != place)
+        return R"({"error":"Choose a valid Roblox place."})";
+    }
+    if (from_place || choose) {
+      if (overlay_.open) return R"({"error":"Answer the current prompt first."})";
+      if (!runtime_.running && (PackageWorkRunning() || RobloxUpdateRunning() || cache_.clearing ||
+          preparing_assets_ || putting_assets_back_ || !desktop_progress_.empty() ||
+          update_.stage == UpdateFlow::Stage::kDownloading || update_.stage == UpdateFlow::Stage::kInstalling))
+        return R"({"error":"Wait for the current launch or installation to finish."})";
+    }
+    if (from_place && runtime_.running) {
+      OnLinkRequest(std::move(link.join));
+    } else if (from_place && (!RobloxReady() || !PathIsFile(paths_.runtime_exe))) {
+      Play();
+    } else if (play && runtime_.running) {
+      return R"({"error":"Roblox is already open."})";
+    } else if (!play || !RobloxReady()) {
+      if (RobloxUpdateRunning() || PackageWorkRunning() || cache_.clearing) {
+        return R"({"error":"Wait for the current installation to finish."})";
+      }
+      if (!RobloxUpdatePossible()) return R"({"error":"The Android installer is missing."})";
+      play_after_roblox_install_ = play;
+      StartRobloxUpdate(false);
+    } else if (choose || from_place || !UpdateBeforePlaying()) {
+      int focus = 0;
+      if (choose) RefreshInstanceAccounts();
+      if (choose || PlayAccountChoice(&focus)) {
+        Overlay picker;
+        picker.id = from_place ? L"desktop.place-accounts" : L"desktop.accounts";
+        if (from_place) {
+          DropPendingJoin();
+          pending_join_ = PendingJoin{std::move(link.join), GetTickCount64()};
+        }
+        picker.title = L"Choose an account";
+        for (const auto& entry : instance_accounts_)
+          picker.actions.push_back({L"account.play", SavedAccountLabel(entry.account)});
+        picker.actions.push_back({L"account.play", L"Add account"});
+        picker.actions.push_back({L"overlay.close", L"Cancel"});
+        ShowOverlay(std::move(picker));
+      } else if (from_place) {
+        OnLinkRequest(std::move(link.join));
+      } else {
+        Play();
+      }
+    }
+  } else if (action == "history-remove") {
+    const auto place = data->GetString("place");
+    const auto& games = activity_.games;
+    const auto found = std::find_if(games.begin(), games.end(), [&](const ActivityGame& game) {
+      return std::to_string(game.place_id) == place;
+    });
+    if (found == games.end()) return R"({"error":"This game is no longer in your activity."})";
+    RemoveActivityRow(static_cast<std::size_t>(found - games.begin()));
+  } else if (action == "history-clear") {
+    ClearActivityHistory();
+  } else if (action == "font-pick") {
+    ChooseCustomFont();
+  } else if (action == "font-remove") {
+    RemoveCustomFontMod();
+  } else if (action == "mods") {
+    const auto path = ModsDirectory(paths_);
+    std::wstring reason;
+    if (!EnsureDirectory(path, &reason)) return "{\"error\":" + JsonQuote(WideToUtf8(reason)) + "}";
+    OpenPath(path);
+  }
+  Json result = Json::MakeObject();
+  if (action == "state" || action == "attach" || action == "account-picker") add_profiles(result, false);
+  if (!desktop_page_.empty() && !overlay_.open && (action == "state" || action == "attach")) {
+    result.Set("page", desktop_page_);
+    desktop_page_.clear();
+  }
+  if (options_.home && overlay_.open) {
+    Json prompt = Json::MakeObject();
+    prompt.Set("serial", desktop_prompt_);
+    prompt.Set("title", WideToUtf8(overlay_.title));
+    prompt.Set("body", WideToUtf8(overlay_.body));
+    prompt.Set("detail", WideToUtf8(overlay_.detail));
+    Json actions = Json::MakeArray();
+    for (const auto& button : overlay_.actions) {
+      Json item = Json::MakeObject();
+      item.Set("label", WideToUtf8(button.label));
+      item.Set("cancel", button.id == L"overlay.close");
+      if (button.id == L"overlay.install") item.Set("page", "Installation");
+      if (button.id == L"overlay.crashes") item.Set("page", "About");
+      actions.Push(std::move(item));
+    }
+    prompt.Set("actions", std::move(actions));
+    result.Set("prompt", std::move(prompt));
+  }
+  result.Set("config", ConfigToJson(config_));
+  result.Set("running", runtime_.running);
+  result.Set("busy", RobloxUpdateRunning() || PackageWorkRunning() || preparing_assets_ || switching_ ||
+                     !desktop_progress_.empty() || update_.stage == UpdateFlow::Stage::kDownloading ||
+                     update_.stage == UpdateFlow::Stage::kInstalling);
+  result.Set("canCancelLaunch", desktop_can_cancel_);
+  result.Set("status", WideToUtf8(!desktop_progress_.empty() ? desktop_progress_ : RobloxUpdateRunning() ? RobloxUpdateStatus()
+      : roblox_update_.stage == RobloxUpdateFlow::Stage::kFailed ? roblox_update_.error : toast_));
+  if (!save_error_.empty()) result.Set("error", WideToUtf8(save_error_));
+  if (!mods_.message.empty()) result.Set("fontMessage", WideToUtf8(mods_.message));
+  Json cards = Json::MakeArray();
+  for (const auto& gpu : graphics_cards_) {
+    Json card = Json::MakeObject();
+    card.Set("id", gpu.id);
+    card.Set("name", WideToUtf8(gpu.name));
+    cards.Push(std::move(card));
+  }
+  result.Set("cards", std::move(cards));
+  if (activity_.loaded) {
+    const auto now = UnixNow();
+    if (!activity_.games.empty()) {
+      const auto user_id = activity_.games.front().user_id;
+      if (user_id > 0) result.Set("lastProfileId", std::to_string(user_id));
+      if (const auto* account = ActivityAccount(user_id))
+        result.Set("lastProfile", WideToUtf8(SavedAccountName(*account)));
+    }
+    Json recent = Json::MakeArray();
+    for (const auto& game : activity_.games) {
+      Json entry = Json::MakeObject();
+      entry.Set("place", std::to_string(game.place_id));
+      entry.Set("universe", std::to_string(game.universe_id));
+      if (!game.icon_file.empty()) entry.Set("icon", std::to_string(game.universe_id));
+      entry.Set("title", game.name.empty() ? "Place " + std::to_string(game.place_id) : WideToUtf8(game.name));
+      entry.Set("creator", WideToUtf8(game.creator));
+      entry.Set("day", WideToUtf8(ActivityDay(game.last_played, now)));
+      entry.Set("duration", WideToUtf8(ActivityDuration(game.seconds)));
+      entry.Set("seconds", static_cast<std::int64_t>(game.seconds));
+      entry.Set("playing", game.playing);
+      entry.Set("rejoin", IsActivityServerId(game.job_id));
+      recent.Push(std::move(entry));
+    }
+    result.Set("activity", std::move(recent));
+  }
+  result.Set("progress", RobloxUpdateRunning() ? roblox_update_.percent : -1);
+  return result.Dump(-1);
+}
+
+}

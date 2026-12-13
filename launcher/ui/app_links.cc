@@ -16,6 +16,11 @@ namespace elixir::launcher::ui {
 
 void App::PostInstanceMessage(InstanceMessage message) {
   PostToWindow(hwnd_, this, [this, message = std::move(message)]() mutable {
+    if (options_.home && message.kind != InstanceMessageKind::kLink) {
+      if (message.kind == InstanceMessageKind::kOpenPage) desktop_page_ = message.payload;
+      BringToFront();
+      return;
+    }
     if (message.kind == InstanceMessageKind::kActivate && IsWindowVisible(launch_menu_.hwnd())) {
       HWND menu = launch_menu_.hwnd();
       ShowWindow(menu, IsIconic(menu) ? SW_RESTORE : SW_SHOW);
@@ -47,6 +52,13 @@ void App::OpenLink(LinkRequest request) {
 }
 
 void App::BringToFront() {
+  if (options_.home) {
+    if (IsWindow(home_window_)) {
+      ShowWindow(home_window_, IsIconic(home_window_) ? SW_RESTORE : SW_SHOW);
+      SetForegroundWindow(home_window_);
+    }
+    return;
+  }
   if (hwnd_ == nullptr) return;
   account_picker_.Close();
   if (launch_menu_.hwnd()) ShowWindow(launch_menu_.hwnd(), SW_HIDE);
@@ -72,7 +84,7 @@ void App::OnLinkRequest(std::string launch_request) {
       overlay.status = 1;
       overlay.title = T(L"Leave this experience?");
       overlay.body = T(L"Roblox will leave the experience you’re in and join the one you opened.");
-      overlay.actions = {{L"join.confirm", T(L"Join"), ButtonStyle::kStandard},
+      overlay.actions = {{L"join.confirm", T(L"Join"), ButtonStyle::kPlay},
                          {L"overlay.close", T(L"Stay"), ButtonStyle::kStandard}};
       ShowOverlay(std::move(overlay));
       return;
@@ -212,8 +224,8 @@ bool App::PlayAccountChoice(int* focus) {
   if (runtime_.running || !PathIsFile(paths_.runtime_exe) || !RobloxReady() || switching_) return false;
   RefreshInstanceAccounts();
   const int count = static_cast<int>(instance_accounts_.size());
-  const std::wstring current = SignedInAccountId(paths_.data_root, paths_.mac_client);
-  const bool unknown = current.empty() && HasSavedSignIn(paths_.data_root, paths_.mac_client);
+  const std::wstring current = SignedInAccountId(paths_.data_root);
+  const bool unknown = current.empty() && HasSavedSignIn(paths_.data_root);
   const bool another = count == 1 && !unknown && instance_accounts_[0].account.id != current;
   if (count < 2 && !another) return false;
   *focus = 0;

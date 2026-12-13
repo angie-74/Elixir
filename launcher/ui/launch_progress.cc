@@ -11,7 +11,6 @@
 #include <cmath>
 #include <utility>
 
-#include "core/diagnostics.h"
 #include "core/i18n.h"
 #include "resource.h"
 #include "ui/theme.h"
@@ -234,29 +233,13 @@ LRESULT LaunchProgress::OnMessage(UINT message, WPARAM wparam, LPARAM lparam) {
   return DefWindowProcW(hwnd_, message, wparam, lparam);
 }
 
-void LaunchProgress::ApplyBackdrop(bool system_backdrop) {
+void LaunchProgress::ApplyBackdrop(bool) {
   BOOL dark = TRUE;
   if (FAILED(DwmSetWindowAttribute(hwnd_, 20 , &dark, sizeof(dark)))) {
     DwmSetWindowAttribute(hwnd_, 19 , &dark, sizeof(dark));
   }
-  HIGHCONTRASTW contrast{};
-  contrast.cbSize = sizeof(contrast);
-  SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(contrast), &contrast, 0);
-  backdrop_ = false;
-  if (system_backdrop && (contrast.dwFlags & HCF_HIGHCONTRASTON) == 0) {
-    const DWORD build = CollectWindowsInfo().build;
-    if (build >= 22621) {
-      const int mica = 2;
-      backdrop_ = SUCCEEDED(DwmSetWindowAttribute(hwnd_, 38, &mica, sizeof(mica)));
-    } else if (build >= 22000) {
-      const BOOL mica = TRUE;
-      backdrop_ = SUCCEEDED(DwmSetWindowAttribute(hwnd_, 1029, &mica, sizeof(mica)));
-    }
-  }
-  if (backdrop_) {
-    const MARGINS margins{-1, -1, -1, -1};
-    DwmExtendFrameIntoClientArea(hwnd_, &margins);
-  }
+  const COLORREF caption = theme::kWindowRgb;
+  DwmSetWindowAttribute(hwnd_, 35, &caption, sizeof(caption));
   const int corners = 2;
   DwmSetWindowAttribute(hwnd_, 33 , &corners, sizeof(corners));
 }
@@ -299,13 +282,11 @@ void LaunchProgress::Build(Ui& ui, float width, float height) {
   const float left = 32.0f;
   const float right = width - 32.0f;
   const float center = width / 2.0f;
-  ui.AppIcon(D2D1::RectF(center - 40.0f, 46.0f, center + 40.0f, 126.0f));
-
   const float button_height = 32.0f;
   const float button_top = height - 16.0f - button_height;
-  const float bar_top = button_top - 16.0f - 4.0f;
   const float message_height = ui.TextHeight(view_.message, TextStyle::kStatus, right - left);
-  const float message_top = bar_top - 8.0f - message_height;
+  const float message_top = std::max(24.0f, (button_top - message_height) / 2.0f);
+  const float bar_top = std::min(button_top - 20.0f, message_top + message_height + 16.0f);
   ui.Text(left, message_top, right - left, view_.message, TextStyle::kStatus, theme::kText, Align::kCenter);
   ui.Label(D2D1::RectF(left, message_top, right, message_top + message_height), view_.message);
   ui.Progress(D2D1::RectF(left, bar_top, right, bar_top + 4.0f), view_.progress);

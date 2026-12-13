@@ -10,7 +10,6 @@
 #include <vector>
 
 #include "core/game_shortcuts.h"
-#include "core/mac_client.h"
 #include "core/mods.h"
 #include "core/shortcuts.h"
 #include "core/util.h"
@@ -49,7 +48,7 @@ void App::ChooseCustomFont() {
   FILEOPENDIALOGOPTIONS flags = 0;
   dialog->GetOptions(&flags);
   dialog->SetOptions(flags | FOS_FORCEFILESYSTEM | FOS_FILEMUSTEXIST | FOS_PATHMUSTEXIST);
-  if (FAILED(dialog->Show(hwnd_))) return;
+  if (FAILED(dialog->Show(IsWindow(home_window_) ? home_window_ : hwnd_))) return;
   ComPtr<IShellItem> item;
   PWSTR path = nullptr;
   if (FAILED(dialog->GetResult(&item)) || FAILED(item->GetDisplayName(SIGDN_FILESYSPATH, &path))) return;
@@ -60,8 +59,7 @@ void App::ChooseCustomFont() {
 
 void App::ApplyCustomFontFile(const std::wstring& font) {
   if (mods_.working) return;
-  const bool mac = config_.platform == kPlatformMac;
-  if (mac ? !config_.mac.present() : !config_.installed.present()) {
+  if (!config_.installed.present()) {
     mods_.message = T(L"Install Roblox first.");
     mods_.message_status = 1;
     Invalidate();
@@ -70,8 +68,7 @@ void App::ApplyCustomFontFile(const std::wstring& font) {
   mods_.working = true;
   mods_.message.clear();
   const std::wstring directory = ModsDirectory(paths_);
-  const std::wstring assets = mac ? MacClientResourcesDirectory(Utf8ToWide(config_.mac.install_dir))
-                                  : JoinPath(Utf8ToWide(config_.installed.install_dir), L"assets");
+  const std::wstring assets = JoinPath(Utf8ToWide(config_.installed.install_dir), L"assets");
   RunInBackground([this, directory, assets, font]() -> std::function<void()> {
     CustomFontResult result = ApplyCustomFont(directory, assets, font);
     return [this, result = std::move(result)] {

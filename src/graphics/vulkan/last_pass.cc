@@ -708,10 +708,19 @@ float ShaderMotionStart(const ShaderLook&) { return 0.006f; }
 
 float ShaderMotionRise(const ShaderLook&) { return 48.0f; }
 
+static float MotionGap(const float now[3], const float then[3]) {
+  return std::max(std::fabs(now[0] - then[0]),
+                  std::max(std::fabs(now[1] - then[1]), std::fabs(now[2] - then[2])));
+}
+
+float ShaderMotionTrust(const float now[3], const float then[3]) {
+  const float t = Clamp((MotionGap(now, then) - 0.35f) / 0.35f, 0.0f, 1.0f);
+  return 1.0f - t * t * (3.0f - 2.0f * t);
+}
+
 float ShaderMotionMoved(const ShaderLook& look, const float now[3], const float then[3]) {
-  const float apart = std::max(std::fabs(now[0] - then[0]),
-                               std::max(std::fabs(now[1] - then[1]), std::fabs(now[2] - then[2])));
-  return Clamp((apart - ShaderMotionStart(look)) * ShaderMotionRise(look), 0.0f, 1.0f);
+  return ShaderMotionTrust(now, then) *
+         Clamp((MotionGap(now, then) - ShaderMotionStart(look)) * ShaderMotionRise(look), 0.0f, 1.0f);
 }
 
 float ShaderBloomThreshold(const ShaderLook&) { return 1.00f; }

@@ -108,7 +108,7 @@ void App::JoinActivityGame(std::size_t index, bool same_server) {
   if (!runtime_.running && game.user_id > 0 && !switching_ && RobloxReady() &&
       PathIsFile(paths_.runtime_exe)) {
     const std::wstring id = std::to_wstring(game.user_id);
-    if (id != SignedInAccountId(paths_.data_root, paths_.mac_client)) {
+    if (id != SignedInAccountId(paths_.data_root)) {
       RefreshInstanceAccounts();
       for (const InstanceAccountRow& row : instance_accounts_) {
         if (row.account.id != id) continue;
@@ -235,14 +235,14 @@ float App::BuildActivity(Ui& ui, float x, float y, float width) {
     float bx = cx;
     if (!game.job_id.empty()) {
       if (ui.Button(L"activity.rejoin#0", D2D1::RectF(bx, cy, bx + rejoin_width, cy + theme::kButtonHeight),
-                    T(L"Rejoin server"), ButtonStyle::kStandard, can_join, 0,
+                    T(L"Rejoin server"), ButtonStyle::kPlay, can_join, glyph::kRefresh,
                     TF(L"Rejoin the server you last played {0} on", title))) {
         Defer([this] { JoinActivityGame(0, true); });
       }
       bx += rejoin_width + 8.0f;
     }
     if (ui.Button(L"activity.play#0", D2D1::RectF(bx, cy, bx + play_width, cy + theme::kButtonHeight), T(L"Play"),
-                  ButtonStyle::kStandard, can_join, 0, TF(L"Play {0}", title))) {
+                  ButtonStyle::kPlay, can_join, glyph::kPlay, TF(L"Play {0}", title))) {
       Defer([this] { JoinActivityGame(0, false); });
     }
     y = ui.EndCard(card, cy + theme::kButtonHeight);
@@ -334,7 +334,7 @@ float App::BuildActivity(Ui& ui, float x, float y, float width) {
       if (rejoin) {
         if (ui.Button(L"activity.rejoin#" + number,
                       D2D1::RectF(bx, button_top, bx + rejoin_width, button_top + theme::kButtonHeight),
-                      T(L"Rejoin server"), ButtonStyle::kSubtle, can_join, 0,
+                      T(L"Rejoin server"), ButtonStyle::kPlay, can_join, glyph::kRefresh,
                       TF(L"Rejoin the server you last played {0} on", title))) {
           Defer([this, index] { JoinActivityGame(index, true); });
         }
@@ -342,7 +342,7 @@ float App::BuildActivity(Ui& ui, float x, float y, float width) {
       }
       if (ui.Button(L"activity.play#" + number,
                     D2D1::RectF(bx, button_top, bx + play_width, button_top + theme::kButtonHeight), T(L"Play"),
-                    ButtonStyle::kSubtle, can_join, 0, TF(L"Play {0}", title))) {
+                    ButtonStyle::kPlay, can_join, glyph::kPlay, TF(L"Play {0}", title))) {
         Defer([this, index] { JoinActivityGame(index, false); });
       }
       bx += play_width + 8.0f;

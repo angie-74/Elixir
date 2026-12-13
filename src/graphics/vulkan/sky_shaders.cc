@@ -191,12 +191,6 @@ struct Twin {
   bool enlarged_said = false;
 };
 
-struct DepthSets {
-  VkImageView view = VK_NULL_HANDLE;
-  VkImageLayout layout = VK_IMAGE_LAYOUT_UNDEFINED;
-  VkDescriptorSet sets[2] = {};
-};
-
 struct PassInfo {
   int depth = -1;
   VkImageLayout depth_last = VK_IMAGE_LAYOUT_UNDEFINED;
@@ -226,7 +220,6 @@ struct JoinedPictures {
   std::chrono::steady_clock::time_point last;
   int waited = 0;
   int traced = 0;
-  std::vector<DepthSets> depth_sets;
 };
 
 struct PendingPicture {
@@ -244,6 +237,7 @@ struct AwaitedPicture {
 struct PostDevice {
   bool tried = false;
   std::string refused;
+  PostVk host;
   PostShared shared;
   std::vector<VkPipelineLayout> layouts;
 };
@@ -296,7 +290,6 @@ constexpr std::size_t kSkyAmbientAt = 224;
 constexpr std::size_t kLampColourAt = 240;
 constexpr std::size_t kAmbientNoCubeAt = 512;
 constexpr std::size_t kAmbientCubeEnd = 736;
-constexpr std::size_t kMostDepthSets = 4;
 constexpr int kWeatherSkyBinds = 6;
 constexpr std::size_t kMostSetPictures = 1u << 16;
 constexpr std::size_t kTemplateSlots = 256;
@@ -648,7 +641,7 @@ VkShaderModule OwnModuleLocked(Shaders& state, VkDevice device, const std::strin
     if (!state.translated) {
       if (ELIXIR_VK_HOST(vkCreateShaderModule)(device, &info, nullptr, &module) != VK_SUCCESS) module = VK_NULL_HANDLE;
     } else if (!RetargetOwnShader(code.words, code.bytes / 4, &moved, &why)) {
-      SayOnceLocked(state, "sky: Elixir's own shader " + name + " cannot be given the Mac client's layout: " + why);
+      SayOnceLocked(state, "sky: Elixir's own shader " + name + " cannot be given the target shader layout: " + why);
     } else {
       info.codeSize = moved.size() * sizeof(std::uint32_t);
       info.pCode = moved.data();
@@ -1330,11 +1323,7 @@ void DropDepthLocked(Shaders& state, std::uint64_t image) {
   if (known == state.depth_images.end()) return;
   const VkImageView own = known->second.own;
   if (own != VK_NULL_HANDLE) {
-    for (auto& joined : state.joined) {
-      std::vector<DepthSets>& sets = joined.second.depth_sets;
-      sets.erase(std::remove_if(sets.begin(), sets.end(), [own](const DepthSets& item) { return item.view == own; }),
-                 sets.end());
-    }
+    for (auto& joined : state.joined) ForgetPostDepth(joined.second.pictures, own);
     ELIXIR_VK_HOST(vkDestroyImageView)(known->second.device, own, nullptr);
   }
   state.depth_images.erase(known);
@@ -1376,7 +1365,8 @@ PostDevice* PostDeviceLocked(Shaders& state, VkDevice device) {
       if (state.look.Pictures() && !PostFormatFits(properties)) {
         post.refused = "the graphics card cannot draw into the kind of picture they need";
       } else {
-        MakePostShared(HostPost(), device, state.look, state.scene_on, known->second.memory, &post.shared,
+        post.host = HostPost();
+        MakePostShared(post.host, device, state.look, state.scene_on, known->second.memory, &post.shared,
                        &post.refused);
       }
     }
@@ -1442,7 +1432,7 @@ JoinedPictures* PicturesLocked(Shaders& state, VkDevice device, PostDevice* post
     made.refused = Format("it is read in a way Elixir does not know (layout %d)", static_cast<int>(picture.layout));
   } else {
     made.image = view->second.image;
-    if (MakePostPictures(HostPost(), post->shared, card->second.memory, picture.view, picture.layout,
+    if (MakePostPictures(post->host, post->shared, card->second.memory, picture.view, picture.layout,
                          view->second.extent, &made.pictures, &made.refused) &&
         (post->shared.history || post->shared.bloom)) {
       Log("shaders: bloom and motion blur keep pictures of their own beside the game's (%u x %u, format %d, %zu bloom "
@@ -1471,25 +1461,6 @@ VkImageView DepthViewLocked(DepthImage* image, VkDevice device, VkImage handle) 
   image->own = made;
   image->device = device;
   return made;
-}
-
-VkDescriptorSet DepthSetLocked(PostDevice* post, JoinedPictures* pictures, int index, VkImageView view,
-                               VkImageLayout layout) {
-  for (const DepthSets& known : pictures->depth_sets) {
-    if (known.view == view && known.layout == layout) return known.sets[index];
-  }
-  if (pictures->depth_sets.size() >= kMostDepthSets) return VK_NULL_HANDLE;
-  DepthSets made;
-  made.view = view;
-  made.layout = layout;
-  const PostVk host = HostPost();
-  if (!MakeJoinSet(host, post->shared, pictures->pictures, 0, view, layout, &made.sets[0])) return VK_NULL_HANDLE;
-  made.sets[1] = made.sets[0];
-  if (post->shared.history && !MakeJoinSet(host, post->shared, pictures->pictures, 1, view, layout, &made.sets[1])) {
-    return VK_NULL_HANDLE;
-  }
-  pictures->depth_sets.push_back(made);
-  return made.sets[index];
 }
 
 bool WeatherDrawLocked(Shaders& state, const Recording& recording, Twin* twin, PostDevice* post,
@@ -1534,7 +1505,7 @@ bool WeatherDrawLocked(Shaders& state, const Recording& recording, Twin* twin, P
     } else {
       const VkImageView own = DepthViewLocked(&image->second, twin->device, recording.depth);
       const VkDescriptorSet with =
-          own == VK_NULL_HANDLE ? VK_NULL_HANDLE : DepthSetLocked(post, pictures, index, own, layout);
+          PostDepthJoin(post->host, post->shared, pictures->pictures, index, own, layout);
       if (with == VK_NULL_HANDLE) {
         unread = "the graphics driver gave no way to read it";
       } else {
@@ -1711,7 +1682,6 @@ void AppendPost(VkCommandBuffer commands) {
   state.pending.erase(found);
   g_pending.store(BloomOfKeys(state.pending), std::memory_order_release);
   const auto now = std::chrono::steady_clock::now();
-  const PostVk host = HostPost();
   for (const PendingPicture& item : list) {
     if (item.dropped) continue;
     const auto joined = state.joined.find(item.view);
@@ -1735,7 +1705,7 @@ void AppendPost(VkCommandBuffer commands) {
           pictures.pictures.history[1].extent.width, pictures.pictures.history[1].extent.height, target,
           kept ? "with" : "without", seconds * 1000.0);
     }
-    RecordPost(host, shared, pictures.pictures, state.look, commands, target, kept,
+    RecordPost(post->second.host, shared, pictures.pictures, state.look, commands, target, kept,
                kept ? ShaderMotionKept(state.look, seconds) : 0.0f);
     pictures.last = now;
     pictures.timed = true;
@@ -3031,7 +3001,7 @@ void ConfigureSkyShaders(const SkyOptions& options) {
   const bool rains = state.scene_on;
   const bool lit = state.light_match.on;
   g_values.store(fog || rains || lit, std::memory_order_release);
-  g_weather.store(rains, std::memory_order_release);
+  g_weather.store(state.depth_wanted, std::memory_order_release);
   g_scene_watch.store(fog || rains || lit, std::memory_order_release);
   g_in_game.store(true, std::memory_order_release);
   if (!state.sky.empty() && SkyUsesMaps(state.sky)) {
@@ -3386,7 +3356,7 @@ bool WidenSkyTarget(VkDevice device, const VkImageCreateInfo& info, VkImageCreat
   {
     Shaders& state = State();
     std::lock_guard<std::mutex> lock(state.mutex);
-    if (!state.weather_depth) return false;
+    if (!state.depth_wanted) return false;
     const auto known = state.devices.find(Key(device));
     if (known == state.devices.end()) return false;
     card = known->second.physical;
@@ -3945,7 +3915,7 @@ ELIXIR_SYSV void elixir_vk_intercept_vkUpdateDescriptorSets(VkDevice device, uin
                                                             const VkCopyDescriptorSet* pDescriptorCopies) {
   ELIXIR_VK_HOST(vkUpdateDescriptorSets)(device, descriptorWriteCount, pDescriptorWrites, descriptorCopyCount,
                                          pDescriptorCopies);
-  if (vk::g_active.load(std::memory_order_relaxed)) {
+  if (vk::g_trace.load(std::memory_order_relaxed)) {
     vk::Shaders& traced = vk::State();
     std::lock_guard<std::mutex> lock(traced.mutex);
     for (uint32_t i = 0; traced.trace && pDescriptorWrites != nullptr && i < descriptorWriteCount; ++i) {

@@ -244,35 +244,7 @@ struct Push {
   float more[4];
 };
 
-void Step(const PostVk& vk, const PostShared& shared, VkCommandBuffer commands, VkRenderPass pass,
-          VkFramebuffer frame, VkExtent2D extent, VkPipeline pipeline, VkDescriptorSet source, VkDescriptorSet second,
-          VkExtent2D source_extent, const float values[4], const float more[4]) {
-  VkRenderPassBeginInfo begin{};
-  begin.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
-  begin.renderPass = pass;
-  begin.framebuffer = frame;
-  begin.renderArea = VkRect2D{{0, 0}, extent};
-  vk.CmdBeginRenderPass(commands, &begin, VK_SUBPASS_CONTENTS_INLINE);
-  vk.CmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
-  const VkViewport viewport{0.0f, 0.0f, static_cast<float>(extent.width), static_cast<float>(extent.height), 0.0f,
-                            1.0f};
-  vk.CmdSetViewport(commands, 0, 1, &viewport);
-  vk.CmdSetScissor(commands, 0, 1, &begin.renderArea);
-  const VkDescriptorSet sets[2] = {source, second};
-  vk.CmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, shared.layout, 0, 2, sets, 0, nullptr);
-  Push push{};
-  push.size[0] = 1.0f / static_cast<float>(extent.width);
-  push.size[1] = 1.0f / static_cast<float>(extent.height);
-  push.size[2] = 1.0f / static_cast<float>(source_extent.width);
-  push.size[3] = 1.0f / static_cast<float>(source_extent.height);
-  for (int i = 0; i < 4; ++i) {
-    push.values[i] = values[i];
-    push.more[i] = more[i];
-  }
-  vk.CmdPushConstants(commands, shared.layout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, kPushBytes, &push);
-  vk.CmdDraw(commands, 3, 1, 0, 0);
-  vk.CmdEndRenderPass(commands);
-}
+static_assert(sizeof(Push) == kPushBytes);
 
 }
 
@@ -376,8 +348,10 @@ bool MakePostShared(const PostVk& vk, VkDevice device, const ShaderLook& look, b
   set.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
   set.bindingCount = 1;
   set.pBindings = &source;
-  result = vk.CreateDescriptorSetLayout(device, &set, nullptr, &shared->source_layout);
-  if (result != VK_SUCCESS) return failed("a set layout", result);
+  if (shared->history || shared->bloom) {
+    result = vk.CreateDescriptorSetLayout(device, &set, nullptr, &shared->source_layout);
+    if (result != VK_SUCCESS) return failed("a set layout", result);
+  }
   VkDescriptorSetLayoutBinding joined[5] = {};
   std::uint32_t joined_count = 0;
   if (shared->history) {
@@ -401,6 +375,7 @@ bool MakePostShared(const PostVk& vk, VkDevice device, const ShaderLook& look, b
   set.pBindings = joined;
   result = vk.CreateDescriptorSetLayout(device, &set, nullptr, &shared->join_layout);
   if (result != VK_SUCCESS) return failed("a set layout", result);
+  if (!shared->history && !shared->bloom) return true;
 
   const VkPushConstantRange range{VK_SHADER_STAGE_FRAGMENT_BIT, 0, kPushBytes};
   const VkDescriptorSetLayout sources[2] = {shared->source_layout, shared->source_layout};
@@ -415,16 +390,18 @@ bool MakePostShared(const PostVk& vk, VkDevice device, const ShaderLook& look, b
 
   result = MakePass(vk, device, false, 1, &shared->fresh_pass);
   if (result != VK_SUCCESS) return failed("a render pass", result);
-  result = MakePass(vk, device, true, 1, &shared->kept_pass);
-  if (result != VK_SUCCESS) return failed("a render pass", result);
+  if (shared->bloom) {
+    result = MakePass(vk, device, true, 1, &shared->kept_pass);
+    if (result != VK_SUCCESS) return failed("a render pass", result);
+  }
   const bool together = shared->history && shared->bloom;
   if (together) {
     result = MakePass(vk, device, false, 2, &shared->both_pass);
     if (result != VK_SUCCESS) return failed("a render pass", result);
   }
-  if (!shared->history && !shared->bloom) return true;
-
+  const std::size_t gather = together ? kBoth : (shared->history ? kBlend : kBright);
   for (std::size_t i = 0; i < std::size(kCodes); ++i) {
+    if (i != kWhole && i != gather && !(shared->bloom && (i == kDown || i == kUp))) continue;
     VkShaderModuleCreateInfo module{};
     module.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
     module.codeSize = kCodes[i].count * sizeof(std::uint32_t);
@@ -533,9 +510,11 @@ bool MakePostPictures(const PostVk& vk, const PostShared& shared, const VkPhysic
     }
   }
 
-  result = MakeSet(vk, shared, pictures->pool, shared.source_layout, &pictures->scene);
-  if (result != VK_SUCCESS) return failed("a set", result);
-  WritePicture(vk, shared, pictures->scene, 0, scene, scene_layout);
+  if (shared.history || shared.bloom) {
+    result = MakeSet(vk, shared, pictures->pool, shared.source_layout, &pictures->scene);
+    if (result != VK_SUCCESS) return failed("a set", result);
+    WritePicture(vk, shared, pictures->scene, 0, scene, scene_layout);
+  }
   for (PostLevel& made : pictures->levels) {
     result = MakeSet(vk, shared, pictures->pool, shared.source_layout, &made.source);
     if (result != VK_SUCCESS) return failed("a set", result);
@@ -592,6 +571,34 @@ bool MakeJoinSet(const PostVk& vk, const PostShared& shared, const PostPictures&
   return true;
 }
 
+VkDescriptorSet PostDepthJoin(const PostVk& vk, const PostShared& shared, PostPictures& pictures, int history,
+                              VkImageView depth, VkImageLayout layout) {
+  if (!shared.weather || depth == VK_NULL_HANDLE || history < 0 || history > 1) return VK_NULL_HANDLE;
+  if (!shared.history) history = 0;
+  PostDepthSet* spare = nullptr;
+  for (PostDepthSet& slot : pictures.depth_sets[history]) {
+    if (slot.view == depth && slot.layout == layout) return slot.set;
+    if (slot.view == VK_NULL_HANDLE && (!spare || slot.set != VK_NULL_HANDLE)) spare = &slot;
+  }
+  if (!spare) return VK_NULL_HANDLE;
+  if (spare->set != VK_NULL_HANDLE) {
+    WritePicture(vk, shared, spare->set, kJoinDepthBinding, depth, layout, true);
+  } else if (!MakeJoinSet(vk, shared, pictures, history, depth, layout, &spare->set)) {
+    return VK_NULL_HANDLE;
+  }
+  spare->view = depth;
+  spare->layout = layout;
+  return spare->set;
+}
+
+void ForgetPostDepth(PostPictures& pictures, VkImageView depth) {
+  for (auto& row : pictures.depth_sets) {
+    for (PostDepthSet& slot : row) {
+      if (slot.view == depth) slot.view = VK_NULL_HANDLE;
+    }
+  }
+}
+
 void FreePostPictures(const PostVk& vk, VkDevice device, PostPictures* pictures) {
   if (device != VK_NULL_HANDLE && vk.Whole()) {
     for (const VkFramebuffer frame : pictures->both_frames) {
@@ -606,35 +613,70 @@ void FreePostPictures(const PostVk& vk, VkDevice device, PostPictures* pictures)
 
 void RecordPost(const PostVk& vk, const PostShared& shared, const PostPictures& pictures, const ShaderLook& look,
                 VkCommandBuffer commands, int history_target, bool history_kept, float kept) {
-  const float nothing[4] = {0.0f, 0.0f, 0.0f, 0.0f};
   const std::size_t count = pictures.levels.size();
   const bool glows = shared.bloom && count >= 2;
   const bool trails = shared.history && (history_target == 0 || history_target == 1) &&
                       pictures.history[history_target].frame != VK_NULL_HANDLE;
-  const float bright[4] = {ShaderBloomThreshold(look), ShaderBloomKnee(look),
-                           glows ? 1.0f / static_cast<float>(count - 1) : 0.0f, ShaderBloomColour(look)};
+  if (!glows && !trails) return;
   const float held = history_kept ? std::min(1.0f, std::max(0.0f, kept)) : 0.0f;
-  const float blend[4] = {held, ShaderMotionStart(look), ShaderMotionRise(look), history_kept ? 1.0f : 0.0f};
-  const VkDescriptorSet before =
-      trails && history_kept ? pictures.history[1 - history_target].source : pictures.scene;
+  Push push{{},
+            {ShaderBloomThreshold(look), ShaderBloomKnee(look),
+             glows ? 1.0f / static_cast<float>(count - 1) : 0.0f, ShaderBloomColour(look)},
+            {held, ShaderMotionStart(look), ShaderMotionRise(look), history_kept ? 1.0f : 0.0f}};
+  VkPipeline bound = VK_NULL_HANDLE;
+  const auto step = [&](VkRenderPass pass, VkPipeline pipeline, VkFramebuffer frame, VkExtent2D extent,
+                        VkDescriptorSet source, VkExtent2D source_extent, VkDescriptorSet history = VK_NULL_HANDLE) {
+    VkRenderPassBeginInfo begin{};
+    begin.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
+    begin.renderPass = pass;
+    begin.framebuffer = frame;
+    begin.renderArea = VkRect2D{{0, 0}, extent};
+    vk.CmdBeginRenderPass(commands, &begin, VK_SUBPASS_CONTENTS_INLINE);
+    const bool first = bound == VK_NULL_HANDLE;
+    if (pipeline != bound) {
+      vk.CmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
+      bound = pipeline;
+    }
+    if (first) {
+      const VkViewport viewport{0.0f, 0.0f, static_cast<float>(extent.width), static_cast<float>(extent.height),
+                                0.0f, 1.0f};
+      vk.CmdSetViewport(commands, 0, 1, &viewport);
+    }
+    vk.CmdSetScissor(commands, 0, 1, &begin.renderArea);
+    const VkDescriptorSet sets[2] = {source, history};
+    vk.CmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, shared.layout, 0,
+                             history == VK_NULL_HANDLE ? 1u : 2u, sets, 0, nullptr);
+    push.size[0] = 1.0f / static_cast<float>(extent.width);
+    push.size[1] = 1.0f / static_cast<float>(extent.height);
+    push.size[2] = 1.0f / static_cast<float>(source_extent.width);
+    push.size[3] = 1.0f / static_cast<float>(source_extent.height);
+    vk.CmdPushConstants(commands, shared.layout, VK_SHADER_STAGE_FRAGMENT_BIT, 0,
+                        first ? kPushBytes : sizeof(push.size), &push);
+    vk.CmdDraw(commands, 3, 1, 0, 0);
+    vk.CmdEndRenderPass(commands);
+  };
+
+  const VkDescriptorSet before = trails && history_kept ? pictures.history[1 - history_target].source : pictures.scene;
   if (glows && trails && pictures.both_frames[history_target] != VK_NULL_HANDLE) {
-    Step(vk, shared, commands, shared.both_pass, pictures.both_frames[history_target], pictures.levels[0].extent,
-         shared.both, pictures.scene, before, pictures.extent, bright, blend);
+    step(shared.both_pass, shared.both, pictures.both_frames[history_target], pictures.levels[0].extent,
+         pictures.scene, pictures.extent, before);
   } else if (trails) {
-    Step(vk, shared, commands, shared.fresh_pass, pictures.history[history_target].frame,
-         pictures.history[history_target].extent, shared.blend, pictures.scene, before, pictures.extent, bright, blend);
-  } else if (glows) {
-    Step(vk, shared, commands, shared.fresh_pass, pictures.levels[0].frame, pictures.levels[0].extent, shared.bright,
-         pictures.scene, pictures.scene, pictures.extent, bright, blend);
+    const PostLevel& target = pictures.history[history_target];
+    step(shared.fresh_pass, shared.blend, target.frame, target.extent, pictures.scene, pictures.extent, before);
+  } else {
+    const PostLevel& target = pictures.levels[0];
+    step(shared.fresh_pass, shared.bright, target.frame, target.extent, pictures.scene, pictures.extent);
   }
   if (!glows) return;
   for (std::size_t i = 1; i < count; ++i) {
-    Step(vk, shared, commands, shared.fresh_pass, pictures.levels[i].frame, pictures.levels[i].extent, shared.down,
-         pictures.levels[i - 1].source, pictures.levels[i - 1].source, pictures.levels[i - 1].extent, nothing, nothing);
+    const PostLevel& target = pictures.levels[i];
+    const PostLevel& input = pictures.levels[i - 1];
+    step(shared.fresh_pass, shared.down, target.frame, target.extent, input.source, input.extent);
   }
   for (std::size_t i = count - 1; i >= 2; --i) {
-    Step(vk, shared, commands, shared.kept_pass, pictures.levels[i - 1].frame, pictures.levels[i - 1].extent, shared.up,
-         pictures.levels[i].source, pictures.levels[i].source, pictures.levels[i].extent, nothing, nothing);
+    const PostLevel& target = pictures.levels[i - 1];
+    const PostLevel& input = pictures.levels[i];
+    step(shared.kept_pass, shared.up, target.frame, target.extent, input.source, input.extent);
   }
 }
 

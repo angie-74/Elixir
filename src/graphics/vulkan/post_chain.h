@@ -101,6 +101,12 @@ struct PostLevel {
   VkExtent2D extent{};
 };
 
+struct PostDepthSet {
+  VkImageView view = VK_NULL_HANDLE;
+  VkImageLayout layout = VK_IMAGE_LAYOUT_UNDEFINED;
+  VkDescriptorSet set = VK_NULL_HANDLE;
+};
+
 struct PostPictures {
   VkExtent2D extent{};
   VkImageView scene_view = VK_NULL_HANDLE;
@@ -108,6 +114,7 @@ struct PostPictures {
   VkDescriptorPool pool = VK_NULL_HANDLE;
   VkDescriptorSet scene = VK_NULL_HANDLE;
   VkDescriptorSet joins[2] = {};
+  PostDepthSet depth_sets[2][kPostMostJoinSets / 2 - 1];
   VkFramebuffer both_frames[2] = {};
   PostLevel history[2];
   std::vector<PostLevel> levels;
@@ -128,6 +135,9 @@ void FreePostPictures(const PostVk& vk, VkDevice device, PostPictures* pictures)
 
 bool MakeJoinSet(const PostVk& vk, const PostShared& shared, const PostPictures& pictures, int history,
                  VkImageView depth, VkImageLayout depth_layout, VkDescriptorSet* set);
+VkDescriptorSet PostDepthJoin(const PostVk& vk, const PostShared& shared, PostPictures& pictures, int history,
+                              VkImageView depth, VkImageLayout layout);
+void ForgetPostDepth(PostPictures& pictures, VkImageView depth);
 
 void RecordPost(const PostVk& vk, const PostShared& shared, const PostPictures& pictures, const ShaderLook& look,
                 VkCommandBuffer commands, int history_target, bool history_kept, float kept);
