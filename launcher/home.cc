@@ -23,7 +23,8 @@ std::string App::HomeAction(std::string_view request) {
   const auto data = Json::Parse(request, &error);
   if (!data || !data->is_object()) return R"({"error":"Invalid launcher request"})";
   const std::string action = data->GetString("action");
-  if (action == "play" || action == "replay" || action == "play-place" || action == "account-picker")
+  if (action == "play" || action == "replay" || action == "play-place" ||
+      action == "account-picker" || action == "add-account")
     RefreshMotionSetting();
   if (action == "flags-read" || action == "flags-save") return DesktopFlags(*data);
   if (action == "global-read" || action == "global-save") return DesktopGlobal(*data);
@@ -82,7 +83,17 @@ std::string App::HomeAction(std::string_view request) {
     output.Set("inputs", devices(audio_input_devices_));
     return output.Dump(-1);
   }
-  if (action == "launch-cancel") {
+  if (action == "add-account") {
+    if (!RobloxReady() || config_.installed.package != kRobloxPackage || !PathIsFile(paths_.runtime_exe))
+      return R"({"error":"Install Roblox before adding an account."})";
+    if (account_selection_busy() || pending_join_ || play_after_roblox_install_ ||
+        (runtime_.running && !runtime_.window_shown) || PackageWorkRunning() || RobloxUpdateRunning() ||
+        cache_.clearing || update_.play_when_checked || update_.stage == UpdateFlow::Stage::kDownloading ||
+        update_.stage == UpdateFlow::Stage::kInstalling)
+      return R"({"error":"Finish the current action before adding an account."})";
+    const auto target = runtime_.running ? AccountTarget::kNewInstance : AccountTarget::kPlay;
+    StartAccount(static_cast<int>(instance_accounts_.size()), target);
+  } else if (action == "launch-cancel") {
     if (desktop_can_cancel_ && runtime_.running && !runtime_.window_shown) {
       CloseLaunchProgress();
       StopRuntime();
@@ -252,7 +263,7 @@ std::string App::HomeAction(std::string_view request) {
   }
   result.Set("config", ConfigToJson(config_));
   result.Set("running", runtime_.running);
-  result.Set("busy", RobloxUpdateRunning() || PackageWorkRunning() || preparing_assets_ || switching_ ||
+  result.Set("busy", RobloxUpdateRunning() || PackageWorkRunning() || preparing_assets_ || switching_ || opening_window_ ||
                      !desktop_progress_.empty() || update_.stage == UpdateFlow::Stage::kDownloading ||
                      update_.stage == UpdateFlow::Stage::kInstalling);
   result.Set("canCancelLaunch", desktop_can_cancel_);

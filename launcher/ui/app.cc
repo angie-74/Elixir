@@ -945,7 +945,7 @@ void App::StopFrameClock() {
 void App::RefreshMotionSetting() {
   std::string text;
   if (paths_.data_root.empty() ||
-      !ReadFileBytes(JoinPath(paths_.data_root, L"home-layout.json"), &text, nullptr, 4096)) return;
+      !ReadFileBytes(JoinPath(paths_.data_root, L"home-layout.json"), &text, nullptr, 65536)) return;
   const auto layout = Json::Parse(text, nullptr);
   const bool enabled = !layout || layout->GetBool("animations", true);
   if (motion_enabled_ != enabled) {
@@ -2180,6 +2180,7 @@ void App::ShowLaunchProgress(const std::wstring& message, bool can_cancel) {
   view.message = message;
   if (RobloxReady()) view.version = TF(L"Version: {0}", Utf8ToWide(config_.installed.version_name));
   view.cancel_enabled = can_cancel;
+  view.motion = motion_enabled_;
   launch_progress_.Show(std::move(view), [this] {
     Post([this] {
       CloseLaunchProgress();

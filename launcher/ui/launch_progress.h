@@ -24,6 +24,7 @@ class LaunchProgress {
     std::wstring version;
     float progress = -1.0f;
     bool cancel_enabled = true;
+    bool motion = true;
   };
 
   LaunchProgress() = default;
@@ -43,7 +44,7 @@ class LaunchProgress {
  private:
   static LRESULT CALLBACK WindowProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam);
   LRESULT OnMessage(UINT message, WPARAM wparam, LPARAM lparam);
-  void ApplyBackdrop(bool system_backdrop);
+  void ApplyAppearance();
   void Paint();
   void Build(Ui& ui, float width, float height);
   bool OverCancel(POINT client) const;
@@ -55,7 +56,6 @@ class LaunchProgress {
   View view_;
   std::function<void()> on_cancel_;
   bool cancelled_ = false;
-  bool backdrop_ = false;
   bool renderer_ok_ = false;
   bool renderer_ready_ = false;
   Renderer renderer_;
@@ -63,7 +63,7 @@ class LaunchProgress {
   Animator animator_;
   std::vector<ControlRecord> records_;
   D2D1_RECT_F cancel_{};
-  ULONGLONG opened_at_ = 0;
+  double opened_at_ = 0;
   bool tracking_mouse_ = false;
 };
 

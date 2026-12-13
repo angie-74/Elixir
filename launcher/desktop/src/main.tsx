@@ -7,6 +7,7 @@ import {GameBackdrop, Home, Library, Cover, SearchField} from './Games'
 import {Charts, ChartShelf, GameDetails} from './Catalog'
 import Friends, {Pins, usePinned, profilePins, type Destination} from './Friends'
 import ProfilesMenu, {useAccounts} from './Profiles'
+import {LaunchProgress} from './Progress'
 import {smoothWheel} from './scroll'
 import News, {Source} from './News'
 import Settings, {hasUnsavedSettings, pages, saveSettings} from './Settings'
@@ -257,6 +258,11 @@ function App() {
   const props = {games,state,go,send,select}
   const question = questions[0]
   const installed = !!state.config?.installed?.version_name
+  async function addAccount() {
+    profiles.choose('auto')
+    await send('add-account')
+    await profiles.refresh()
+  }
   function chooseForPlay() {
     if (!installed) void go('Installation')
     else {
@@ -274,7 +280,7 @@ function App() {
         {tabs.map(tab => <button key={tab} aria-current={page===tab?'page':undefined} onClick={() => tab === 'Friends' ? openSocial('connections') : go(tab)}>{tab}</button>)}
       </nav>
       <div className="drag" data-tauri-drag-region=""/>
-      <ProfilesMenu switchView={()=>{if (page==='Friends') navigate({section:'connections'})}} profiles={profiles} state={state} view={()=>openSocial('people',account?.id)} play={chooseForPlay}/>
+      <ProfilesMenu switchView={()=>{if (page==='Friends') navigate({section:'connections'})}} profiles={profiles} state={state} view={()=>openSocial('people',account?.id)} play={chooseForPlay} add={addAccount}/>
       <button className="pill utility" aria-label="Installation" title="Installation and updates" onClick={() => go('Installation')}><DownloadSimple size={18}/></button>
       <button className="pill utility" aria-label="Search" title="Search  Ctrl+K" onClick={() => setSearch(true)}><MagnifyingGlass size={18}/></button>
       <div className="pill window-controls">
@@ -298,12 +304,12 @@ function App() {
       page === 'News' ? <News stories={stories} loading={loading} refresh={reload}/> :
       <main className="settings-frame"><Settings state={state} layout={layout} onLayout={setLayout} section={section} onSection={setSection} notify={notify} refresh={refresh}/></main>}
       </TabPanel>}
-    {(message || state.busy) && <aside role="status" className="toast">
-      <span>{message || 'Working…'}</span>
-      {state.busy && <progress max="100" value={state.progress >= 0 ? state.progress : undefined}/>}
-      {state.canCancelLaunch && <button onClick={() => send('launch-cancel')}>Cancel</button>}
-      {(!state.busy || toast) && <button className="bare" aria-label="Dismiss" onClick={() => {setToast(''); dismiss(state.status)}}><X/></button>}
-    </aside>}
+    {state.busy ? <LaunchProgress message={state.status || message || 'Working…'} value={state.progress}
+      cancel={state.canCancelLaunch ? () => {void send('launch-cancel')} : undefined}/> : message &&
+      <aside role="status" className="toast">
+        <span>{message}</span>
+        <button className="bare" aria-label="Dismiss" onClick={() => {setToast(''); dismiss(state.status)}}><X/></button>
+      </aside>}
     {picked && <Dialog name={picked.title} close={() => pick(undefined)}>
       <GameDetails game={picked} state={state} close={() => pick(undefined)} play={playPicked}/>
     </Dialog>}

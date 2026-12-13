@@ -32,11 +32,30 @@ HICON AppIcon(int size) {
 }
 
 double NowMs() {
-  LARGE_INTEGER frequency{};
+  static const double milliseconds_per_tick = [] {
+    LARGE_INTEGER frequency{};
+    QueryPerformanceFrequency(&frequency);
+    return 1000.0 / static_cast<double>(frequency.QuadPart);
+  }();
   LARGE_INTEGER counter{};
-  QueryPerformanceFrequency(&frequency);
   QueryPerformanceCounter(&counter);
-  return static_cast<double>(counter.QuadPart) * 1000.0 / static_cast<double>(frequency.QuadPart);
+  return static_cast<double>(counter.QuadPart) * milliseconds_per_tick;
+}
+
+void DrawProgress(Ui& ui, const D2D1_RECT_F& track, float progress, bool motion) {
+  if (progress >= 0.0f) {
+    ui.Progress(track, progress);
+    return;
+  }
+  constexpr float kCycle = 3.6f;
+  constexpr float kTau = 6.2831853f;
+  const float phase = std::fmod(ui.state().animation, kCycle) * (kTau / kCycle);
+  const float position = motion ? 0.5f - 0.5f * std::cos(phase) : 0.5f;
+  const float width = track.right - track.left;
+  const float length = width * (0.18f + 0.56f * position * (1.0f - position));
+  const float left = track.left + position * (width - length);
+  ui.Fill(track, theme::White(0.12f), 2.0f);
+  ui.Fill(D2D1::RectF(left, track.top, left + length, track.bottom), theme::White(1.0f), 2.0f);
 }
 
 }
@@ -51,6 +70,7 @@ bool LaunchProgress::Show(View view, std::function<void()> on_cancel, bool offsc
   on_cancel_ = std::move(on_cancel);
   cancelled_ = false;
   if (hwnd_ != nullptr) {
+    ApplyAppearance();
     InvalidateRect(hwnd_, nullptr, FALSE);
     ShowTaskbarProgress();
     return true;
@@ -92,19 +112,21 @@ bool LaunchProgress::Show(View view, std::function<void()> on_cancel, bool offsc
     x = GetSystemMetrics(SM_XVIRTUALSCREEN) + GetSystemMetrics(SM_CXVIRTUALSCREEN) + 64;
     y = GetSystemMetrics(SM_YVIRTUALSCREEN);
   }
-  ApplyBackdrop(!offscreen);
   SetWindowPos(hwnd_, nullptr, x, y, width, height, SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
-  opened_at_ = GetTickCount64();
-  SetTimer(hwnd_, kFrameTimer, kFrameIntervalMs, nullptr);
+  opened_at_ = NowMs();
+  animator_ = Animator{};
+  ApplyAppearance();
   ShowWindow(hwnd_, offscreen ? SW_SHOWNOACTIVATE : SW_SHOWNORMAL);
   if (!offscreen) SetForegroundWindow(hwnd_);
-  UpdateWindow(hwnd_);
+  RedrawWindow(hwnd_, nullptr, nullptr, RDW_INVALIDATE | RDW_UPDATENOW);
   ShowTaskbarProgress();
   return true;
 }
 
 void LaunchProgress::Update(View view) {
+  const bool motion_changed = view.motion != view_.motion;
   view_ = std::move(view);
+  if (hwnd_ != nullptr && motion_changed) ApplyAppearance();
   if (hwnd_ == nullptr) return;
   InvalidateRect(hwnd_, nullptr, FALSE);
   ShowTaskbarProgress();
@@ -161,6 +183,10 @@ LRESULT LaunchProgress::OnMessage(UINT message, WPARAM wparam, LPARAM lparam) {
     case WM_TIMER:
       if (wparam == kFrameTimer && !IsIconic(hwnd_)) InvalidateRect(hwnd_, nullptr, FALSE);
       return 0;
+    case WM_SETTINGCHANGE:
+      ApplyAppearance();
+      InvalidateRect(hwnd_, nullptr, FALSE);
+      break;
     case WM_SIZE:
       renderer_.Resize(LOWORD(lparam), HIWORD(lparam));
       return 0;
@@ -171,6 +197,7 @@ LRESULT LaunchProgress::OnMessage(UINT message, WPARAM wparam, LPARAM lparam) {
       const int width = static_cast<int>(std::lround(kLaunchProgressWidth * static_cast<float>(dpi_) / 96.0f));
       const int height = static_cast<int>(std::lround(kLaunchProgressHeight * static_cast<float>(dpi_) / 96.0f));
       SetWindowPos(hwnd_, nullptr, suggested->left, suggested->top, width, height, SWP_NOZORDER | SWP_NOACTIVATE);
+      ApplyAppearance();
       return 0;
     }
     case WM_MOUSEMOVE: {
@@ -233,15 +260,23 @@ LRESULT LaunchProgress::OnMessage(UINT message, WPARAM wparam, LPARAM lparam) {
   return DefWindowProcW(hwnd_, message, wparam, lparam);
 }
 
-void LaunchProgress::ApplyBackdrop(bool) {
+void LaunchProgress::ApplyAppearance() {
+  if (view_.motion) SetTimer(hwnd_, kFrameTimer, kFrameIntervalMs, nullptr);
+  else KillTimer(hwnd_, kFrameTimer);
   BOOL dark = TRUE;
   if (FAILED(DwmSetWindowAttribute(hwnd_, 20 , &dark, sizeof(dark)))) {
     DwmSetWindowAttribute(hwnd_, 19 , &dark, sizeof(dark));
   }
-  const COLORREF caption = theme::kWindowRgb;
+  const COLORREF caption = RGB(24, 24, 24);
   DwmSetWindowAttribute(hwnd_, 35, &caption, sizeof(caption));
   const int corners = 2;
-  DwmSetWindowAttribute(hwnd_, 33 , &corners, sizeof(corners));
+  if (FAILED(DwmSetWindowAttribute(hwnd_, 33, &corners, sizeof(corners)))) {
+    RECT client{};
+    if (!GetClientRect(hwnd_, &client)) return;
+    const int diameter = MulDiv(16, dpi_, 96);
+    const auto region = CreateRoundRectRgn(0, 0, client.right + 1, client.bottom + 1, diameter, diameter);
+    if (region && !SetWindowRgn(hwnd_, region, TRUE)) DeleteObject(region);
+  }
 }
 
 void LaunchProgress::Paint() {
@@ -251,13 +286,14 @@ void LaunchProgress::Paint() {
     RECT client{};
     GetClientRect(hwnd_, &client);
     const float scale = static_cast<float>(dpi_) / 96.0f;
-    state_.animation = static_cast<float>(GetTickCount64() - opened_at_) / 1000.0f;
-    animator_.BeginFrame(NowMs(), true);
+    const double now = NowMs();
+    state_.animation = static_cast<float>((now - opened_at_) / 1000.0);
+    animator_.BeginFrame(now, view_.motion);
     state_.animator = &animator_;
     ID2D1RenderTarget* target = renderer_.target();
     target->BeginDraw();
     target->SetTransform(D2D1::Matrix3x2F::Identity());
-    target->Clear(backdrop_ ? D2D1::ColorF(0, 0, 0, 0) : theme::kWindow);
+    target->Clear(theme::Rgb(0x181818));
     records_.clear();
     Ui ui(&renderer_, &state_, &records_, nullptr);
     Build(ui, static_cast<float>(client.right) / scale, static_cast<float>(client.bottom) / scale);
@@ -273,23 +309,26 @@ void LaunchProgress::Paint() {
 }
 
 void LaunchProgress::Build(Ui& ui, float width, float height) {
-  if (backdrop_) ui.Fill(D2D1::RectF(0.0f, 0.0f, width, height), theme::kMicaTint);
-  if (!view_.version.empty()) {
-    const D2D1_RECT_F corner = D2D1::RectF(width / 2.0f, 5.0f, width - 5.0f, 19.0f);
-    ui.TextLine(corner, view_.version, TextStyle::kMicro, theme::kTextSecondary, Align::kTrailing);
-    ui.Label(corner, view_.version);
-  }
-  const float left = 32.0f;
-  const float right = width - 32.0f;
+  ui.Stroke(D2D1::RectF(0, 0, width, height), theme::White(0.11f), 8.0f);
+  const float left = 50.0f;
+  const float right = width - left;
   const float center = width / 2.0f;
   const float button_height = 32.0f;
   const float button_top = height - 16.0f - button_height;
-  const float message_height = ui.TextHeight(view_.message, TextStyle::kStatus, right - left);
-  const float message_top = std::max(24.0f, (button_top - message_height) / 2.0f);
-  const float bar_top = std::min(button_top - 20.0f, message_top + message_height + 16.0f);
-  ui.Text(left, message_top, right - left, view_.message, TextStyle::kStatus, theme::kText, Align::kCenter);
+  const float message_height = ui.TextHeight(view_.message, TextStyle::kSection, right - left);
+  const float version_height = view_.version.empty() ? 0.0f : 26.0f;
+  const float block_height = message_height + version_height + 28.0f;
+  const float message_top = std::max(16.0f, std::round((button_top - block_height) / 2.0f));
+  ui.Text(left, message_top, right - left, view_.message, TextStyle::kSection, theme::kText, Align::kCenter);
   ui.Label(D2D1::RectF(left, message_top, right, message_top + message_height), view_.message);
-  ui.Progress(D2D1::RectF(left, bar_top, right, bar_top + 4.0f), view_.progress);
+  const float message_bottom = message_top + message_height;
+  if (!view_.version.empty()) {
+    const auto version = D2D1::RectF(left, message_bottom + 6.0f, right, message_bottom + version_height);
+    ui.TextLine(version, view_.version, TextStyle::kSecondary, theme::kTextSecondary, Align::kCenter);
+    ui.Label(version, view_.version);
+  }
+  const float bar_top = std::min(button_top - 20.0f, std::round(message_bottom + version_height + 24.0f));
+  DrawProgress(ui, D2D1::RectF(left, bar_top, right, bar_top + 4.0f), view_.progress, view_.motion);
   cancel_ = D2D1::RectF(center - 60.0f, button_top, center + 60.0f, button_top + button_height);
   ui.Button(kCancelId, cancel_, T(L"Cancel"), ButtonStyle::kStandard, view_.cancel_enabled);
 }

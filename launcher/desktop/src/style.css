@@ -266,7 +266,6 @@ dialog::backdrop {background:#04040599; backdrop-filter:blur(6px); animation:fad
   padding:12px 18px; gap:14px; border-radius:16px; border:1px solid #ffffff20; font-size:13px;
   box-shadow:0 8px 36px #0008; animation:fade .2s; width:max-content; max-width:85%; overflow-wrap:anywhere;
 }
-.toast progress {accent-color:white; height:5px; width:120px}
 .spinner {animation:spin 1s linear infinite}
 .app[data-motion=false] *, .app[data-motion=false] *::before, .app[data-motion=false] *::after {
   animation:none !important; transition:none !important; scroll-behavior:auto !important;

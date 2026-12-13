@@ -8,6 +8,24 @@ const menu = page => page.getByRole('dialog',{name:'Roblox profiles'})
 const profile = page => page.getByRole('button',{name:'Roblox profiles'})
 const button = (root,name) => root.getByRole('button',{name,exact:true})
 
+test('sign-in requests a fresh Roblox window without selecting a saved account',async t=>{
+  const page=await launch(t,{state:{activeProfile:primary,running:true},
+    replies:{accounts:{accounts:[primary],activeProfile:primary,signedInId:primary.id}}})
+  await profile(page).click()
+  await button(menu(page),'Sign in with another account').click()
+  await page.waitForFunction(()=>window.requests.some(r=>r.action==='add-account'))
+  assert.deepEqual(await page.evaluate(()=>window.requests.filter(r=>['play','account-picker','add-account'].includes(r.action))),[{action:'add-account'}])
+  assert.equal(await menu(page).isVisible(),false)
+})
+
+test('first sign-in is explicit and never asks for a password in Elixir',async t=>{
+  const page=await launch(t)
+  await profile(page).click()
+  assert.equal(await menu(page).locator('input').count(),0)
+  await button(menu(page),'Sign in with Roblox').click()
+  await page.waitForFunction(()=>window.requests.some(r=>r.action==='add-account'))
+})
+
 test('follows the active identity, accepts a manual view and keeps profile pins separate',async t => {
   const page = await launch(t,{
     state:{activeProfile:primary,accounts:[primary,other]},

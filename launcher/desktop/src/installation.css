@@ -57,13 +57,3 @@
 }
 .installation .install-error svg { flex: none; color: #f3b678 }
 .installation .install-error button { margin-left: auto }
-.installation .install-progress progress {
-  flex: 1;
-  max-width: 45%;
-  min-width: 60px;
-  height: 5px;
-  margin-left: auto;
-  border-radius: 6px;
-  overflow: hidden;
-  accent-color: var(--text);
-}

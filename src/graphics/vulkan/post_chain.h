@@ -118,6 +118,7 @@ struct PostPictures {
   VkFramebuffer both_frames[2] = {};
   PostLevel history[2];
   std::vector<PostLevel> levels;
+  VkDeviceMemory level_memory = VK_NULL_HANDLE;
 };
 
 bool PostFormatFits(const VkFormatProperties& properties);

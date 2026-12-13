@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { ArrowClockwise, ArrowCounterClockwise, CaretDown, CaretLeft, CaretRight, DownloadSimple, FileArrowUp, WarningCircle } from '@phosphor-icons/react'
 import { host, chooseApk, confirmAction } from './bridge'
 import type { Toggle } from './Settings'
+import {ProgressBar} from './Progress'
 import './installation.css'
 
 type Data = Record<string, any>
@@ -206,7 +207,7 @@ export default function Installation({ state, notify, refresh, Toggle }: Props) 
         </Row>
         {info.busy && <div className="install-progress" role="status">
           <span>{launcherBusy ? launcherStatus[stage] : info.status || 'Installing Roblox…'}</span>
-          <progress max={100} value={progress >= 0 ? progress : undefined} aria-label="Installation progress" />
+          <ProgressBar value={progress} label="Installation progress"/>
           {progress >= 0 && <span>{progress}%</span>}
         </div>}
         {staged > 0 && <Row title="Update ready" hint={'Roblox ' + info.staged + ' will be applied after Roblox closes.'} />}

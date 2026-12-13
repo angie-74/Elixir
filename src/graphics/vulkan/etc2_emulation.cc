@@ -154,7 +154,7 @@ void CopyFromMapped(std::uint8_t* destination, const std::uint8_t* source, std::
 #endif
 
 bool ShouldLog(std::atomic<unsigned>* counter, unsigned limit) {
-  return counter->fetch_add(1, std::memory_order_relaxed) < limit;
+  return counter->load(std::memory_order_relaxed) < limit && counter->fetch_add(1, std::memory_order_relaxed) < limit;
 }
 
 struct HostDevice {
@@ -420,12 +420,47 @@ bool HostRegion(const ImageRecord* record, std::uint32_t mip, VkOffset3D offset,
 constexpr VkDeviceSize kStagingRegionAlignment = 16;
 
 template <typename Region>
+struct UploadPlan {
+  Region single_region;
+  PendingUpload single_upload;
+  std::vector<Region> regions;
+  std::vector<PendingUpload> uploads;
+
+  Region* Data() { return regions.empty() ? &single_region : regions.data(); }
+
+  void RecordLocked(CommandRecord& record, const Staging& staging, VkDeviceSize base) {
+    const auto bind = [&](PendingUpload& upload) {
+      upload.target = staging.mapped + base + upload.target_offset;
+      upload.target_cached = staging.host_cached;
+    };
+    if (uploads.empty()) {
+      single_region.bufferOffset += base;
+      bind(single_upload);
+      record.uploads.push_back(single_upload);
+      return;
+    }
+    if (base) {
+      for (auto& region : regions) region.bufferOffset += base;
+    }
+    for (auto& upload : uploads) bind(upload);
+    if (record.uploads.empty()) {
+      record.uploads = std::move(uploads);
+    } else {
+      record.uploads.insert(record.uploads.end(), uploads.begin(), uploads.end());
+    }
+  }
+};
+
+template <typename Region>
 bool PlanRegions(const ImageRecord& record, VkDevice device, VkBuffer source, VkImage destination,
-                 std::uint32_t count, const Region* regions, std::vector<Region>* rewritten,
-                 std::vector<PendingUpload>* uploads, VkDeviceSize* total) {
+                 std::uint32_t count, const Region* regions, UploadPlan<Region>* plan, VkDeviceSize* total) {
   *total = 0;
   if (regions == nullptr || count == 0) {
     return false;
+  }
+  if (count > 1) {
+    plan->regions.reserve(std::min(count, 64u));
+    plan->uploads.reserve(std::min(count, 64u));
   }
   const std::uint32_t scale = record.scale;
   for (std::uint32_t index = 0; index < count; ++index) {
@@ -497,8 +532,13 @@ bool PlanRegions(const ImageRecord& record, VkDevice device, VkBuffer source, Vk
                         upload.source_width == std::max<std::uint32_t>(1, record.width >> mip) &&
                         upload.source_height == std::max<std::uint32_t>(1, record.height >> mip);
     }
-    rewritten->push_back(copy);
-    uploads->push_back(upload);
+    if (count == 1) {
+      plan->single_region = copy;
+      plan->single_upload = upload;
+    } else {
+      plan->regions.push_back(copy);
+      plan->uploads.push_back(upload);
+    }
     *total += upload.target_bytes;
   }
   return true;
@@ -630,21 +670,11 @@ struct VulkanEtc2Emulation::State {
     return dev != nullptr && dev->emulated ? dev : nullptr;
   }
 
-  void Record(VkCommandBuffer command_buffer, std::vector<PendingUpload> uploads) {
-    std::lock_guard<std::mutex> lock(commands_mutex);
-    CommandRecord& record = commands[command_buffer];
-    if (record.uploads.empty()) {
-      record.uploads = std::move(uploads);
-    } else {
-      record.uploads.insert(record.uploads.end(), uploads.begin(), uploads.end());
-    }
-    has_commands.store(true, std::memory_order_release);
-  }
-
   std::atomic<VkDeviceSize> staging_chunk{kDefaultUploadChunkBytes};
 
-  bool ReserveStaging(const HostDevice& dev, VkCommandBuffer command_buffer, VkDeviceSize size, Staging* staging,
-                      VkDeviceSize* offset) {
+  template <typename Region>
+  VkBuffer StageUploads(const HostDevice& dev, VkCommandBuffer command_buffer, VkDeviceSize size,
+                        UploadPlan<Region>* plan) {
     {
       std::lock_guard<std::mutex> lock(commands_mutex);
       const auto found = commands.find(command_buffer);
@@ -653,24 +683,22 @@ struct VulkanEtc2Emulation::State {
         const Staging& last = record.staging.back();
         const VkDeviceSize start = (record.staging_used + kStagingAlignment - 1) & ~(kStagingAlignment - 1);
         if (last.device == dev.device && start <= last.capacity && size <= last.capacity - start) {
-          *staging = last;
-          *offset = start;
+          plan->RecordLocked(record, last, start);
           record.staging_used = start + size;
           Stats().staging_shared.fetch_add(1, std::memory_order_relaxed);
-          return true;
+          return last.buffer;
         }
       }
     }
     Staging fresh;
-    if (!AcquireStaging(dev, std::max(size, staging_chunk.load(std::memory_order_relaxed)), &fresh)) return false;
+    if (!AcquireStaging(dev, std::max(size, staging_chunk.load(std::memory_order_relaxed)), &fresh)) return VK_NULL_HANDLE;
     std::lock_guard<std::mutex> lock(commands_mutex);
     CommandRecord& record = commands[command_buffer];
     record.staging.push_back(fresh);
     record.staging_used = size;
+    plan->RecordLocked(record, fresh, 0);
     has_commands.store(true, std::memory_order_release);
-    *staging = fresh;
-    *offset = 0;
-    return true;
+    return fresh.buffer;
   }
 
   std::vector<Staging> TakeLocked(VkCommandBuffer command_buffer) {
@@ -1143,29 +1171,19 @@ bool VulkanEtc2Emulation::CmdCopyBufferToImage(VkCommandBuffer command_buffer, V
   if (dev == nullptr || dev->copy_buffer_to_image == nullptr) {
     return false;
   }
-  std::vector<VkBufferImageCopy> rewritten;
-  std::vector<PendingUpload> uploads;
+  UploadPlan<VkBufferImageCopy> plan;
   VkDeviceSize total = 0;
-  Staging staging;
-  std::uint8_t* mapped = nullptr;
-  if (!PlanRegions(record, dev->device, source, destination, region_count, regions, &rewritten, &uploads, &total)) {
+  if (!PlanRegions(record, dev->device, source, destination, region_count, regions, &plan, &total)) {
     LogFailure("skipped an upload with an unsupported region");
     return true;
   }
-  VkDeviceSize base = 0;
-  if (!state_->ReserveStaging(*dev, command_buffer, total, &staging, &base)) {
+  const auto buffer = state_->StageUploads(*dev, command_buffer, total, &plan);
+  if (buffer == VK_NULL_HANDLE) {
     LogFailure("could not allocate a host-visible staging buffer");
     return true;
   }
-  mapped = staging.mapped + base;
-  for (PendingUpload& upload : uploads) {
-    upload.target = mapped + upload.target_offset;
-    upload.target_cached = staging.host_cached;
-  }
-  for (VkBufferImageCopy& copy : rewritten) copy.bufferOffset += base;
-  Stats().recorded_uploads.fetch_add(uploads.size(), std::memory_order_relaxed);
-  state_->Record(command_buffer, std::move(uploads));
-  dev->copy_buffer_to_image(command_buffer, staging.buffer, destination, layout, region_count, rewritten.data());
+  Stats().recorded_uploads.fetch_add(region_count, std::memory_order_relaxed);
+  dev->copy_buffer_to_image(command_buffer, buffer, destination, layout, region_count, plan.Data());
   return true;
 }
 
@@ -1179,32 +1197,22 @@ bool VulkanEtc2Emulation::CmdCopyBufferToImage2(VkCommandBuffer command_buffer,
   if (dev == nullptr || dev->copy_buffer_to_image2 == nullptr) {
     return false;
   }
-  std::vector<VkBufferImageCopy2> rewritten;
-  std::vector<PendingUpload> uploads;
+  UploadPlan<VkBufferImageCopy2> plan;
   VkDeviceSize total = 0;
-  Staging staging;
-  std::uint8_t* mapped = nullptr;
   if (!PlanRegions(record, dev->device, info->srcBuffer, info->dstImage, info->regionCount, info->pRegions,
-                   &rewritten, &uploads, &total)) {
+                   &plan, &total)) {
     LogFailure("skipped an upload with an unsupported region");
     return true;
   }
-  VkDeviceSize base = 0;
-  if (!state_->ReserveStaging(*dev, command_buffer, total, &staging, &base)) {
+  const auto buffer = state_->StageUploads(*dev, command_buffer, total, &plan);
+  if (buffer == VK_NULL_HANDLE) {
     LogFailure("could not allocate a host-visible staging buffer");
     return true;
   }
-  mapped = staging.mapped + base;
-  for (PendingUpload& upload : uploads) {
-    upload.target = mapped + upload.target_offset;
-    upload.target_cached = staging.host_cached;
-  }
-  for (VkBufferImageCopy2& copy : rewritten) copy.bufferOffset += base;
-  Stats().recorded_uploads.fetch_add(uploads.size(), std::memory_order_relaxed);
-  state_->Record(command_buffer, std::move(uploads));
+  Stats().recorded_uploads.fetch_add(info->regionCount, std::memory_order_relaxed);
   VkCopyBufferToImageInfo2 host_info = *info;
-  host_info.srcBuffer = staging.buffer;
-  host_info.pRegions = rewritten.data();
+  host_info.srcBuffer = buffer;
+  host_info.pRegions = plan.Data();
   dev->copy_buffer_to_image2(command_buffer, &host_info);
   return true;
 }

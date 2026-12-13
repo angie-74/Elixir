@@ -1,0 +1,34 @@
+.progress-track {
+  display:block; position:relative; height:4px; border-radius:8px; overflow:hidden;
+  background:#ffffff26; isolation:isolate; flex-shrink:0;
+}
+.progress-track span {display:block; width:100%; height:100%; border-radius:inherit; background:#f8f8fa}
+.progress-track .progress-fill {transform-origin:left; transition:transform .3s var(--ease)}
+.progress-track .sweep {
+  width:32%; position:absolute; left:34%; animation:launch-sweep 1.55s cubic-bezier(.42,0,.25,1) infinite;
+}
+@keyframes launch-sweep {
+  0% {transform:translateX(-156%) scaleX(.4)}
+  45% {transform:translateX(-12%) scaleX(1.06)}
+  100% {transform:translateX(156%) scaleX(.4)}
+}
+.launch-progress {
+  position:absolute; bottom:26px; left:50%; z-index:8; transform:translateX(-50%);
+  width:min(414px,90%); display:flex; align-items:center; gap:13px; padding:15px 17px;
+  background:#17171ade; border:1px solid #ffffff24; backdrop-filter:blur(26px) saturate(105%);
+  border-radius:20px; box-shadow:0 10px 34px #0005; animation:launch-enter .26s var(--ease);
+}
+.launch-progress > img {width:39px; flex:none}
+.progress-content {flex:1; min-width:0; display:grid; gap:10px}
+.progress-title {display:flex; align-items:center; gap:8px; font-size:13px; line-height:1.35; font-weight:590}
+.progress-title span {overflow-wrap:anywhere}
+.progress-title small {margin-left:auto; font-size:12px; font-variant-numeric:tabular-nums; color:#d0d0d5}
+.launch-progress button {
+  margin-left:6px; font-size:12px; font-weight:560; border-radius:20px; color:white;
+  border:1px solid #ffffff1f; background:#ffffff0f; padding:8px 14px;
+}
+.launch-progress button:hover {background:#ffffff23}
+@keyframes launch-enter {
+  from {opacity:0;transform:translate(-50%,10px) scale(.98)}
+}
+.installation .install-progress .progress-track {flex:1; min-width:60px; max-width:45%; margin-left:auto}

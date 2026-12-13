@@ -3,9 +3,11 @@
 #include "graphics/vulkan/post_chain.h"
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdio>
 #include <iterator>
+#include <limits>
 
 namespace elixir::vulkan {
 
@@ -164,14 +166,12 @@ VkResult MakeFrame(const PostVk& vk, const PostShared& shared, VkRenderPass pass
   return vk.CreateFramebuffer(shared.device, &info, nullptr, frame);
 }
 
-bool MakeLevel(const PostVk& vk, const PostShared& shared, const VkPhysicalDeviceMemoryProperties& memory,
-               VkExtent2D extent, PostLevel* level, std::string* why) {
-  level->extent = extent;
+VkResult MakeImage(const PostVk& vk, const PostShared& shared, PostLevel* level) {
   VkImageCreateInfo image{};
   image.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
   image.imageType = VK_IMAGE_TYPE_2D;
   image.format = kPostFormat;
-  image.extent = VkExtent3D{extent.width, extent.height, 1};
+  image.extent = VkExtent3D{level->extent.width, level->extent.height, 1};
   image.mipLevels = 1;
   image.arrayLayers = 1;
   image.samples = VK_SAMPLE_COUNT_1_BIT;
@@ -179,31 +179,90 @@ bool MakeLevel(const PostVk& vk, const PostShared& shared, const VkPhysicalDevic
   image.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
   image.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
   image.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-  VkResult result = vk.CreateImage(shared.device, &image, nullptr, &level->image);
-  if (result != VK_SUCCESS) return Fail(why, "a picture of its own", result);
-  VkMemoryRequirements needs{};
-  vk.GetImageMemoryRequirements(shared.device, level->image, &needs);
-  VkMemoryAllocateInfo allocate{};
-  allocate.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
-  allocate.allocationSize = needs.size;
-  if (!FindMemory(memory, needs.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, &allocate.memoryTypeIndex) &&
-      !FindMemory(memory, needs.memoryTypeBits, 0, &allocate.memoryTypeIndex)) {
-    return Fail(why, "room for a picture of its own", VK_ERROR_OUT_OF_DEVICE_MEMORY);
-  }
-  result = vk.AllocateMemory(shared.device, &allocate, nullptr, &level->memory);
-  if (result != VK_SUCCESS) return Fail(why, "room for a picture of its own", result);
-  result = vk.BindImageMemory(shared.device, level->image, level->memory, 0);
-  if (result != VK_SUCCESS) return Fail(why, "room for a picture of its own", result);
+  return vk.CreateImage(shared.device, &image, nullptr, &level->image);
+}
+
+bool MakeLevelView(const PostVk& vk, const PostShared& shared, PostLevel* level, std::string* why) {
   VkImageViewCreateInfo view{};
   view.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
   view.image = level->image;
   view.viewType = VK_IMAGE_VIEW_TYPE_2D;
   view.format = kPostFormat;
   view.subresourceRange = VkImageSubresourceRange{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-  result = vk.CreateImageView(shared.device, &view, nullptr, &level->view);
+  VkResult result = vk.CreateImageView(shared.device, &view, nullptr, &level->view);
   if (result != VK_SUCCESS) return Fail(why, "a view of a picture of its own", result);
-  result = MakeFrame(vk, shared, shared.fresh_pass, &level->view, 1, extent, &level->frame);
+  result = MakeFrame(vk, shared, shared.fresh_pass, &level->view, 1, level->extent, &level->frame);
   if (result != VK_SUCCESS) return Fail(why, "a frame for a picture of its own", result);
+  return true;
+}
+
+bool MakeLevels(const PostVk& vk, const PostShared& shared, const VkPhysicalDeviceMemoryProperties& memory,
+                PostPictures* pictures, std::string* why) {
+  struct Binding {
+    PostLevel* level;
+    VkDeviceSize size;
+    VkDeviceSize offset;
+    std::uint32_t type;
+  };
+  std::array<Binding, kPostMostLevels + 2> bindings{};
+  std::size_t count = 0;
+  if (shared.history) {
+    for (auto& level : pictures->history) bindings[count++].level = &level;
+  }
+  for (auto& level : pictures->levels) bindings[count++].level = &level;
+  if (count == 0) return true;
+  bool together = count > 1;
+  VkDeviceSize total = 0;
+  for (std::size_t i = 0; i < count; ++i) {
+    auto& binding = bindings[i];
+    const VkResult made = MakeImage(vk, shared, binding.level);
+    if (made != VK_SUCCESS) return Fail(why, "a picture of its own", made);
+    VkMemoryRequirements needs{};
+    vk.GetImageMemoryRequirements(shared.device, binding.level->image, &needs);
+    if (!FindMemory(memory, needs.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, &binding.type) &&
+        !FindMemory(memory, needs.memoryTypeBits, 0, &binding.type)) {
+      return Fail(why, "room for a picture of its own", VK_ERROR_OUT_OF_DEVICE_MEMORY);
+    }
+    binding.size = needs.size;
+    if (!together || binding.type != bindings[0].type || !needs.alignment) {
+      together = false;
+      continue;
+    }
+    const auto padding = (needs.alignment - total % needs.alignment) % needs.alignment;
+    const auto remaining = std::numeric_limits<VkDeviceSize>::max() - total;
+    if (padding > remaining || needs.size > remaining - padding) {
+      together = false;
+      continue;
+    }
+    binding.offset = total + padding;
+    total = binding.offset + needs.size;
+  }
+  const auto allocate = [&](VkDeviceSize size, std::uint32_t type, VkDeviceMemory* out) {
+    const VkMemoryAllocateInfo info{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, nullptr, size, type};
+    VkDeviceMemory block = VK_NULL_HANDLE;
+    const VkResult result = vk.AllocateMemory(shared.device, &info, nullptr, &block);
+    if (result == VK_SUCCESS) *out = block;
+    return result;
+  };
+  if (together) {
+    const auto result = allocate(total, bindings[0].type, &pictures->level_memory);
+    if (result != VK_SUCCESS && result != VK_ERROR_OUT_OF_DEVICE_MEMORY && result != VK_ERROR_OUT_OF_HOST_MEMORY)
+      return Fail(why, "room for its pictures", result);
+  }
+  for (std::size_t i = 0; i < count; ++i) {
+    const auto& binding = bindings[i];
+    PostLevel* level = binding.level;
+    if (pictures->level_memory == VK_NULL_HANDLE) {
+      const VkResult result = allocate(binding.size, binding.type, &level->memory);
+      if (result != VK_SUCCESS) return Fail(why, "room for a picture of its own", result);
+    }
+    const bool individual = level->memory != VK_NULL_HANDLE;
+    const VkResult result = vk.BindImageMemory(shared.device, level->image,
+                                               individual ? level->memory : pictures->level_memory,
+                                               individual ? 0 : binding.offset);
+    if (result != VK_SUCCESS) return Fail(why, "room for a picture of its own", result);
+    if (!MakeLevelView(vk, shared, level, why)) return false;
+  }
   return true;
 }
 
@@ -485,22 +544,15 @@ bool MakePostPictures(const PostVk& vk, const PostShared& shared, const VkPhysic
   VkResult result = vk.CreateDescriptorPool(shared.device, &pool, nullptr, &pictures->pool);
   if (result != VK_SUCCESS) return failed("a place for its sets", result);
 
-  std::string level_why;
-  const auto level = [&](VkExtent2D size, PostLevel* made) {
-    if (MakeLevel(vk, shared, memory, size, made, &level_why)) return true;
-    FreePostPictures(vk, shared.device, pictures);
-    if (why != nullptr) *why = level_why;
-    return false;
-  };
   const VkExtent2D quarter = PostQuarterSize(extent);
   if (shared.history) {
-    for (PostLevel& history : pictures->history) {
-      if (!level(quarter, &history)) return false;
-    }
+    for (PostLevel& history : pictures->history) history.extent = quarter;
   }
   pictures->levels.resize(sizes.size());
-  for (std::size_t i = 0; i < sizes.size(); ++i) {
-    if (!level(sizes[i], &pictures->levels[i])) return false;
+  for (std::size_t i = 0; i < sizes.size(); ++i) pictures->levels[i].extent = sizes[i];
+  if (!MakeLevels(vk, shared, memory, pictures, why)) {
+    FreePostPictures(vk, shared.device, pictures);
+    return false;
   }
   if (shared.history && shared.bloom) {
     for (int i = 0; i < 2; ++i) {
@@ -606,6 +658,7 @@ void FreePostPictures(const PostVk& vk, VkDevice device, PostPictures* pictures)
     }
     for (PostLevel& history : pictures->history) FreeLevel(vk, device, &history);
     for (PostLevel& level : pictures->levels) FreeLevel(vk, device, &level);
+    if (pictures->level_memory != VK_NULL_HANDLE) vk.FreeMemory(device, pictures->level_memory, nullptr);
     if (pictures->pool != VK_NULL_HANDLE) vk.DestroyDescriptorPool(device, pictures->pool, nullptr);
   }
   *pictures = PostPictures();

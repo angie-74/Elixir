@@ -20,7 +20,7 @@ Home shows the selected game and a **Continue** row from Elixir history on this 
 
 **Charts** shows live categories including Top Trending, Up-and-Coming and Fun with Friends. Search for a game, select its cover to see the details, then press **Play**. Press **Ctrl+K** for local games, news and settings or choose **Search Roblox** to send a query to Roblox.
 
-Select **Profiles** at the top of the launcher to follow the active Roblox account or view a saved profile. Select **Choose account to play** to launch Roblox with its account picker. Use **Add account** there to sign in to another account.
+Select **Profiles** at the top of the launcher to follow the active Roblox account or view a saved profile. Use **Sign in with Roblox** for your first login or **Sign in with another account** for a new profile. The sign-in screen opens in Roblox. **Choose account to play** opens the saved account picker.
 
 **Friends → Connections** shows the selected profile’s public connection count and a separate list of people pinned on this PC. Use **Find people** to look up a username or **Import** to pin user IDs or profile links. Open Roblox to see the full signed-in friends list, messages and requests. You can also browse public avatars, communities and Marketplace items in Elixir.
 

@@ -278,17 +278,16 @@ constexpr EacTable16 MakeEacTable16() {
 constexpr EacTable16 kEacTable16 = MakeEacTable16();
 
 struct BaseTables {
-  std::uint16_t pairs[2][256];
-  std::uint8_t overflow[256];
+  std::uint32_t pairs[2][256];
 };
 
 constexpr BaseTables MakeBaseTables() {
   BaseTables tables{};
   for (int value = 0; value < 256; ++value) {
     const int sum = (value >> 3) + kDelta[value & 7];
-    tables.overflow[value] = static_cast<std::uint8_t>(sum < 0 || sum > 31 ? 1 : 0);
-    tables.pairs[0][value] = static_cast<std::uint16_t>(Expand5(value >> 3) | (Expand5(sum & 31) << 8));
-    tables.pairs[1][value] = static_cast<std::uint16_t>(Expand4(value >> 4) | (Expand4(value & 15) << 8));
+    const unsigned overflow = sum < 0 || sum > 31 ? 0x10000u : 0;
+    tables.pairs[0][value] = overflow | Expand5(value >> 3) | (Expand5(sum & 31) << 8);
+    tables.pairs[1][value] = Expand4(value >> 4) | (Expand4(value & 15) << 8);
   }
   return tables;
 }
@@ -455,24 +454,20 @@ ELIXIR_SSSE3_INLINE void DecodeColorBlockSsse3(const std::uint8_t* b, bool punch
                                               std::uint8_t* out, std::size_t stride) {
   const int opaque = (!punchthrough || (b[3] & 2) != 0) ? 1 : 0;
   const int individual = (!punchthrough && (b[3] & 2) == 0) ? 1 : 0;
-  const unsigned special =
-      individual != 0 ? 0U
-                      : static_cast<unsigned>(kBaseTables.overflow[b[0]] | (kBaseTables.overflow[b[1]] << 1) |
-                                              (kBaseTables.overflow[b[2]] << 2));
+  const auto& table = kBaseTables.pairs[individual];
+  const std::uint32_t r = table[b[0]], g = table[b[1]], blue = table[b[2]];
   __m128i reds;
   __m128i greens;
   __m128i blues;
   __m128i split = _mm_setzero_si128();
-  if (special != 0) {
-    if ((special & 3) == 0) {
+  if ((r | g | blue) > 0xffffu) {
+    if ((r | g) <= 0xffffu) {
       StorePlanarRows(b, alpha, out, stride);
       return;
     }
-    PaintTables(b, (special & 1) != 0, &reds, &greens, &blues);
+    PaintTables(b, r > 0xffffu, &reds, &greens, &blues);
   } else {
-    const std::uint64_t pairs = static_cast<std::uint64_t>(kBaseTables.pairs[individual][b[0]]) |
-                                (static_cast<std::uint64_t>(kBaseTables.pairs[individual][b[1]]) << 16) |
-                                (static_cast<std::uint64_t>(kBaseTables.pairs[individual][b[2]]) << 32);
+    const std::uint64_t pairs = r | (static_cast<std::uint64_t>(g) << 16) | (static_cast<std::uint64_t>(blue) << 32);
     const __m128i bases = _mm_cvtsi64_si128(static_cast<long long>(pairs));
     const __m128i modifiers = _mm_and_si128(
         _mm_unpacklo_epi64(_mm_loadl_epi64(reinterpret_cast<const __m128i*>(kEtc1Table16.rows[b[3] >> 5])),
@@ -497,8 +492,13 @@ ELIXIR_SSSE3_INLINE void DecodeColorBlockSsse3(const std::uint8_t* b, bool punch
     split = _mm_load_si128(reinterpret_cast<const __m128i*>(kSubblockSplit[b[3] & 1]));
   }
   const __m128i selectors = _mm_or_si128(ColorSelectors(b), split);
+  if (!punchthrough) {
+    StoreColorRows(_mm_shuffle_epi8(reds, selectors), _mm_shuffle_epi8(greens, selectors),
+                   _mm_shuffle_epi8(blues, selectors), alpha ? *alpha : _mm_set1_epi8(-1), out, stride);
+    return;
+  }
   const __m128i kept = _mm_load_si128(reinterpret_cast<const __m128i*>(kKeptEntries[opaque]));
-  const __m128i alphas = alpha != nullptr ? *alpha : _mm_shuffle_epi8(kept, selectors);
+  const __m128i alphas = _mm_shuffle_epi8(kept, selectors);
   StoreColorRows(_mm_shuffle_epi8(_mm_and_si128(reds, kept), selectors),
                  _mm_shuffle_epi8(_mm_and_si128(greens, kept), selectors),
                  _mm_shuffle_epi8(_mm_and_si128(blues, kept), selectors), alphas, out, stride);
@@ -630,7 +630,19 @@ bool DecodeRows(EtcFormat format, const std::uint8_t* source, std::size_t source
       bx = whole_columns;
     }
     for (; bx < blocks_wide; ++bx) {
-      DecodeBlockPortable(format, row + bx * block_bytes, bx, by, width, height, destination, texel_bytes);
+      const std::uint8_t* block = row + bx * block_bytes;
+      if (!fast) {
+        DecodeBlockPortable(format, block, bx, by, width, height, destination, texel_bytes);
+        continue;
+      }
+      alignas(16) std::uint8_t tile[64];
+      DecodeFullBlocksSsse3(format, block, 1, tile, 4 * texel_bytes);
+      const std::size_t visible = std::min<std::uint64_t>(4, width - bx * 4) * texel_bytes;
+      const std::size_t rows = std::min<std::uint64_t>(4, height - by * 4);
+      auto* target = destination + by * 4 * stride + bx * 4 * texel_bytes;
+      for (std::size_t y = 0; y < rows; ++y) {
+        std::memcpy(target + y * stride, tile + y * 4 * texel_bytes, visible);
+      }
     }
   }
   return true;

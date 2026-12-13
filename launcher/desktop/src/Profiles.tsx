@@ -1,5 +1,5 @@
 import {useCallback, useEffect, useLayoutEffect, useRef, useState} from 'react'
-import {ArrowClockwise, CaretDown, Check, GameController, User, UserCircle, X} from '@phosphor-icons/react'
+import {ArrowClockwise, CaretDown, Check, GameController, User, UserCircle, UserPlus, X} from '@phosphor-icons/react'
 import {host,type Data} from './bridge'
 import {Headshot} from './Friends'
 import './profiles.css'
@@ -50,9 +50,9 @@ export function useAccounts(state:Data) {
 }
 
 type Profiles = ReturnType<typeof useAccounts>
-type Props = {switchView:()=>void;profiles:Profiles;state:Data;view:()=>void;play:()=>void}
+type Props = {switchView:()=>void;profiles:Profiles;state:Data;view:()=>void;play:()=>void;add:()=>void}
 
-export default function ProfilesMenu({profiles,state,view,play,switchView}:Props) {
+export default function ProfilesMenu({profiles,state,view,play,add,switchView}:Props) {
   const {selected,choice,open,show,rows,choose,signedId,refresh,error} = profiles
   const anchor = useRef<HTMLButtonElement>(null)
   const panel = useRef<HTMLDialogElement>(null)
@@ -116,9 +116,12 @@ export default function ProfilesMenu({profiles,state,view,play,switchView}:Props
         </div>
         {error ? <p role="alert">{error}</p> : !rows.length && <p>Sign in through Roblox to add an account here.</p>}
         {selected && <button className="profile-view" onClick={()=>{show(false);view()}}>View profile</button>}
-        <button className="profile-play" disabled={state.busy || state.running} onClick={()=>{show(false);play()}}>
-          <GameController size={17}/>{state.running ? 'Roblox is open' : !installed ? 'Install Roblox' : rows.length ? 'Choose account to play' : 'Sign in with Roblox'}
-        </button>
+        {installed && <button className={rows.length && !state.running ? 'profile-view' : 'profile-play'}
+          disabled={state.busy} onClick={()=>{show(false);add()}}>
+          <UserPlus size={17}/>{rows.length || state.running ? 'Sign in with another account' : 'Sign in with Roblox'}
+        </button>}
+        {(!installed || (rows.length > 0 && !state.running)) && <button className="profile-play" disabled={state.busy}
+          onClick={()=>{show(false);play()}}><GameController size={17}/>{installed ? 'Choose account to play' : 'Install Roblox'}</button>}
       </div>
     </dialog>}
   </>
