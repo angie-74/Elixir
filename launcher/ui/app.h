@@ -523,6 +523,8 @@ class App final : public AccessibilityHost {
   void ChooseLaunchAction(LaunchMenuAction action);
   void StopRuntime();
   enum class AccountTarget { kNewInstance, kPlay, kLaunchMenu };
+  bool PrimaryInUse() const;
+  bool HasPlayWindows() const;
   void ChooseInstanceAccount();
   void ChoosePlayAccount();
   bool PlayAccountChoice(int* focus);
@@ -630,7 +632,7 @@ class App final : public AccessibilityHost {
   bool OwnsDesktopWindow(HWND window) const;
   void SyncLauncherVisibility();
   bool MergeSavedOverlay();
-  void OnLinkRequest(std::string launch_request);
+  void OnLinkRequest(std::string launch_request, bool from_browser = false);
   void SendPendingJoin();
   void DropPendingJoin();
   void OnJoinEvent(const std::string& state);

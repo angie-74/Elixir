@@ -28,7 +28,9 @@ void App::ChooseDesktopWindow(std::string join) {
   Overlay picker;
   picker.id = L"desktop.targets";
   picker.title = L"Choose an account";
-  if (runtime_.running || !extra_windows_.empty()) {
+  if (!runtime_.running && PrimaryInUse() && extra_windows_.empty()) {
+    picker.body = L"Roblox is running separately. Choose another account to open a new window.";
+  } else if (runtime_.running || !extra_windows_.empty()) {
     picker.body = playing ? L"Join in an open window or start another one." : L"Open Roblox in another window.";
   }
   const auto add = [&](DesktopTarget target, std::wstring label) {
@@ -115,7 +117,7 @@ void App::SelectDesktopWindow(std::size_t index) {
     }
     row = static_cast<int>(it - instance_accounts_.begin());
   }
-  StartAccount(row, runtime_.running ? AccountTarget::kNewInstance : AccountTarget::kPlay, std::move(join));
+  StartAccount(row, PrimaryInUse() ? AccountTarget::kNewInstance : AccountTarget::kPlay, std::move(join));
 }
 
 std::string App::HomeAction(std::string_view request) {
@@ -125,7 +127,7 @@ std::string App::HomeAction(std::string_view request) {
   const std::string action = data->GetString("action");
   if (action == "overlay-read" || action == "overlay-key") {
     if (action == "overlay-key") {
-      if (runtime_.running || switching_) return R"({"error":"Use the in-game overlay to change this shortcut while Roblox is open."})";
+      if (HasPlayWindows() || switching_) return R"({"error":"Use the in-game overlay to change this shortcut while Roblox is open."})";
       const auto binding = data->GetInt("binding", -1);
       if (binding < 0 || binding > 0x7ff ||
           !SaveOverlayShortcut(paths_.config_file, static_cast<UINT>(binding & 255), static_cast<UINT>(binding >> 8))) {
@@ -205,7 +207,7 @@ std::string App::HomeAction(std::string_view request) {
         cache_.clearing || update_.play_when_checked || update_.stage == UpdateFlow::Stage::kDownloading ||
         update_.stage == UpdateFlow::Stage::kInstalling)
       return R"({"error":"Finish the current action before adding an account."})";
-    const auto target = runtime_.running ? AccountTarget::kNewInstance : AccountTarget::kPlay;
+    const auto target = PrimaryInUse() ? AccountTarget::kNewInstance : AccountTarget::kPlay;
     StartAccount(static_cast<int>(instance_accounts_.size()), target);
   } else if (action == "launch-cancel") {
     if (desktop_can_cancel_ && runtime_.running && !runtime_.window_shown) {
@@ -297,7 +299,7 @@ std::string App::HomeAction(std::string_view request) {
           update_.stage == UpdateFlow::Stage::kDownloading || update_.stage == UpdateFlow::Stage::kInstalling))
         return R"({"error":"Wait for the current launch or installation to finish."})";
     }
-    if (play && ((runtime_.running && runtime_.window_shown) || (!runtime_.running && !extra_windows_.empty()))) {
+    if (play && (runtime_.running ? runtime_.window_shown : HasPlayWindows())) {
       ChooseDesktopWindow(std::move(link.join));
     } else if (from_place && runtime_.running) {
       OnLinkRequest(std::move(link.join));
@@ -371,7 +373,7 @@ std::string App::HomeAction(std::string_view request) {
     result.Set("prompt", std::move(prompt));
   }
   result.Set("config", ConfigToJson(config_));
-  result.Set("running", runtime_.running);
+  result.Set("running", HasPlayWindows());
   result.Set("busy", RobloxUpdateRunning() || PackageWorkRunning() || preparing_assets_ || switching_ || opening_window_ ||
                      !desktop_progress_.empty() || update_.stage == UpdateFlow::Stage::kDownloading ||
                      update_.stage == UpdateFlow::Stage::kInstalling);

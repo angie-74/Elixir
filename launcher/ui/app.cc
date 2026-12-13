@@ -237,7 +237,9 @@ bool App::Create() {
   if (options_.launch_now) {
     StartLauncherServices();
     if (!overlay_.open) {
-      if (!config_.installed.present() && RobloxUpdatePossible()) {
+      if (options_.home && RobloxReady() && PrimaryInUse()) {
+        ChooseDesktopWindow();
+      } else if (!config_.installed.present() && RobloxUpdatePossible()) {
         play_after_roblox_install_ = true;
         page_ = Page::kInstall;
         StartRobloxUpdate(false);
@@ -246,7 +248,7 @@ bool App::Create() {
         return true;
       }
     }
-    if (!runtime_.running) {
+    if (!runtime_.running && !options_.home) {
       if (overlay_.open) play_from_menu_ = false;
       ShowWindow(hwnd_, SW_SHOWNORMAL);
       UpdateWindow(hwnd_);

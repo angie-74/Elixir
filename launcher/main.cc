@@ -317,7 +317,7 @@ UpgradeOutcome HandleUpgrade(const InstallEnvironment& environment, const std::w
 
 }
 
-int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int show_command) {
+int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
   {
     int mode_argc = 0;
     LPWSTR* mode_argv = CommandLineToArgvW(GetCommandLineW(), &mode_argc);
@@ -339,7 +339,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int show_command) {
   UseBuiltInPrograms(ExecutablePath());
   ui::AppOptions options;
   options.paths = CurrentLauncherPaths();
-  options.show_command = show_command;
+  options.home = true;
+  options.show_command = SW_HIDE;
   std::wstring initial_page;
   StartFlags flags;
   bool data_dir_given = false;
@@ -418,8 +419,6 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int show_command) {
     if (HasBundledFiles()) EnsureBundledFiles(options.paths.bundle_dir, &bundle_error);
   }
   options.launch_now = !link && flags.player;
-  options.home = !link && !flags.player;
-  if (options.home) options.show_command = SW_HIDE;
   if (initial_page == L"installation") initial_page = L"install";
   ui::Page requested_page{};
   const bool have_page = !initial_page.empty() && ui::PageFromKey(WideToUtf8(initial_page), &requested_page);
@@ -488,25 +487,20 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int show_command) {
           return InstanceReply::kAccepted;
         },
         &listen_error);
-    if (have_page && !options.home) app.Navigate(requested_page);
-    if (options.home) {
-      std::string desktop;
-      std::wstring reason;
-      const std::wstring path = JoinPath(options.paths.bundle_dir, L"Elixir.Desktop.exe");
-      std::string hash;
-      if (!LoadResourceText(IDR_DESKTOP, &desktop) ||
-          ((!Sha256File(path, &hash, nullptr) || hash != Sha256Hex(desktop)) &&
-           !AtomicWriteFile(path, desktop, AtomicWriteBackup::kNone, &reason))) {
-        ShowBox(L"Could not prepare the Elixir desktop. " + reason, MB_ICONERROR);
-        exit_code = 1;
-      } else {
-        std::string().swap(desktop);
-        exit_code = RunDesktop(app, path, options.paths.data_root,
-                               initial_page.empty() && flags.settings ? L"graphics" : initial_page);
-        if (exit_code != 0) ShowBox(L"Elixir could not start the desktop window.", MB_ICONERROR);
-      }
+    std::string desktop;
+    std::wstring reason;
+    const std::wstring path = JoinPath(options.paths.bundle_dir, L"Elixir.Desktop.exe");
+    std::string hash;
+    if (!LoadResourceText(IDR_DESKTOP, &desktop) ||
+        ((!Sha256File(path, &hash, nullptr) || hash != Sha256Hex(desktop)) &&
+         !AtomicWriteFile(path, desktop, AtomicWriteBackup::kNone, &reason))) {
+      ShowBox(L"Could not prepare the Elixir desktop. " + reason, MB_ICONERROR);
+      exit_code = 1;
     } else {
-      exit_code = RunWindow(app);
+      std::string().swap(desktop);
+      exit_code = RunDesktop(app, path, options.paths.data_root,
+                             initial_page.empty() && flags.settings ? L"graphics" : initial_page);
+      if (exit_code != 0) ShowBox(L"Elixir could not start the desktop window.", MB_ICONERROR);
     }
     instance.Stop();
   }

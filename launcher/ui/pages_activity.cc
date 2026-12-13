@@ -107,7 +107,7 @@ void App::JoinActivityGame(std::size_t index, bool same_server) {
   }
   if (options_.home) {
     int focus = 0;
-    if (runtime_.running || !extra_windows_.empty() || PlayAccountChoice(&focus)) {
+    if (HasPlayWindows() || PlayAccountChoice(&focus)) {
       ChooseDesktopWindow(std::move(request.join));
       return;
     }

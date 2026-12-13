@@ -16,10 +16,30 @@
 
 namespace elixir::launcher::ui {
 
+namespace {
+
+bool PublicGameJoin(const std::string& request) {
+  std::string error;
+  const auto data = Json::Parse(request, &error);
+  return data && data->is_object() && data->GetInt("placeId", 0) > 0 &&
+         (data->members().size() == 1 ||
+          (data->members().size() == 2 && IsActivityServerId(data->GetString("gameInstanceId"))));
+}
+
+}
+
+bool App::PrimaryInUse() const {
+  return runtime_.running || DataFolderInUse(paths_.data_root);
+}
+
+bool App::HasPlayWindows() const {
+  return !extra_windows_.empty() || PrimaryInUse();
+}
+
 void App::PostInstanceMessage(InstanceMessage message) {
   PostToWindow(hwnd_, this, [this, message = std::move(message)]() mutable {
     if (message.kind == InstanceMessageKind::kLink && runtime_.running) {
-      OnLinkRequest(std::move(message.payload));
+      OnLinkRequest(std::move(message.payload), true);
       return;
     }
     if (options_.home && message.kind != InstanceMessageKind::kLink) {
@@ -34,7 +54,7 @@ void App::PostInstanceMessage(InstanceMessage message) {
       return;
     }
     BringToFront();
-    if (message.kind == InstanceMessageKind::kLink) OnLinkRequest(std::move(message.payload));
+    if (message.kind == InstanceMessageKind::kLink) OnLinkRequest(std::move(message.payload), true);
     if (message.kind == InstanceMessageKind::kOpenPage && !message.payload.empty()) {
       Page target{};
       if (PageFromKey(message.payload, &target)) Navigate(target);
@@ -46,7 +66,7 @@ void App::OpenLink(LinkRequest request) {
   PostToWindow(hwnd_, this, [this, request = std::move(request)]() mutable {
     switch (request.kind) {
       case LinkRequestKind::kJoin:
-        OnLinkRequest(std::move(request.join));
+        OnLinkRequest(std::move(request.join), true);
         break;
       case LinkRequestKind::kOpenApp:
         break;
@@ -105,8 +125,26 @@ void App::BringToFront() {
   SetForegroundWindow(hwnd_);
 }
 
-void App::OnLinkRequest(std::string launch_request) {
+void App::OnLinkRequest(std::string launch_request, bool from_browser) {
   DropPendingJoin();
+  const bool choose_window = from_browser && runtime_.running && runtime_.window_shown && !runtime_.stopping &&
+                             (!extra_windows_.empty() || instance_accounts_.size() > 1);
+  if (options_.home && (choose_window || (!runtime_.running && HasPlayWindows()))) {
+    if (PublicGameJoin(launch_request)) {
+      if (opening_window_ || switching_ || overlay_.open) {
+        Wipe(&launch_request);
+        ShowToast(L"Finish the current action, then open the game link again.");
+      } else {
+        ChooseDesktopWindow(std::move(launch_request));
+      }
+      return;
+    }
+    if (!runtime_.running && PrimaryInUse()) {
+      Wipe(&launch_request);
+      ShowToast(L"Close the separate Roblox window before opening this link.");
+      return;
+    }
+  }
   pending_join_ = PendingJoin{std::move(launch_request), GetTickCount64()};
   SecureZeroMemory(launch_request.data(), launch_request.capacity());
   if (runtime_.running) {
@@ -316,6 +354,12 @@ void App::OfferLaunchAccounts(int focus) {
 
 void App::PlayWith(const InstanceAccount& account, const std::wstring& account_id) {
   if (runtime_.running) return;
+  if (PrimaryInUse()) {
+    auto join = std::move(pending_join_);
+    pending_join_.reset();
+    OpenAnotherWindow(account, std::move(join));
+    return;
+  }
   std::wstring error;
   if (!PrepareMainAccount(paths_, account, account_id, &error)) {
     DropPendingJoin();
@@ -452,7 +496,7 @@ void App::RemoveLaunchAccount(int row) {
 }
 
 void App::OpenAnotherWindow(InstanceAccount account, std::optional<PendingJoin> join) {
-  if (!runtime_.running || runtime_.stopping || opening_window_) return;
+  if (runtime_.stopping || opening_window_) return;
   const int number = FreeWindowNumber();
   if (number == 0) {
     ShowToast(TF(L"Elixir opens up to {0} Roblox instances.", kMaxRobloxWindows));
@@ -538,12 +582,7 @@ void App::SendExtraJoin(ExtraWindow& window) {
     ShowToast(T(L"This join request expired. Choose the experience again."));
     return;
   }
-  std::string error;
-  const auto data = Json::Parse(join.request, &error);
-  const bool valid = data && data->GetInt("placeId", 0) > 0 &&
-                     (data->members().size() == 1 ||
-                      (data->members().size() == 2 && IsActivityServerId(data->GetString("gameInstanceId")))) &&
-                     ValidateJoinRequest(&join.request, nullptr);
+  const bool valid = PublicGameJoin(join.request) && ValidateJoinRequest(&join.request, nullptr);
   const bool sent = valid && SendRuntimeJoin(window.ipc_pipe, join.request);
   Wipe(&join.request);
   ShowToast(sent ? TF(L"Joining in Roblox instance {0}…", window.number)
