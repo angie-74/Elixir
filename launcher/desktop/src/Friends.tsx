@@ -40,6 +40,19 @@ const sections = [
 
 const errorText = (err:unknown) => err instanceof Error ? err.message : String(err)
 const pictures = new Map<string,string>()
+const requested = new Set<string>()
+let batch: Promise<void> | undefined
+
+function requestHeadshot(id:string) {
+  if (pictures.has(id)) return Promise.resolve()
+  requested.add(id)
+  return batch ??= Promise.resolve().then(async () => {
+    const ids = [...requested]
+    requested.clear()
+    batch = undefined
+    for (let i = 0; i < ids.length; i += 40) await photos(ids.slice(i, i + 40))
+  })
+}
 
 async function photos(ids:string[]) {
   const missing = ids.filter(id => !pictures.has(id))
@@ -113,10 +126,13 @@ export function Headshot({id}:{id?:string}) {
   useEffect(() => {
     let current = true
     set(id ? pictures.get(id) : undefined)
-    if (id) photos([id]).then(() => { if (current) set(pictures.get(id)) }).catch(()=>{})
+    if (id) requestHeadshot(id).then(() => { if (current) set(pictures.get(id)) }).catch(()=>{})
     return () => {current=false}
   },[id])
-  return photo ? <img alt="" src={photo}/> : <User size={17}/>
+  return photo ? <img alt="" src={photo} onError={() => {
+    if (id && pictures.get(id) === photo) pictures.delete(id)
+    set(undefined)
+  }}/> : <User size={17}/>
 }
 
 export function Pins({pinned,visit}:{pinned:Pinned;visit:(user?:string)=>void}) {

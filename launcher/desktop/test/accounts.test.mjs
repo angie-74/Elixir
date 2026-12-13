@@ -155,3 +155,56 @@ test('running play, replay and same-server requests reach the native picker with
     {action:'play-place',place:game.place},{action:'prompt',serial:54,index:1}
   ])
 })
+
+test('the account picker batches headshots by exact string ID and keeps unknown windows selectable',async t=>{
+  const openId='9007199254740992', savedId='9007199254740993'
+  const actions=[
+    {label:'Current window',kind:'account',userId:openId},
+    {label:'Window 2',kind:'account'},
+    {label:'No photo',kind:'account',userId:'303'},
+    {label:'Saved player',kind:'account',userId:savedId},
+    {label:'Add account',kind:'add-account'},
+    {label:'Cancel',cancel:true}
+  ]
+  const page=await launch(t,{width:840,height:560,state:{running:true,actions},replies:{
+    play:(_,s)=>({...s,prompt:{title:'Choose an account',serial:61,actions:s.actions}}),
+    avatars:[{id:savedId,image:'/newsroom.png'},{id:openId,image:'/elixir.png'}]
+  }})
+  await button(page,'New Roblox window').click()
+  const picker=page.getByRole('dialog',{name:'Choose an account'})
+  for (const [label,src] of [['Current window','/elixir.png'],['Saved player','/newsroom.png']]) {
+    const photo=button(picker,label).locator('img[alt=""]')
+    await photo.waitFor()
+    assert.equal(await photo.getAttribute('src'),src)
+    await photo.evaluate(img=>img.decode())
+  }
+  for (const label of ['Window 2','No photo']) {
+    const row=button(picker,label)
+    assert.equal(await row.locator('img').count(),0)
+    assert.ok(await row.locator('svg').count()>0)
+    assert.ok(await row.isEnabled())
+  }
+  const batches=await page.evaluate(()=>window.requests.filter(r=>r.command==='avatars').map(r=>r.ids))
+  assert.equal(batches.length,1)
+  assert.deepEqual(batches[0].sort(),[openId,savedId,'303'].sort())
+  await button(picker,'Saved player').click()
+  assert.deepEqual(await page.evaluate(()=>window.requests.filter(r=>r.action==='prompt')),
+    [{action:'prompt',serial:61,index:3}])
+})
+
+test('a short account prompt uses the account list and preserves the Add account action',async t=>{
+  const page=await launch(t,{replies:{
+    play:(_,s)=>({...s,prompt:{title:'Choose an account',serial:62,actions:[
+      {label:'Player one',kind:'account',userId:'101'},{label:'Add account',kind:'add-account'},{label:'Cancel',cancel:true}
+    ]}}),
+    avatars:[{id:'101',image:'/elixir.png'}]
+  }})
+  await button(page,'Play').click()
+  const picker=page.getByRole('dialog',{name:'Choose an account'})
+  const list=picker.locator('.question-list')
+  await button(list,'Player one').locator('img[alt=""]').waitFor()
+  assert.equal(await button(list,'Add account').locator('img').count(),0)
+  await button(list,'Add account').click()
+  assert.deepEqual(await page.evaluate(()=>window.requests.filter(r=>r.action==='prompt')),
+    [{action:'prompt',serial:62,index:1}])
+})

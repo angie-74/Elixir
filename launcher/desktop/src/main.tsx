@@ -1,11 +1,11 @@
 import {useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode} from 'react'
 import {createRoot} from 'react-dom/client'
-import {ArrowUpRight, ArrowRight, CornersOut, DownloadSimple, MagnifyingGlass, Minus, X} from '@phosphor-icons/react'
+import {ArrowUpRight, ArrowRight, CornersOut, DownloadSimple, MagnifyingGlass, Minus, UserPlus, X} from '@phosphor-icons/react'
 import '@fontsource-variable/inter/index.css'
 import './style.css'
 import {GameBackdrop, Home, Library, Cover, SearchField} from './Games'
 import {Charts, ChartShelf, GameDetails} from './Catalog'
-import Friends, {Pins, usePinned, profilePins, type Destination} from './Friends'
+import Friends, {Headshot, Pins, usePinned, profilePins, type Destination} from './Friends'
 import ProfilesMenu, {useAccounts} from './Profiles'
 import {LaunchProgress} from './Progress'
 import {smoothWheel} from './scroll'
@@ -31,8 +31,13 @@ function Dialog({children, close, name}: {children:ReactNode;close:()=>void;name
 
 function QuestionActions({question,answer}:{question:Question;answer:(index:number)=>void}) {
   const buttons = question.actions.map((action,i) =>
-    <button key={i} data-focus={action.cancel || undefined} onClick={() => answer(i)}>{action.label}</button>)
-  if (buttons.length <= 3) return <div className="choices">{buttons}</div>
+    <button key={i} data-focus={action.cancel || undefined} onClick={() => answer(i)}>
+      {action.kind && <span className="profile-picture" aria-hidden="true">
+        {action.kind === 'add-account' ? <UserPlus size={18}/> : <Headshot key={action.userId} id={action.userId}/>}
+      </span>}
+      {action.label}
+    </button>)
+  if (buttons.length <= 3 && !question.actions.some(action => action.kind)) return <div className="choices">{buttons}</div>
   return <>
     <div className="question-list scroll">{buttons.filter((_,i) => !question.actions[i].cancel)}</div>
     {buttons.filter((_,i) => question.actions[i].cancel)}

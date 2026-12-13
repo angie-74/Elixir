@@ -353,10 +353,16 @@ std::string App::HomeAction(std::string_view request) {
     prompt.Set("body", WideToUtf8(overlay_.body));
     prompt.Set("detail", WideToUtf8(overlay_.detail));
     Json actions = Json::MakeArray();
-    for (const auto& button : overlay_.actions) {
+    for (std::size_t index = 0; index < overlay_.actions.size(); ++index) {
+      const auto& button = overlay_.actions[index];
       Json item = Json::MakeObject();
       item.Set("label", WideToUtf8(button.label));
       item.Set("cancel", button.id == L"overlay.close");
+      if (overlay_.id == L"desktop.targets" && button.id == L"desktop.select" && index < desktop_targets_.size()) {
+        const auto& target = desktop_targets_[index];
+        item.Set("kind", target.number == 0 && target.account.empty() ? "add-account" : "account");
+        if (!target.account.empty()) item.Set("userId", WideToUtf8(target.account));
+      }
       if (button.id == L"overlay.install") item.Set("page", "Installation");
       if (button.id == L"overlay.crashes") item.Set("page", "About");
       actions.Push(std::move(item));
