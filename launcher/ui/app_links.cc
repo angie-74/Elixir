@@ -452,7 +452,7 @@ void App::RemoveLaunchAccount(int row) {
 }
 
 void App::OpenAnotherWindow(InstanceAccount account, std::optional<PendingJoin> join) {
-  if (!runtime_.running || runtime_.stopping || opening_window_ || options_.test_mode) return;
+  if (!runtime_.running || runtime_.stopping || opening_window_) return;
   const int number = FreeWindowNumber();
   if (number == 0) {
     ShowToast(TF(L"Elixir opens up to {0} Roblox instances.", kMaxRobloxWindows));
