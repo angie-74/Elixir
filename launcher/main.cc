@@ -24,7 +24,6 @@
 #include "core/update.h"
 #include "core/util.h"
 #include "core/i18n.h"
-#include "elixir_runtime/host_main.h"
 #include "platform/windows/app_user_model_id.h"
 #include "ui/app.h"
 #if defined(ELIXIR_HAS_WEBVIEW)
@@ -82,11 +81,39 @@ std::optional<LinkRequest> TakeLinkArgument(int argc, LPWSTR* argv) {
 }
 
 int RunRuntime(int argc, LPWSTR* argv) {
-  std::vector<wchar_t*> arguments;
-  arguments.push_back(argv[0]);
-  for (int i = 2; i < argc; ++i) arguments.push_back(argv[i]);
-  arguments.push_back(nullptr);
-  return ElixirRuntimeHostMain(static_cast<int>(arguments.size()) - 1, arguments.data());
+  UseBuiltInPrograms(ExecutablePath());
+  auto paths = CurrentLauncherPaths();
+  std::vector<std::wstring> args(argv + 2, argv + argc);
+  bool has_root = false;
+  bool has_guest = false;
+  for (std::size_t i = 0; i + 1 < args.size(); ++i) {
+    if (args[i] == L"--data-dir") {
+      paths = LauncherPathsForDataRoot(paths.exe_dir, args[i + 1], paths.portable);
+      has_root = true;
+    }
+    if (args[i] == L"--guest-runtime") has_guest = true;
+  }
+  std::wstring error;
+  if (!EnsureBundledFiles(paths.bundle_dir, &error)) {
+    std::wcerr << error << L'\n';
+    return 1;
+  }
+  if (!has_root) args.insert(args.end(), {L"--data-dir", paths.data_root});
+  if (!has_guest) args.insert(args.end(), {L"--guest-runtime", paths.guest_runtime_dir});
+  auto command = BuildCommandLine(paths.runtime_exe, args);
+  STARTUPINFOW startup{};
+  startup.cb = sizeof(startup);
+  PROCESS_INFORMATION process{};
+  if (!CreateProcessW(paths.runtime_exe.c_str(), command.data(), nullptr, nullptr, TRUE,
+                      CREATE_UNICODE_ENVIRONMENT, nullptr, nullptr, &startup, &process)) {
+    std::wcerr << ErrorCause(GetLastError()) << L'\n';
+    return 1;
+  }
+  CloseHandle(process.hThread);
+  DWORD code = 1;
+  if (WaitForSingleObject(process.hProcess, INFINITE) == WAIT_OBJECT_0) GetExitCodeProcess(process.hProcess, &code);
+  CloseHandle(process.hProcess);
+  return static_cast<int>(code);
 }
 
 int RunApkTool(int argc, LPWSTR* argv) {
@@ -416,7 +443,10 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
   SetBundleDirectory(options.paths.bundle_dir);
   {
     std::wstring bundle_error;
-    if (HasBundledFiles()) EnsureBundledFiles(options.paths.bundle_dir, &bundle_error);
+    if (!EnsureBundledFiles(options.paths.bundle_dir, &bundle_error)) {
+      if (!flags.quiet) Tell(bundle_error);
+      return 1;
+    }
   }
   options.launch_now = !link && flags.player;
   if (initial_page == L"installation") initial_page = L"install";

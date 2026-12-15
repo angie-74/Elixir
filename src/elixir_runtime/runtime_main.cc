@@ -716,6 +716,7 @@ int RunElixirRuntime(const std::vector<std::string>& arguments) {
     return shutdown(report.ok() ? kExitOk : kExitUnresolvedImports);
   }
 
+  bool angle_vulkan = false;
   std::string effective_flags_json = "{}";
   {
     std::string json;
@@ -746,10 +747,12 @@ int RunElixirRuntime(const std::vector<std::string>& arguments) {
           (report.detail.empty() ? std::string() : " (" + report.detail + ")"));
     }
 #if defined(ELIXIR_RUNTIME_HAS_ANDROID) && defined(ELIXIR_RUNTIME_HAS_VULKAN)
+    angle_vulkan = renderer == "angle-vulkan";
     const bool explicit_gles = graphics::IsGlesRenderer(renderer);
     if (explicit_gles || ((renderer == "auto" || renderer == "dozen") && !vulkan_ready && !config.config.headless())) {
       if (explicit_gles) _putenv_s("ELIXIR_GLES_BACKEND", renderer.c_str());
       if (const char* backend = android::SelectedEglDriver()) {
+        angle_vulkan = std::string_view(backend) == "angle-vulkan";
         resolution.effective.Set("FFlagDebugGraphicsPreferVulkan", "False");
         resolution.effective.Set("FFlagDebugGraphicsPreferOpenGL", "True");
         Log(std::string("requesting OpenGL ES from the guest via ") + backend + "; guest support required");
@@ -760,6 +763,17 @@ int RunElixirRuntime(const std::vector<std::string>& arguments) {
 #endif
     effective_flags_json = elixir::fflags::SerializeFlagsJson(resolution.effective);
   }
+  const auto* vsync = std::getenv("ELIXIR_VSYNC");
+  const bool present_policy_is_default = !vsync || !*vsync;
+  const auto* frame_limit = std::getenv("ELIXIR_FRAME_RATE_LIMIT");
+  const bool unthrottled = angle_vulkan || (frame_limit && std::string_view(frame_limit) == "unlimited");
+  if (present_policy_is_default) _putenv_s("ELIXIR_VSYNC", unthrottled ? "off" : "on");
+#if defined(ELIXIR_RUNTIME_HAS_ANDROID)
+  const auto callback_rate = options.frame_rate_cap > 0 ? static_cast<unsigned>(options.frame_rate_cap)
+                                                        : (unthrottled ? 1000u : 0u);
+  android::SetFrameRateOverride(callback_rate);
+#endif
+  if (angle_vulkan) Log("ANGLE Vulkan: swap interval zero, game frame-rate cap remains independent of monitor refresh");
   std::string fast_flags_json;
   {
     std::string error;
@@ -859,9 +873,6 @@ int RunElixirRuntime(const std::vector<std::string>& arguments) {
     EmitEvent(3, "stopped", "before JNI_OnLoad");
     return shutdown(kExitOk);
   }
-  const auto* vsync = std::getenv("ELIXIR_VSYNC");
-  const bool present_policy_is_default = !vsync || !*vsync;
-  if (present_policy_is_default) _putenv_s("ELIXIR_VSYNC", "on");
   const RenderScale render_scale = Normalized(
       RenderScale{static_cast<float>(options.resolution_scale.value_or(config.launcher.resolution_scale)),
                   static_cast<float>(1.0 - options.stretch.value_or(config.launcher.stretch))});

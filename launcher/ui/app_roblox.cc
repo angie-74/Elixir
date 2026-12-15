@@ -265,7 +265,8 @@ void App::RefreshRuntimeFlags() {
   fast_flags_.runtime = FastFlagsView::Runtime::kLoading;
   const std::wstring runtime = paths_.runtime_exe;
   const std::wstring directory = paths_.exe_dir;
-  const std::vector<std::wstring> command = RuntimeCommand(paths_, {L"--print-runtime-flags"});
+  const std::vector<std::wstring> command{L"--print-runtime-flags", L"--data-dir", paths_.data_root,
+                                          L"--config", paths_.config_file, L"--fflags", paths_.fflags_file};
   RunInBackground([this, runtime, directory, command]() -> std::function<void()> {
     const CaptureResult capture = RunCaptured(runtime, command, directory, {}, nullptr, 10000);
     RuntimeFlagsReport report;

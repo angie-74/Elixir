@@ -138,6 +138,7 @@ if(EXISTS "${ELIXIR_LAUNCHER_DIR}/ui/app.cc")
   set(ELIXIR_RC_BUNDLE "")
   set(_elixir_rc_bundle_files "")
   set(_elixir_bundle_entries
+    "141|${CMAKE_BINARY_DIR}/game/ElixirGameClient.exe"
     "140|${_desktop_exe}"
     "130|${ELIXIR_LAUNCHER_ROOT}/config/roblox_signing_certificates.json"
     "131|${ELIXIR_LAUNCHER_ROOT}/config/roblox_compatibility.json"
@@ -185,10 +186,12 @@ if(EXISTS "${ELIXIR_LAUNCHER_DIR}/ui/app.cc")
     "${ELIXIR_LAUNCHER_RC}"
     ${ELIXIR_LAUNCHER_DIR}/Elixir.manifest)
   elixir_target(elixir_launcher)
-  elixir_embed_renderers(elixir_launcher)
+  if(ELIXIR_BUNDLE_RENDERERS)
+    target_compile_definitions(elixir_launcher_ui PRIVATE ELIXIR_CLIENT_RENDERERS=1)
+  endif()
   set_target_properties(elixir_launcher PROPERTIES OUTPUT_NAME Elixir)
   target_include_directories(elixir_launcher PRIVATE "${ELIXIR_LAUNCHER_ROOT}/src")
-  target_link_libraries(elixir_launcher PRIVATE elixir_launcher_ui elixir_runtime_host elixir_apk_tool_lib shell32)
+  target_link_libraries(elixir_launcher PRIVATE elixir_launcher_ui elixir_apk_tool_lib shell32)
   add_dependencies(elixir_launcher elixir_desktop)
   target_link_options(elixir_launcher PRIVATE /STACK:16777216)
   add_dependencies(elixir_launcher elixir_branding elixir_launcher_artwork)

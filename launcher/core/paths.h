@@ -9,7 +9,9 @@
 namespace elixir::launcher {
 
 inline constexpr wchar_t kPortableMarker[] = L"portable.txt";
-inline constexpr wchar_t kRuntimeExecutable[] = L"elixir-runtime.exe";
+inline constexpr wchar_t kRuntimeExecutable[] = L"ElixirGameClient.exe";
+inline constexpr wchar_t kStandaloneRuntime[] = L"elixir-runtime.exe";
+inline constexpr wchar_t kGameClientPath[] = L"client\\" ELIXIR_VERSION L"\\ElixirGameClient.exe";
 inline constexpr wchar_t kRuntimeModeFlag[] = L"--elixir-runtime";
 inline constexpr wchar_t kApkToolModeFlag[] = L"--elixir-apk-tool";
 inline constexpr wchar_t kGuestExtensionLibrary[] = L"libelixir-extension.so";
@@ -28,7 +30,6 @@ struct LauncherPaths {
   std::wstring android_data_dir;
   std::wstring guest_tmp_dir;
   std::wstring runtime_exe;
-  std::wstring runtime_flag;
   std::wstring guest_runtime_dir;
   std::wstring bundle_dir;
   std::wstring accounts_dir;

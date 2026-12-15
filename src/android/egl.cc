@@ -19,6 +19,7 @@ constexpr int kNone = 0x3038;
 constexpr int kExtensions = 0x3055;
 constexpr int kSuccess = 0x3000;
 constexpr int kContextLost = 0x300e;
+constexpr int kSwapIntervalAngle = 0x322f;
 thread_local int last_error = kSuccess;
 std::atomic<EglPresentHook> present_hook{};
 std::atomic<std::uint64_t> egl_frames{};
@@ -44,6 +45,13 @@ struct Driver {
   const char* backend = "none";
   std::mutex mutex;
   bool initialized = false;
+  bool immediate = false;
+  bool initial_interval = false;
+  unsigned (*swap_interval)(void*, int) = nullptr;
+
+  unsigned SetInterval(void* target, int interval) const {
+    return swap_interval && swap_interval(target, immediate ? 0 : interval);
+  }
 
   void* Proc(const char* name) const {
     const auto module = name[0] == 'e' ? egl : gl;
@@ -77,7 +85,13 @@ struct Driver {
     const int ctx[] = {0x3098, 3, kNone};
     void* probe = choose(candidate, attrs, &config, 1, &count) && count ? create(candidate, config, nullptr, ctx) : nullptr;
     if (!probe) Log(kLogWarn, "EGL %s cannot create an ES 3 window context (0x%x)", label, Error());
-    if (probe) destroy(candidate, probe);
+    if (probe) {
+      immediate = std::string_view(label) == "angle-vulkan";
+      swap_interval = Fn<unsigned (*)(void*, int)>("eglSwapInterval");
+      const auto query = Fn<const char* (*)(void*, int)>("eglQueryString");
+      initial_interval = immediate && Extension(query(candidate, kExtensions), "EGL_ANGLE_create_surface_swap_interval");
+      destroy(candidate, probe);
+    }
     terminate(candidate);
     if (!probe) return false;
     display = candidate;
@@ -201,6 +215,12 @@ ELIXIR_ANDROID_FN(unsigned, eglMakeCurrent)(void* display, void* draw, void* rea
     return 0;
   }
   if (context) {
+    auto& driver = Host();
+    if (draw && driver.immediate && !driver.SetInterval(display, 0)) {
+      const int error = driver.Error();
+      static std::once_flag warned;
+      std::call_once(warned, [error] { Log(kLogWarn, "EGL ANGLE Vulkan could not set swap interval 0 (0x%x)", error); });
+    }
     static std::once_flag logged;
     std::call_once(logged, [] {
       const auto query = Host().Fn<const char* (*)(unsigned)>("glGetString");
@@ -232,6 +252,10 @@ ELIXIR_ANDROID_FN(void*, eglCreateWindowSurface)(void* display, void* config, vo
   if (!hwnd) { last_error = 0x300b; return nullptr; }
   const auto create = Host().Fn<void* (*)(void*, void*, HWND, const int*)>("eglCreateWindowSurface");
   if (!create) { last_error = 0x3008; return nullptr; }
+  if (Host().initial_interval && (!attrs || *attrs == kNone)) {
+    static constexpr int immediate[] = {kSwapIntervalAngle, 0, kNone};
+    return create(display, config, hwnd, immediate);
+  }
   return create(display, config, hwnd, attrs);
 }
 
@@ -246,8 +270,7 @@ ELIXIR_ANDROID_FN(unsigned, eglSwapBuffers)(void* display, void* surface) noexce
 }
 
 ELIXIR_ANDROID_FN(unsigned, eglSwapInterval)(void* display, int interval) noexcept {
-  const auto set = Host().Fn<unsigned (*)(void*, int)>("eglSwapInterval");
-  return Result(set && set(display, interval));
+  return Result(Host().SetInterval(display, interval));
 }
 
 ELIXIR_ANDROID_FN(const char*, eglQueryString)(void* display, int what) noexcept {

@@ -43,11 +43,10 @@ LauncherPaths LauncherPathsForDataRoot(const std::wstring& exe_dir, const std::w
   paths.accounts_dir = JoinPath(JoinPath(data_root, L"auth"), L"accounts");
   paths.activity_dir = JoinPath(data_root, L"activity");
   if (!BuiltInProgram().empty()) {
-    paths.runtime_exe = BuiltInProgram();
-    paths.runtime_flag = kRuntimeModeFlag;
+    paths.runtime_exe = JoinPath(paths.bundle_dir, kGameClientPath);
     paths.guest_runtime_dir = JoinPath(paths.bundle_dir, L"guest-runtime");
   } else {
-    paths.runtime_exe = JoinPath(exe_dir, kRuntimeExecutable);
+    paths.runtime_exe = JoinPath(exe_dir, kStandaloneRuntime);
     paths.guest_runtime_dir = JoinPath(exe_dir, L"guest-runtime");
   }
   return paths;

@@ -376,8 +376,13 @@ std::string App::HomeAction(std::string_view request) {
     cards.Push(std::move(card));
   }
   result.Set("cards", std::move(cards));
+#if defined(ELIXIR_CLIENT_RENDERERS)
+  result.Set("angleAvailable", true);
+  result.Set("dozenAvailable", true);
+#else
   result.Set("angleAvailable", graphics::HasProvider(graphics::Provider::Angle) || _wgetenv(L"ELIXIR_ANGLE_DIR") != nullptr);
   result.Set("dozenAvailable", graphics::HasProvider(graphics::Provider::Dozen));
+#endif
   if (graphics::DevelopmentRenderers()) {
     result.Set("developmentRenderers", true);
     result.Set("glesAvailable", _wgetenv(L"ELIXIR_GLES_DIR") != nullptr);

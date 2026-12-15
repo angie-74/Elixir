@@ -67,6 +67,14 @@ struct AChoreographer {
 namespace elixir::android {
 namespace {
 
+std::atomic<unsigned> frame_rate_override{0};
+
+std::int64_t CallbackPeriodNs(std::int64_t display_period) noexcept {
+  const auto rate = frame_rate_override.load(std::memory_order_relaxed);
+  if (rate == 0 || rate <= 1000000000.0 / display_period + 0.5) return display_period;
+  return 1000000000LL / rate;
+}
+
 HMONITOR TargetMonitor() noexcept {
   HWND hwnd = nullptr;
   if (PrimaryWindowGeometry(&hwnd, nullptr, nullptr) && hwnd != nullptr) {
@@ -162,7 +170,21 @@ class VsyncHub {
     wake_.notify_one();
   }
 
-  std::int64_t PeriodNs() {
+  std::int64_t PeriodNs() { return CallbackPeriodNs(DisplayPeriodNs()); }
+
+  VsyncInfo Info() {
+    VsyncInfo info;
+    const auto display = DisplayPeriodNs();
+    info.period_ns = CallbackPeriodNs(display);
+    info.source = info.period_ns < display ? "frame-rate-timer" : source_.load(std::memory_order_acquire);
+    info.vsync_count = count_.load(std::memory_order_relaxed);
+    return info;
+  }
+
+ private:
+  VsyncHub() = default;
+
+  std::int64_t DisplayPeriodNs() {
     std::int64_t period = period_ns_.load(std::memory_order_relaxed);
     if (period == 0) {
       period = RefreshPeriodNs(TargetMonitor());
@@ -171,39 +193,26 @@ class VsyncHub {
     return period;
   }
 
-  VsyncInfo Info() {
-    VsyncInfo info;
-    info.period_ns = PeriodNs();
-    info.source = source_.load(std::memory_order_acquire);
-    info.vsync_count = count_.load(std::memory_order_relaxed);
-    return info;
-  }
-
- private:
-  VsyncHub() = default;
-
   std::int64_t EarliestDueLocked() {
     std::int64_t earliest = INT64_MAX;
     for (AChoreographer* choreographer : choreographers_) {
       std::lock_guard<std::mutex> lock(choreographer->mutex);
+      if (choreographer->frame_ready) continue;
       for (const PendingCallback& callback : choreographer->callbacks) earliest = std::min(earliest, callback.due_ns);
     }
     return earliest;
   }
 
-  bool WaitUntilDueLocked(std::unique_lock<std::mutex>& lock) {
-    bool waited = false;
+  void WaitUntilDueLocked(std::unique_lock<std::mutex>& lock) {
     for (;;) {
       requested_ = false;
       const std::int64_t due = EarliestDueLocked();
       if (due == INT64_MAX) {
-        waited = true;
         wake_.wait(lock, [this] { return requested_; });
         continue;
       }
       const std::int64_t lead = due - MonotonicNs() - PeriodNs();
-      if (lead <= 0) return waited;
-      waited = true;
+      if (lead <= 0) return;
       const std::int64_t wait_ns = std::min<std::int64_t>(lead, 1000000000);
       wake_.wait_for(lock, std::chrono::nanoseconds(wait_ns), [this] { return requested_; });
     }
@@ -246,16 +255,13 @@ class VsyncHub {
     period_ns_.store(RefreshPeriodNs(monitor), std::memory_order_relaxed);
     std::int64_t last_ns = MonotonicNs();
     std::int64_t vsync_id = 0;
-    std::uint64_t ticks_since_check = 0;
+    std::int64_t check_monitor_ns = last_ns + 1000000000LL;
     for (;;) {
-      bool was_idle = false;
       {
         std::unique_lock<std::mutex> lock(mutex_);
-        was_idle = WaitUntilDueLocked(lock);
+        WaitUntilDueLocked(lock);
       }
-      if (was_idle) last_ns = MonotonicNs() - period_ns_.load(std::memory_order_relaxed);
-      if (was_idle || ++ticks_since_check >= 120) {
-        ticks_since_check = 0;
+      if (MonotonicNs() >= check_monitor_ns) {
         const HMONITOR target = TargetMonitor();
         if (target != monitor) {
           if (output != nullptr) output->Release();
@@ -264,26 +270,30 @@ class VsyncHub {
           source_.store(output != nullptr ? "dxgi-waitforvblank" : "waitable-timer", std::memory_order_release);
         }
         period_ns_.store(RefreshPeriodNs(monitor), std::memory_order_relaxed);
+        check_monitor_ns = MonotonicNs() + 1000000000LL;
       }
-      const std::int64_t period = PeriodNs();
+      const auto display = DisplayPeriodNs();
+      const auto period = CallbackPeriodNs(display);
+      const bool overridden = period < display;
+      const auto next = last_ns + period;
       bool waited = false;
-      if (output != nullptr) {
+      if (!overridden && output != nullptr) {
         waited = SUCCEEDED(output->WaitForVBlank());
         if (waited && MonotonicNs() - last_ns < period / 2) waited = false;
       }
       if (!waited) {
-        const std::int64_t next = last_ns + period;
         const std::int64_t wait_ns = next - MonotonicNs();
-        if (wait_ns > 0 && timer != nullptr) {
+        if (wait_ns > 0) {
           LARGE_INTEGER due;
-          due.QuadPart = -(wait_ns / 100);
-          if (SetWaitableTimer(timer, &due, 0, nullptr, nullptr, FALSE)) WaitForSingleObject(timer, INFINITE);
-        } else if (wait_ns > 0) {
-          Sleep(static_cast<DWORD>(wait_ns / 1000000));
+          due.QuadPart = -((wait_ns + 99) / 100);
+          if (!timer || !SetWaitableTimer(timer, &due, 0, nullptr, nullptr, FALSE) ||
+              WaitForSingleObject(timer, INFINITE) != WAIT_OBJECT_0) {
+            Sleep(static_cast<DWORD>((wait_ns + 999999) / 1000000));
+          }
         }
       }
       const std::int64_t now = MonotonicNs();
-      last_ns = now;
+      last_ns = overridden && now - next < period / 2 ? next : now;
       ++vsync_id;
       count_.fetch_add(1, std::memory_order_relaxed);
       std::lock_guard<std::mutex> lock(mutex_);
@@ -295,10 +305,12 @@ class VsyncHub {
     bool signal = false;
     {
       std::lock_guard<std::mutex> lock(choreographer->mutex);
-      for (const PendingCallback& callback : choreographer->callbacks) {
-        if (callback.due_ns <= now) {
-          signal = true;
-          break;
+      if (!choreographer->frame_ready) {
+        for (const PendingCallback& callback : choreographer->callbacks) {
+          if (callback.due_ns <= now) {
+            signal = true;
+            break;
+          }
         }
       }
       if (signal) {
@@ -342,6 +354,7 @@ void ChoreographerDispatch(void* context) noexcept {
   std::vector<RateCallback> rates;
   GuestFrameCallbackData data{};
   std::int64_t period = kDefaultPeriodNs;
+  bool pending = false;
   try {
     std::lock_guard<std::mutex> lock(choreographer->mutex);
     if (choreographer->frame_ready) {
@@ -360,6 +373,7 @@ void ChoreographerDispatch(void* context) noexcept {
       data.vsync_id = choreographer->frame_vsync_id;
       data.expected_present_ns = frame_time + choreographer->frame_period_ns;
       data.deadline_ns = frame_time + choreographer->frame_period_ns;
+      pending = !callbacks.empty();
     }
     period = choreographer->rate_period_ns != 0 ? choreographer->rate_period_ns : VsyncHub::Get().PeriodNs();
     for (RateCallback& rate : choreographer->rate_callbacks) {
@@ -371,6 +385,7 @@ void ChoreographerDispatch(void* context) noexcept {
   } catch (...) {
     return;
   }
+  if (pending) VsyncHub::Get().RequestVsync();
   for (const PendingCallback& callback : due) {
     if (callback.kind == CallbackKind::kVsync) {
       reinterpret_cast<VsyncCallbackFn>(callback.function)(&data, callback.data);
@@ -423,6 +438,10 @@ void ReleaseThreadChoreographer() noexcept {
 }
 
 VsyncInfo GetVsyncInfo() { return VsyncHub::Get().Info(); }
+
+void SetFrameRateOverride(unsigned rate) noexcept {
+  frame_rate_override.store(std::min(rate, 1000u), std::memory_order_relaxed);
+}
 
 }
 

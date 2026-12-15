@@ -786,9 +786,9 @@ export default function Settings({ state, section, onSection, notify, refresh, l
             ? 'Experimental. Downloads the Microsoft shader validator once (32 MB).'
             : ['angle-d3d11', 'angle-vulkan', 'warp'].includes(String(read('graphics.renderer')))
               ? 'Requires a game build that supports OpenGL ES.'
-              : 'Automatic tries native Vulkan first.'}>
+              : 'Automatic tries Vulkan first.'}>
             <Select label="Renderer" value={String(read('graphics.renderer') || 'auto')}
-              options={[{ id: 'auto', name: 'Automatic' }, { id: 'vulkan', name: 'Native Vulkan' },
+              options={[{ id: 'auto', name: 'Automatic' }, { id: 'vulkan', name: 'Vulkan' },
                 ...(state.glesAvailable ? [{ id: 'native', name: 'Native OpenGL ES' }] : []),
                 ...(state.angleAvailable ? [{ id: 'angle-d3d11', name: 'ANGLE Direct3D 11' },
                   { id: 'angle-vulkan', name: 'ANGLE Vulkan' }, { id: 'warp', name: 'ANGLE WARP (software)' }] : []),

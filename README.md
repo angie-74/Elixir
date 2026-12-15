@@ -16,6 +16,8 @@ Elixir needs 64-bit Windows 10 or 11 and the Microsoft Edge WebView2 Runtime. A 
 
 Leave **Settings → Graphics → Renderer** on **Automatic** to try Vulkan first. Elixir includes ANGLE for games with OpenGL ES support. Experimental Mesa Dozen uses Direct3D 12 and downloads the Microsoft shader validator once when selected. See [graphics setup](docs/rendering.md) for details.
 
+Windows Task Manager lists the launcher as `Elixir.exe` and each Roblox game process as **Elixir Game Client** (`ElixirGameClient.exe`). The launcher extracts the matching client automatically. Keep using the single launcher download for updates.
+
 ## Desktop launcher
 
 Home shows the selected game and a **Continue** row from Elixir history on this PC. Select a cover and press **Play**. **Library** lists your activity, play time and available servers.

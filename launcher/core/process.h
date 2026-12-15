@@ -44,7 +44,6 @@ CaptureResult ExtractWithSystemTar(const std::wstring& archive, const std::wstri
 
 std::vector<std::wstring> BuildRuntimeArguments(const LauncherConfig& config, const LauncherPaths& paths,
                                                 const LauncherPaths* shared = nullptr);
-std::vector<std::wstring> RuntimeCommand(const LauncherPaths& paths, std::vector<std::wstring> arguments);
 
 struct RuntimeLaunch {
   bool ok = false;

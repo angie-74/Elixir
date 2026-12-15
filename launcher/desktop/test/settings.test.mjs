@@ -41,7 +41,7 @@ test('bundled renderers are selectable and identify the one-time Dozen download'
   const renderer = combo(page, 'Renderer')
   await renderer.click()
   assert.deepEqual(await page.getByRole('option').allTextContents(), [
-    'Automatic', 'Native Vulkan', 'ANGLE Direct3D 11', 'ANGLE Vulkan', 'ANGLE WARP (software)',
+    'Automatic', 'Vulkan', 'ANGLE Direct3D 11', 'ANGLE Vulkan', 'ANGLE WARP (software)',
     'Dozen · Direct3D 12 (experimental)',
   ])
   await option(page, 'Dozen · Direct3D 12 (experimental)').click()

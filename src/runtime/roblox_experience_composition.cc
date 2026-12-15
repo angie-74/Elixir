@@ -176,7 +176,8 @@ Status LaunchRobloxWebSurface(
       return Unavailable("could not resolve the runtime executable directory");
     }
     helper = executable;
-    if (_wcsicmp(executable.filename().c_str(), L"Elixir.exe") != 0) {
+    if (_wcsicmp(executable.filename().c_str(), L"Elixir.exe") != 0 &&
+        _wcsicmp(executable.filename().c_str(), L"ElixirGameClient.exe") != 0) {
       helper = executable.parent_path() / L"Elixir.exe";
     }
 #else

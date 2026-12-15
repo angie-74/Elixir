@@ -59,6 +59,11 @@ target_link_libraries(elixir_webview_host
   PUBLIC elixir_roblox_experience nlohmann_json::nlohmann_json
   PRIVATE elixir_webview2_sdk dwmapi)
 
+if(TARGET elixir_game_client)
+  target_link_libraries(elixir_game_client PRIVATE elixir_webview_host)
+  target_compile_definitions(elixir_game_client PRIVATE ELIXIR_HAS_WEBVIEW=1)
+endif()
+
 if(TARGET elixir_launcher)
   target_link_libraries(elixir_launcher PRIVATE elixir_webview_host)
   target_compile_definitions(elixir_launcher PRIVATE ELIXIR_HAS_WEBVIEW=1)

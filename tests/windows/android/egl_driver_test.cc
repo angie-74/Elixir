@@ -1,8 +1,10 @@
 #include "android/android_internal.h"
+#include "android/egl_driver.h"
 #include "graphics/bundled_drivers.h"
 #include <array>
 #include <cstdlib>
 #include <cstdio>
+#include <string_view>
 #include <gtest/gtest.h>
 
 namespace {
@@ -25,6 +27,7 @@ TEST(EglDriver, RejectsUnknownAndForeignHandles) {
   EXPECT_EQ(lookup("glNoSuchProcedure"), nullptr);
   EXPECT_EQ(lookup("glGetVkProcAddrNV"), nullptr);
   EXPECT_EQ(lookup("glBufferData"), FindGlesEntryPoint("glBufferData"));
+  EXPECT_EQ(lookup("eglSwapInterval"), FindEglEntryPoint("eglSwapInterval"));
   auto create = E<void*(void*, void*, void*, const int*)>("eglCreateWindowSurface");
   EXPECT_EQ(create(nullptr, nullptr, reinterpret_cast<void*>(1), nullptr), nullptr);
   EXPECT_EQ(E<int()>("eglGetError")(), 0x300b);
@@ -52,7 +55,9 @@ TEST(EglDriver, NativeWindowShaderBufferAndReset) {
     const int ctx[] = {0x3098, 3, 0x3038};
     void* context = E<void*(void*, void*, void*, const int*)>("eglCreateContext")(display, config, nullptr, ctx);
     ASSERT_NE(context, nullptr);
-    void* surface = E<void*(void*, void*, void*, const int*)>("eglCreateWindowSurface")(display, config, window, nullptr);
+    const int back_buffer[] = {0x3086, 0x3084, 0x3038};
+    void* surface = E<void*(void*, void*, void*, const int*)>("eglCreateWindowSurface")(
+        display, config, window, iteration ? back_buffer : nullptr);
     ASSERT_NE(surface, nullptr) << E<int()>("eglGetError")();
     const auto current = E<unsigned(void*, void*, void*, void*)>("eglMakeCurrent");
     ASSERT_TRUE(current(display, surface, surface, context));
@@ -89,7 +94,25 @@ TEST(EglDriver, NativeWindowShaderBufferAndReset) {
     EXPECT_TRUE(linked);
     G<void(unsigned)>("glDeleteProgram")(program);
     ASSERT_EQ(G<unsigned()>("glGetError")(), 0u);
-    ASSERT_TRUE(E<unsigned(void*, void*)>("eglSwapBuffers")(display, surface));
+    const auto interval = E<unsigned(void*, int)>("eglSwapInterval");
+    const auto swap = E<unsigned(void*, void*)>("eglSwapBuffers");
+    ASSERT_NE(interval, nullptr);
+    ASSERT_TRUE(swap(display, surface));
+    if (std::string_view(SelectedEglDriver()) == "angle-vulkan") {
+      int minimum = -1;
+      ASSERT_TRUE(E<unsigned(void*, void*, int, int*)>("eglGetConfigAttrib")(display, config, 0x303b, &minimum));
+      EXPECT_EQ(minimum, 0);
+      EXPECT_FALSE(interval(nullptr, 1));
+      EXPECT_EQ(E<int()>("eglGetError")(), 0x3008);
+      ASSERT_TRUE(interval(display, 1));
+      ASSERT_TRUE(swap(display, surface));
+      ASSERT_TRUE(current(display, nullptr, nullptr, nullptr));
+      ASSERT_TRUE(current(display, surface, surface, context));
+      ASSERT_TRUE(swap(display, surface));
+      ASSERT_TRUE(interval(display, 0));
+      ASSERT_TRUE(swap(display, surface));
+      EXPECT_EQ(E<int()>("eglGetError")(), 0x3000);
+    }
     ASSERT_TRUE(current(display, nullptr, nullptr, nullptr));
     EXPECT_TRUE(E<unsigned(void*, void*)>("eglDestroySurface")(display, surface));
     EXPECT_TRUE(E<unsigned(void*, void*)>("eglDestroyContext")(display, context));

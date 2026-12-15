@@ -163,7 +163,6 @@ LauncherPaths InstancePaths(const LauncherPaths& paths, int instance) {
   result.crashes_dir = paths.crashes_dir;
   result.apps_dir = paths.apps_dir;
   result.runtime_exe = paths.runtime_exe;
-  result.runtime_flag = paths.runtime_flag;
   result.guest_runtime_dir = paths.guest_runtime_dir;
   result.bundle_dir = paths.bundle_dir;
   result.accounts_dir = paths.accounts_dir;

@@ -36,7 +36,7 @@ bool IsAnyRuntimeProcessRunning() {
   bool found = false;
   if (Process32FirstW(snapshot, &entry)) {
     do {
-      if (_wcsicmp(entry.szExeFile, kRuntimeExecutable) == 0) {
+      if (_wcsicmp(entry.szExeFile, kRuntimeExecutable) == 0 || _wcsicmp(entry.szExeFile, kStandaloneRuntime) == 0) {
         found = true;
         break;
       }
@@ -256,11 +256,6 @@ CaptureResult ExtractWithSystemTar(const std::wstring& archive, const std::wstri
   CaptureResult result = RunCaptured(tar, {L"-x", L"-f", archive_argument}, destination, {}, cancel, timeout_ms);
   if (!link.empty()) DeleteFileW(link.c_str());
   return result;
-}
-
-std::vector<std::wstring> RuntimeCommand(const LauncherPaths& paths, std::vector<std::wstring> arguments) {
-  if (!paths.runtime_flag.empty()) arguments.insert(arguments.begin(), paths.runtime_flag);
-  return arguments;
 }
 
 std::vector<std::wstring> BuildRuntimeArguments(const LauncherConfig& config, const LauncherPaths& paths,
@@ -506,7 +501,6 @@ RuntimeLaunch StartRuntime(const LauncherConfig& config, const LauncherPaths& pa
     return launch;
   }
   if (launch.ipc_pipe != nullptr) arguments.insert(arguments.begin(), {L"--ipc-pipe", pipe_name});
-  arguments = RuntimeCommand(paths, std::move(arguments));
   launch.command_line = BuildCommandLine(paths.runtime_exe, arguments);
   std::wstring mutable_command = launch.command_line;
   STARTUPINFOW startup{};

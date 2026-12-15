@@ -115,6 +115,7 @@ struct VsyncInfo {
   std::uint64_t vsync_count = 0;
 };
 VsyncInfo GetVsyncInfo();
+void SetFrameRateOverride(unsigned rate) noexcept;
 
 struct KeyEventData {
   std::int32_t device_id = 0;

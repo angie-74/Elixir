@@ -1,15 +1,17 @@
-# Graphics in Elixir 0.1.56
+# Graphics in Elixir 0.1.57
 
 Choose **Settings → Graphics → Renderer → Automatic** for normal use. New profiles start here. Native Vulkan is the first choice. Elixir checks for a usable graphics adapter and a presentation queue. If that probe fails, it can request OpenGL ES from a compatible Android build. This cannot turn a Vulkan-only game into a GLES application.
 
 The launcher no longer offers Presentation or Maximum frame latency. Old configuration values are ignored and disappear the next time the launcher saves settings. Elixir follows the display refresh rate and the game frame cap. The launcher no longer enables Vulkan present-wait extensions or inserts a queued-frame limit. Resolution scale and the game's frame cap still work independently.
+
+ANGLE Vulkan requests a swap interval of zero when creating or rebinding a window surface. This lets frames present faster than the monitor refresh rate. The game’s own frame cap and the background limit still apply. Android callbacks can run above the monitor rate when requested, with a scheduling ceiling of 1,000 callbacks per second. Monitor scanout stays at its actual refresh rate.
 
 ## Renderer choices
 
 | Renderer | When to use it |
 |---|---|
 | Automatic | Start here and let Elixir check the graphics driver. |
-| Native Vulkan | Use the system Vulkan driver directly. |
+| Vulkan | Use the system Vulkan driver directly. |
 | ANGLE Direct3D 11 | Try this with a GLES-capable game if the native graphics driver has issues. |
 | ANGLE Vulkan | Run an OpenGL ES guest through ANGLE's Vulkan backend. |
 | ANGLE WARP | Diagnose rendering problems with software rendering. Expect lower frame rates. |
@@ -35,7 +37,7 @@ The Radeon 780M test used the packaged drivers. D3D11, ANGLE Vulkan and WARP pas
 
 # Historical audit and measurements for 0.1.55
 
-The following sections describe the previous version. The controls and installation instructions above apply to 0.1.56.
+The following sections describe the previous version. The controls and installation instructions above apply to 0.1.57.
 
 Baseline is Elixir v0.1.54 on Win32 x64. The comparison uses [Blox7 at 90cebba](https://github.com/Zephkek/Blox7/tree/90cebba546a6f594a07a78e8b187071313b10fa7) and [Nightcap at 75e708b](https://github.com/CoderDayton/nightcap/tree/75e708b4cde5cf3ec46704af2e7521dced1d138b). This is a scope checklist. See the verification section for release status.
 

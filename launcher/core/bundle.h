@@ -17,6 +17,8 @@ const std::vector<BundledFile>& BundledFiles();
 
 bool HasBundledFiles();
 
+bool EnsureGameClient(const std::wstring& bundle_dir, std::wstring* error);
+
 bool EnsureBundledFiles(const std::wstring& bundle_dir, std::wstring* error);
 
 }
