@@ -1503,7 +1503,7 @@ void VulkanEtc2Emulation::State::DecodeUploads(const std::vector<PendingUpload>&
     scratch_source.resize(compressed_total);
   }
   VkDeviceSize compressed_offset = 0;
-  for (const Copy& copy : copies) {
+  for (Copy& copy : copies) {
     const PendingUpload& upload = *copy.upload;
     std::uint8_t* source = scratch_source.data() + compressed_offset;
     const VkDeviceSize compressed_layer = upload.compressed / upload.layers;
@@ -1520,6 +1520,7 @@ void VulkanEtc2Emulation::State::DecodeUploads(const std::vector<PendingUpload>&
         }
       }
     }
+    copy.source = source;
     compressed_offset += upload.compressed;
     if (ShouldLog(&g_decode_logs, 4)) {
       std::fprintf(stderr, "[vulkan] ETC2 upload decoded %ux%u layers=%u\n", upload.width, upload.height,
@@ -1542,20 +1543,28 @@ void VulkanEtc2Emulation::State::DecodeUploads(const std::vector<PendingUpload>&
     if (dev && dev->gpu) {
       std::vector<EtcGpuJob> compute;
       compute.reserve(copies.size());
-      VkDeviceSize offset = 0;
       VkDeviceSize written = 0;
-      for (const auto& copy : copies) {
+      const auto eligible = [dev](const Copy& copy) {
         const auto& u = *copy.upload;
-        if (u.device != dev->device || !u.gpu_target) break;
+        return u.device == dev->device && u.gpu_target &&
+               (u.transcode || !(u.width & 1) ||
+                (u.format != EtcFormat::kEacR11 && u.format != EtcFormat::kEacR11Signed));
+      };
+      for (const auto& copy : copies) {
+        if (!eligible(copy)) continue;
+        const auto& u = *copy.upload;
+        const auto offset = static_cast<VkDeviceSize>(copy.source - scratch_source.data());
         compute.push_back({u.format, u.width, u.height, u.layers, offset, u.gpu_target, u.target_offset, u.target_bytes});
-        offset += u.compressed;
         written += u.target_bytes;
       }
-      if (compute.size() == copies.size() &&
+      if (!compute.empty() &&
           dev->gpu->Submit(queue, scratch_source.data(), compressed_total, compute.data(), compute.size())) {
-        counters.gpu_uploads.fetch_add(copies.size(), std::memory_order_relaxed);
+        counters.gpu_uploads.fetch_add(compute.size(), std::memory_order_relaxed);
         counters.decoded_bytes.fetch_add(written, std::memory_order_relaxed);
-        return;
+        if (compute.size() == copies.size()) return;
+        copies.erase(std::remove_if(copies.begin(), copies.end(), eligible), copies.end());
+        decoded_total = 0;
+        for (const auto& copy : copies) decoded_total += copy.decoded;
       }
     }
   }
@@ -1564,7 +1573,6 @@ void VulkanEtc2Emulation::State::DecodeUploads(const std::vector<PendingUpload>&
   if (scratch_decoded.size() < decoded_total) scratch_decoded.resize(decoded_total);
   std::vector<EtcDecodeJob> jobs;
   jobs.reserve(layers);
-  compressed_offset = 0;
   VkDeviceSize decoded_offset = 0;
   for (const auto& copy : copies) {
     const PendingUpload& upload = *copy.upload;
@@ -1573,22 +1581,20 @@ void VulkanEtc2Emulation::State::DecodeUploads(const std::vector<PendingUpload>&
     if (upload.transcode) {
       const auto bc_layer = upload.target_bytes / upload.layers;
       for (std::uint32_t layer = 0; layer < upload.layers; ++layer) {
-        if (EncodeEtcImageToBc(upload.format, scratch_source.data() + compressed_offset + layer * compressed_layer,
+        if (EncodeEtcImageToBc(upload.format, copy.source + layer * compressed_layer,
                                compressed_layer, upload.width, upload.height, decoded + layer * bc_layer, bc_layer)) {
           decoded_bytes += bc_layer;
         } else {
           LogFailure("could not transcode an upload layer");
         }
       }
-      compressed_offset += upload.compressed;
       continue;
     }
     const VkDeviceSize decoded_layer = upload.decoded / upload.layers;
     for (std::uint32_t layer = 0; layer < upload.layers; ++layer) {
-      jobs.push_back({upload.format, scratch_source.data() + compressed_offset + layer * compressed_layer,
+      jobs.push_back({upload.format, copy.source + layer * compressed_layer,
                       compressed_layer, upload.width, upload.height, decoded + layer * decoded_layer, decoded_layer});
     }
-    compressed_offset += upload.compressed;
     decoded_offset += copy.decoded;
   }
   if (!jobs.empty()) DecodeEtcJobs(jobs.data(), jobs.size(), DecodeWorkerCount());
@@ -1608,13 +1614,11 @@ void VulkanEtc2Emulation::State::DecodeUploads(const std::vector<PendingUpload>&
          !counters.longest_decode_microseconds.compare_exchange_weak(longest, decode_microseconds,
                                                                      std::memory_order_relaxed)) {
   }
-  compressed_offset = 0;
   decoded_offset = 0;
   for (const Copy& copy : copies) {
     if (copy.decoded != 0) {
-      EmitUpload(*copy.upload, scratch_source.data() + compressed_offset, scratch_decoded.data() + decoded_offset);
+      EmitUpload(*copy.upload, copy.source, scratch_decoded.data() + decoded_offset);
     }
-    compressed_offset += copy.upload->compressed;
     decoded_offset += copy.decoded;
   }
 }

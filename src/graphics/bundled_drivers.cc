@@ -125,6 +125,20 @@ bool UnpackProvider(Provider provider, const Path& directory) noexcept try {
   std::error_code ec;
   std::filesystem::create_directories(directory, ec);
   if (ec) return false;
+  const auto marker = directory / L".unpack.lock";
+  std::unique_ptr<void, decltype(&CloseHandle)> lock(nullptr, CloseHandle);
+  const auto deadline = GetTickCount64() + 10000;
+  for (;;) {
+    const HANDLE handle = CreateFileW(marker.c_str(), GENERIC_WRITE | DELETE, 0, nullptr, OPEN_ALWAYS,
+                                      FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_DELETE_ON_CLOSE, nullptr);
+    if (handle != INVALID_HANDLE_VALUE) {
+      lock.reset(handle);
+      break;
+    }
+    const DWORD reason = GetLastError();
+    if ((reason != ERROR_SHARING_VIOLATION && reason != ERROR_ACCESS_DENIED) || GetTickCount64() >= deadline) return false;
+    Sleep(8);
+  }
   for (const auto& file : kFiles) {
     if ((file.id >= 155) != (provider == Provider::Dozen)) continue;
     if (!Extract(file.id, directory)) return false;
