@@ -45,6 +45,55 @@ constexpr UINT kMicrophoneCommandStride = 16;
 constexpr std::size_t kMaximumMicrophoneItems = 128;
 constexpr UINT kShowFullscreenMicrophoneMenu = WM_APP + 1;
 
+HICON RoundedGameIcon(HICON source, int width, int height) {
+  ICONINFO original{};
+  if (width <= 0 || height <= 0 || !GetIconInfo(source, &original)) return nullptr;
+  BITMAPINFO info{};
+  info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+  info.bmiHeader.biWidth = width;
+  info.bmiHeader.biHeight = -height;
+  info.bmiHeader.biPlanes = 1;
+  info.bmiHeader.biBitCount = 32;
+  HDC dc = CreateCompatibleDC(nullptr);
+  void* bits = nullptr;
+  HBITMAP color = dc ? CreateDIBSection(dc, &info, DIB_RGB_COLORS, &bits, nullptr, 0) : nullptr;
+  const bool loaded = color && original.hbmColor &&
+                      GetDIBits(dc, original.hbmColor, 0, height, bits, &info, DIB_RGB_COLORS) == height;
+  if (original.hbmMask) DeleteObject(original.hbmMask);
+  if (original.hbmColor) DeleteObject(original.hbmColor);
+  if (dc) DeleteDC(dc);
+  if (!loaded) {
+    if (color) DeleteObject(color);
+    return nullptr;
+  }
+
+  const float radius = std::max(3.f, std::min(width, height) / 6.f);
+  const int stride = ((width + 15) / 16) * 2;
+  std::vector<BYTE> mask(stride * height);
+  auto* pixels = static_cast<BYTE*>(bits);
+  for (int y = 0; y < height; ++y) {
+    const float dy = std::max(0.f, radius - std::min(y, height - 1 - y) - .5f);
+    for (int x = 0; x < width; ++x) {
+      const float dx = std::max(0.f, radius - std::min(x, width - 1 - x) - .5f);
+      BYTE* pixel = pixels + 4 * (y * width + x);
+      if (dx > 0 && dy > 0) {
+        const float coverage = std::clamp(radius + .5f - std::sqrt(dx * dx + dy * dy), 0.f, 1.f);
+        pixel[3] = static_cast<BYTE>(std::lround(pixel[3] * coverage));
+      }
+      if (!pixel[3]) {
+        pixel[0] = pixel[1] = pixel[2] = 0;
+        mask[y * stride + x / 8] |= static_cast<BYTE>(0x80u >> (x % 8));
+      }
+    }
+  }
+  HBITMAP transparency = CreateBitmap(width, height, 1, 1, mask.data());
+  ICONINFO icon{TRUE, 0, 0, transparency, color};
+  HICON result = transparency ? CreateIconIndirect(&icon) : nullptr;
+  if (transparency) DeleteObject(transparency);
+  DeleteObject(color);
+  return result;
+}
+
 struct WindowReferences {
   const GameWindow* window = nullptr;
   std::size_t count = 0;
@@ -1434,12 +1483,17 @@ void GameWindow::ApplyIcons() {
     if (!dimension(16) || !dimension(20)) continue;
     bool loaded = true;
     for (const auto& size : sizes) {
+      const int width = GetSystemMetricsForDpi(size.metric_x, dpi_);
+      const int height = GetSystemMetricsForDpi(size.metric_y, dpi_);
       HICON icon = CreateIconFromResourceEx(bytes.data(), static_cast<DWORD>(bytes.size()), TRUE, 0x00030000,
-                                           GetSystemMetricsForDpi(size.metric_x, dpi_),
-                                           GetSystemMetricsForDpi(size.metric_y, dpi_), LR_DEFAULTCOLOR);
+                                           width, height, LR_DEFAULTCOLOR);
       if (!icon) {
         loaded = false;
         continue;
+      }
+      if (HICON rounded = RoundedGameIcon(icon, width, height)) {
+        DestroyIcon(icon);
+        icon = rounded;
       }
       SendMessageW(hwnd_, WM_SETICON, size.which, reinterpret_cast<LPARAM>(icon));
       if (*size.slot) DestroyIcon(*size.slot);
