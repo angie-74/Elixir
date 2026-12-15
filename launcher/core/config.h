@@ -13,11 +13,6 @@
 
 namespace elixir::launcher {
 
-enum class PresentMode { kFifo, kMailbox, kImmediate, kAuto, kVsync, kAdaptive, kUncapped };
-
-const char* ToString(PresentMode mode);
-bool ParsePresentMode(std::string_view text, PresentMode* mode);
-
 inline constexpr double kResolutionScaleMin = 0.25;
 inline constexpr double kResolutionScaleMax = 1.0;
 inline constexpr double kStretchMax = 0.5;
@@ -27,11 +22,9 @@ double StretchOrDefault(double stretch);
 bool IsGraphicsCardId(std::string_view id);
 
 struct GraphicsSettings {
-  std::string renderer = "vulkan";
-  PresentMode present_mode = PresentMode::kFifo;
+  std::string renderer = "auto";
   bool shader_cache = true;
   std::string texture_decoder = "auto";
-  std::string max_frame_latency = "0";
   double resolution_scale = 1.0;
   double stretch = 0.0;
   std::string gpu_id;

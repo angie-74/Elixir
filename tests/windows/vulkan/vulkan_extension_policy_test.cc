@@ -858,15 +858,11 @@ TEST(VulkanDeviceOrderTest, OnlyACardThatCanShowAWindowIsPreferred) {
 
 TEST(VulkanPresentPolicyTest, ResolvesFromEnvironmentValues) {
   using vk::PresentModePolicy;
-  EXPECT_EQ(vk::ResolvePresentModePolicy("auto", "-1", "auto"), PresentModePolicy::kHostDefault);
-  EXPECT_EQ(vk::ResolvePresentModePolicy("on", "-1", "auto"), PresentModePolicy::kVsync);
-  EXPECT_EQ(vk::ResolvePresentModePolicy("off", "-1", "auto"), PresentModePolicy::kUnthrottled);
-  EXPECT_EQ(vk::ResolvePresentModePolicy("auto", "unlimited", "auto"), PresentModePolicy::kUnthrottled);
-  EXPECT_EQ(vk::ResolvePresentModePolicy("auto", "144", "auto"), PresentModePolicy::kVsync);
-  EXPECT_EQ(vk::ResolvePresentModePolicy("on", "-1", "mailbox"), PresentModePolicy::kMailbox);
-  EXPECT_EQ(vk::ResolvePresentModePolicy("off", "-1", "vsync"), PresentModePolicy::kFifo);
-  EXPECT_EQ(vk::ResolvePresentModePolicy("on", "-1", "uncapped"), PresentModePolicy::kUnthrottled);
-  EXPECT_EQ(vk::ResolvePresentModePolicy("on", "-1", "adaptive"), PresentModePolicy::kAdaptive);
+  EXPECT_EQ(vk::ResolvePresentModePolicy("auto", "-1"), PresentModePolicy::kHostDefault);
+  EXPECT_EQ(vk::ResolvePresentModePolicy("on", "-1"), PresentModePolicy::kVsync);
+  EXPECT_EQ(vk::ResolvePresentModePolicy("off", "-1"), PresentModePolicy::kUnthrottled);
+  EXPECT_EQ(vk::ResolvePresentModePolicy("auto", "unlimited"), PresentModePolicy::kUnthrottled);
+  EXPECT_EQ(vk::ResolvePresentModePolicy("auto", "144"), PresentModePolicy::kVsync);
 }
 
 TEST(VulkanPresentPolicyTest, FiltersHostModes) {
@@ -878,11 +874,7 @@ TEST(VulkanPresentPolicyTest, FiltersHostModes) {
             std::vector<VkPresentModeKHR>{VK_PRESENT_MODE_MAILBOX_KHR});
   EXPECT_EQ(vk::FilterPresentModes(PresentModePolicy::kUnthrottled, host),
             std::vector<VkPresentModeKHR>{VK_PRESENT_MODE_IMMEDIATE_KHR});
-  EXPECT_EQ(vk::FilterPresentModes(PresentModePolicy::kImmediate, {VK_PRESENT_MODE_FIFO_KHR}),
-            std::vector<VkPresentModeKHR>{VK_PRESENT_MODE_FIFO_KHR});
-  EXPECT_EQ(vk::FilterPresentModes(PresentModePolicy::kAdaptive, host),
-            std::vector<VkPresentModeKHR>{VK_PRESENT_MODE_FIFO_RELAXED_KHR});
-  EXPECT_EQ(vk::FilterPresentModes(PresentModePolicy::kAdaptive, {VK_PRESENT_MODE_FIFO_KHR}),
+  EXPECT_EQ(vk::FilterPresentModes(PresentModePolicy::kUnthrottled, {VK_PRESENT_MODE_FIFO_KHR}),
             std::vector<VkPresentModeKHR>{VK_PRESENT_MODE_FIFO_KHR});
   EXPECT_EQ(vk::FilterPresentModes(PresentModePolicy::kVsync,
                                   {VK_PRESENT_MODE_FIFO_LATEST_READY_KHR, VK_PRESENT_MODE_FIFO_KHR}),
@@ -910,94 +902,14 @@ TEST(VulkanPresentPolicyTest, TellsAGuestThatKnowsOnlyTheFourCoreModesTheNearest
 
 TEST(VulkanPresentPolicyTest, ImageCounts) {
   using vk::PresentModePolicy;
-  EXPECT_EQ(vk::PreferSwapchainMinImageCount(PresentModePolicy::kHostDefault, 1, 2, 8), 2u);
-  EXPECT_EQ(vk::PreferSwapchainMinImageCount(PresentModePolicy::kVsync, 2, 2, 8), 4u);
-  EXPECT_EQ(vk::PreferSwapchainMinImageCount(PresentModePolicy::kUnthrottled, 2, 2, 0), 5u);
-  EXPECT_EQ(vk::PreferSwapchainMinImageCount(PresentModePolicy::kUnthrottled, 4, 2, 0), 5u);
-  EXPECT_EQ(vk::PreferSwapchainMinImageCount(PresentModePolicy::kAdaptive, 3, 2, 0), 3u);
-  EXPECT_EQ(vk::PreferSwapchainMinImageCount(PresentModePolicy::kMailbox, 2, 3, 8), 4u);
-  EXPECT_EQ(vk::PreferSwapchainMinImageCount(PresentModePolicy::kMailbox, 2, 3, 3), 3u);
+  EXPECT_EQ(vk::PreferSwapchainMinImageCount(PresentModePolicy::kHostDefault, VK_PRESENT_MODE_FIFO_KHR, 1, 2, 8), 2u);
+  EXPECT_EQ(vk::PreferSwapchainMinImageCount(PresentModePolicy::kVsync, VK_PRESENT_MODE_FIFO_KHR, 2, 2, 8), 4u);
+  EXPECT_EQ(vk::PreferSwapchainMinImageCount(PresentModePolicy::kUnthrottled, VK_PRESENT_MODE_IMMEDIATE_KHR, 2, 2, 0), 5u);
+  EXPECT_EQ(vk::PreferSwapchainMinImageCount(PresentModePolicy::kUnthrottled, VK_PRESENT_MODE_IMMEDIATE_KHR, 4, 2, 3), 3u);
+  EXPECT_EQ(vk::PreferSwapchainMinImageCount(PresentModePolicy::kVsync, VK_PRESENT_MODE_MAILBOX_KHR, 2, 3, 8), 4u);
+  EXPECT_EQ(vk::PreferSwapchainMinImageCount(PresentModePolicy::kUnthrottled, VK_PRESENT_MODE_MAILBOX_KHR, 2, 3, 3), 3u);
   EXPECT_EQ(vk::NormalizeAndroidSwapchainResult(VK_SUBOPTIMAL_KHR), VK_SUCCESS);
   EXPECT_EQ(vk::NormalizeAndroidSwapchainResult(VK_ERROR_OUT_OF_DATE_KHR), VK_ERROR_OUT_OF_DATE_KHR);
-}
-
-TEST(VulkanPresentPolicyTest, RequiresBothSurfaceCapabilitiesForPresentWait) {
-  static VkBool32 supports_ids, supports_wait;
-  static VkResult result;
-  const auto query = [](VkPhysicalDevice, const VkPhysicalDeviceSurfaceInfo2KHR* surface,
-                        VkSurfaceCapabilities2KHR* caps) -> VkResult {
-    EXPECT_NE(surface->surface, VK_NULL_HANDLE);
-    auto* ids = static_cast<VkSurfaceCapabilitiesPresentId2KHR*>(caps->pNext);
-    auto* wait = static_cast<VkSurfaceCapabilitiesPresentWait2KHR*>(ids->pNext);
-    ids->presentId2Supported = supports_ids;
-    wait->presentWait2Supported = supports_wait;
-    return result;
-  };
-  const auto physical = reinterpret_cast<VkPhysicalDevice>(1);
-  const auto surface = reinterpret_cast<VkSurfaceKHR>(2);
-  supports_ids = VK_TRUE;
-  supports_wait = VK_FALSE;
-  result = VK_SUCCESS;
-  EXPECT_FALSE(vk::EnablePresentWaitForSurface(physical, surface, nullptr));
-  EXPECT_FALSE(vk::EnablePresentWaitForSurface(physical, surface, query));
-  supports_ids = VK_FALSE;
-  supports_wait = VK_TRUE;
-  EXPECT_FALSE(vk::EnablePresentWaitForSurface(physical, surface, query));
-  supports_ids = VK_TRUE;
-  EXPECT_TRUE(vk::EnablePresentWaitForSurface(physical, surface, query));
-  result = VK_ERROR_SURFACE_LOST_KHR;
-  EXPECT_FALSE(vk::EnablePresentWaitForSurface(physical, surface, query));
-}
-
-TEST(VulkanPresentPolicyTest, LimitsOnlyOptedInSwapchainsAndBoundsDriverWaits) {
-  static uint64_t submitted, completed;
-  static VkResult wait_status;
-  submitted = completed = 0;
-  wait_status = VK_SUCCESS;
-  VkSwapchainKHR swapchain = reinterpret_cast<VkSwapchainKHR>(1);
-  const auto device = reinterpret_cast<VkDevice>(2);
-  const auto present = [](VkQueue, const VkPresentInfoKHR* info) -> VkResult {
-    const auto* marker = static_cast<const VkPresentId2KHR*>(info->pNext);
-    if (marker) {
-      EXPECT_EQ(marker->sType, VK_STRUCTURE_TYPE_PRESENT_ID_2_KHR);
-      EXPECT_EQ(marker->swapchainCount, 1u);
-      EXPECT_EQ(*marker->pPresentIds, submitted + 1);
-      submitted = *marker->pPresentIds;
-    }
-    return VK_SUCCESS;
-  };
-  const auto wait = [](VkDevice, VkSwapchainKHR, const VkPresentWait2InfoKHR* info) -> VkResult {
-    EXPECT_GT(info->timeout, 0u);
-    EXPECT_LE(info->timeout, 32'000'000u);
-    completed = info->presentId;
-    return wait_status;
-  };
-  VkPresentInfoKHR info{VK_STRUCTURE_TYPE_PRESENT_INFO_KHR};
-  info.swapchainCount = 1;
-  info.pSwapchains = &swapchain;
-  vk::RegisterPresentWait(device, swapchain, wait);
-  EXPECT_EQ(vk::PresentWithLatency(present, {}, &info, 0), VK_SUCCESS);
-  EXPECT_EQ(submitted, 0u);
-  EXPECT_EQ(vk::PresentWithLatency(present, {}, &info, 2), VK_SUCCESS);
-  EXPECT_EQ(completed, 0u);
-  EXPECT_EQ(vk::PresentWithLatency(present, {}, &info, 2), VK_SUCCESS);
-  EXPECT_EQ(completed, 1u);
-  EXPECT_EQ(info.pNext, nullptr);
-  wait_status = VK_TIMEOUT;
-  for (int n = 0; n < 5; ++n) EXPECT_EQ(vk::PresentWithLatency(present, {}, &info, 2), VK_SUCCESS);
-  EXPECT_EQ(submitted, 5u);
-  EXPECT_EQ(completed, 4u);
-  vk::ForgetPresentWait(device, swapchain);
-  EXPECT_EQ(vk::PresentWithLatency(present, {}, &info, 1), VK_SUCCESS);
-  EXPECT_EQ(submitted, 5u);
-  submitted = completed = 0;
-  VkResult failed = VK_ERROR_OUT_OF_DATE_KHR;
-  info.pResults = &failed;
-  vk::RegisterPresentWait(device, swapchain, wait);
-  EXPECT_EQ(vk::PresentWithLatency(present, {}, &info, 1), VK_SUCCESS);
-  EXPECT_EQ(submitted, 1u);
-  EXPECT_EQ(completed, 0u);
-  vk::ForgetPresentWait(device, swapchain);
 }
 
 }

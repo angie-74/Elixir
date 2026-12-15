@@ -1,6 +1,7 @@
 // Copyright 2026 Elixir Project Authors
 // Licensed under the Apache License, Version 2.0
 #include "graphics/vulkan/guest_vulkan.h"
+#include "graphics/bundled_drivers.h"
 
 #include <algorithm>
 #include <atomic>
@@ -166,7 +167,6 @@ struct DeviceRecord {
   CallbackList memory_report_callbacks;
   bool exclusive_fullscreen_control = false;
   bool present_scaling = false;
-  PFN_vkWaitForPresent2KHR present_wait = nullptr;
 };
 
 struct CallbackObject {
@@ -275,15 +275,7 @@ struct HostLoader {
       Log("graphics cards: the drivers' own switching between cards is off for this program, so every card is "
           "listed and Elixir chooses");
     }
-    wchar_t directory[MAX_PATH];
-    const UINT length = GetSystemDirectoryW(directory, MAX_PATH);
-    if (length == 0 || length >= MAX_PATH - 16) {
-      error = "GetSystemDirectoryW failed";
-      return;
-    }
-    std::wstring path(directory, length);
-    path += L"\\vulkan-1.dll";
-    module = LoadLibraryW(path.c_str());
+    module = elixir::graphics::LoadVulkanLoader();
     if (module == nullptr) {
       error = "vulkan-1.dll is not installed (LoadLibraryW error " +
               std::to_string(GetLastError()) + ")";
@@ -921,16 +913,6 @@ ELIXIR_SYSV VkResult elixir_vk_intercept_vkCreateInstance(const VkInstanceCreate
     Log("vkCreateInstance: dropping hidden extension %s", name.c_str());
   }
 
-  if (plan.android_surface && vk::MaxFrameLatency()) {
-    for (const char* name : {VK_KHR_GET_SURFACE_CAPABILITIES_2_EXTENSION_NAME,
-                             VK_KHR_GET_PHYSICAL_DEVICE_PROPERTIES_2_EXTENSION_NAME}) {
-      if (std::find(plan.host_extensions.begin(), plan.host_extensions.end(), name) == plan.host_extensions.end() &&
-          std::any_of(available.begin(), available.end(), [name](const auto& ext) {
-            return std::strcmp(ext.extensionName, name) == 0;
-          })) plan.host_extensions.emplace_back(name);
-    }
-  }
-
   auto record = std::make_unique<vk::InstanceRecord>();
   record->host_extensions = plan.host_extensions;
   record->android_surface = plan.android_surface;
@@ -1118,9 +1100,6 @@ ELIXIR_SYSV VkResult elixir_vk_intercept_vkCreateDevice(VkPhysicalDevice physica
   auto record = std::make_unique<vk::DeviceRecord>();
   record->physical_device = physicalDevice;
   const char* maintenance = nullptr;
-  bool add_wait = false;
-  VkPhysicalDevicePresentId2FeaturesKHR ids{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_ID_2_FEATURES_KHR};
-  VkPhysicalDevicePresentWait2FeaturesKHR waits{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_WAIT_2_FEATURES_KHR};
   {
     constexpr char kExclusive[] = "VK_EXT_full_screen_exclusive";
     bool instance_ready = false;
@@ -1156,25 +1135,6 @@ ELIXIR_SYSV VkResult elixir_vk_intercept_vkCreateDevice(VkPhysicalDevice physica
           extensions.emplace_back(kExclusive);
         }
         record->exclusive_fullscreen_control = true;
-      }
-      if (enumerated == VK_SUCCESS && vk::MaxFrameLatency() &&
-          !vk::FindInChain(pCreateInfo->pNext, ids.sType) && !vk::FindInChain(pCreateInfo->pNext, waits.sType) &&
-          !vk::FindInChain(pCreateInfo->pNext, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_ID_FEATURES_KHR)) {
-        const auto available = [&](const char* name) {
-          return std::find(extensions.begin(), extensions.end(), name) == extensions.end() &&
-                 std::any_of(host_extensions.begin(), host_extensions.end(), [name](const auto& e) {
-                   return std::strcmp(e.extensionName, name) == 0;
-                 });
-        };
-        auto query = ELIXIR_VK_HOST(vkGetPhysicalDeviceFeatures2KHR);
-        if (!query) query = ELIXIR_VK_HOST(vkGetPhysicalDeviceFeatures2);
-        if (query && available(VK_KHR_PRESENT_ID_2_EXTENSION_NAME) && available(VK_KHR_PRESENT_WAIT_2_EXTENSION_NAME)) {
-          VkPhysicalDeviceFeatures2 features{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
-          features.pNext = &ids;
-          ids.pNext = &waits;
-          query(physicalDevice, &features);
-          add_wait = ids.presentId2 && waits.presentWait2;
-        }
       }
       if (enumerated == VK_SUCCESS && vk::PresentStretchWanted()) {
         maintenance = vk::SwapchainMaintenanceExtension(instance_extensions, host_extensions);
@@ -1232,10 +1192,6 @@ ELIXIR_SYSV VkResult elixir_vk_intercept_vkCreateDevice(VkPhysicalDevice physica
       &chain);
   if (result != VK_SUCCESS) return result;
 
-  if (add_wait) {
-    extensions.emplace_back(VK_KHR_PRESENT_ID_2_EXTENSION_NAME);
-    extensions.emplace_back(VK_KHR_PRESENT_WAIT_2_EXTENSION_NAME);
-  }
   std::vector<const char*> names = vk::Pointers(extensions);
   VkDeviceCreateInfo host_info = *pCreateInfo;
   host_info.pNext = chain.head;
@@ -1254,18 +1210,7 @@ ELIXIR_SYSV VkResult elixir_vk_intercept_vkCreateDevice(VkPhysicalDevice physica
     maintenance_features.swapchainMaintenance1 = VK_TRUE;
     host_info.pNext = &maintenance_features;
   }
-  if (add_wait) {
-    waits.pNext = const_cast<void*>(host_info.pNext);
-    host_info.pNext = &ids;
-  }
   result = create(physicalDevice, &host_info, nullptr, pDevice);
-  if (result != VK_SUCCESS && add_wait) {
-    add_wait = false;
-    host_info.pNext = waits.pNext;
-    host_info.enabledExtensionCount -= 2;
-    extensions.resize(extensions.size() - 2);
-    result = create(physicalDevice, &host_info, nullptr, pDevice);
-  }
   if (result != VK_SUCCESS && maintenance_added) {
     Log("vkCreateDevice: the driver refused %s (%d); creating the device without it", maintenance,
         static_cast<int>(result));
@@ -1303,9 +1248,6 @@ ELIXIR_SYSV VkResult elixir_vk_intercept_vkCreateDevice(VkPhysicalDevice physica
     State& state = GetState();
     std::lock_guard<std::mutex> lock(state.mutex);
     device_proc_addr = reinterpret_cast<PFN_vkGetDeviceProcAddr>(state.trampolines[gen::kCmd_vkGetDeviceProcAddr]);
-  }
-  if (add_wait && device_proc_addr) {
-    record->present_wait = reinterpret_cast<PFN_vkWaitForPresent2KHR>(device_proc_addr(*pDevice, "vkWaitForPresent2KHR"));
   }
   vk::RegisterPipelineCache(*pDevice, physicalDevice, device_proc_addr);
   vk::Etc2Emulation().RegisterDevice(*pDevice, physicalDevice, etc2_emulated, memory_properties, device_proc_addr, &host_info);
@@ -1486,7 +1428,6 @@ ELIXIR_SYSV VkResult elixir_vk_intercept_vkCreateSwapchainKHR(VkDevice device,
   bool surface_maintenance = false;
   bool exclusive_fullscreen_control = false;
   bool present_scaling = false;
-  PFN_vkWaitForPresent2KHR present_wait = nullptr;
   {
     State& state = GetState();
     std::lock_guard<std::mutex> lock(state.mutex);
@@ -1495,7 +1436,6 @@ ELIXIR_SYSV VkResult elixir_vk_intercept_vkCreateSwapchainKHR(VkDevice device,
       physical_device = device_record->second->physical_device;
       exclusive_fullscreen_control = device_record->second->exclusive_fullscreen_control;
       present_scaling = device_record->second->present_scaling;
-      present_wait = device_record->second->present_wait;
       const auto instance_record = state.instances.find(device_record->second->instance);
       surface_maintenance =
           instance_record != state.instances.end() && instance_record->second->surface_maintenance;
@@ -1516,15 +1456,6 @@ ELIXIR_SYSV VkResult elixir_vk_intercept_vkCreateSwapchainKHR(VkDevice device,
       host_info = *pCreateInfo;
     }
   }
-  if (present_wait) {
-    if (vk::EnablePresentWaitForSurface(physical_device, host_info.surface,
-                                        ELIXIR_VK_HOST(vkGetPhysicalDeviceSurfaceCapabilities2KHR))) {
-      host_info.flags |= VK_SWAPCHAIN_CREATE_PRESENT_ID_2_BIT_KHR | VK_SWAPCHAIN_CREATE_PRESENT_WAIT_2_BIT_KHR;
-    } else {
-      present_wait = nullptr;
-    }
-  }
-  if (host_info.oldSwapchain) vk::ForgetPresentWait(device, host_info.oldSwapchain);
   VkSwapchainPresentScalingCreateInfoKHR scaling{};
   VkExtent2D window_extent{};
   bool stretched = false;
@@ -1592,19 +1523,6 @@ ELIXIR_SYSV VkResult elixir_vk_intercept_vkCreateSwapchainKHR(VkDevice device,
       created = create(device, &host_info, nullptr, pSwapchain);
     }
   }
-  if (created != VK_SUCCESS && present_wait && !pCreateInfo->oldSwapchain) {
-    present_wait = nullptr;
-    host_info.flags = pCreateInfo->flags;
-    created = create(device, &host_info, nullptr, pSwapchain);
-  }
-  if (created == VK_SUCCESS && pSwapchain && vk::MaxFrameLatency()) {
-    if (present_wait) {
-      vk::RegisterPresentWait(device, *pSwapchain, present_wait);
-      Log("presentation: targeting %u outstanding frames using VK_KHR_present_wait2", vk::MaxFrameLatency());
-    } else {
-      Log("presentation: driver pacing used; present wait unavailable");
-    }
-  }
   if (created == VK_SUCCESS && enlarged && pSwapchain != nullptr) {
     vk::RememberWindowSizeSwapchain(*pSwapchain, host_info.surface, vk::WindowSizeScale{guest_extent, window_extent});
   }
@@ -1654,8 +1572,7 @@ ELIXIR_SYSV VkResult elixir_vk_intercept_vkQueuePresentKHR(VkQueue queue,
   VkResult result = VK_SUCCESS;
   {
     const vk::CallTimer timer(vk::kTimedPresent);
-    const unsigned latency = vk::MaxFrameLatency();
-    result = latency ? vk::PresentWithLatency(present, queue, pPresentInfo, latency) : present(queue, pPresentInfo);
+    result = present(queue, pPresentInfo);
   }
   if (vk::WindowSizePassActive() && pPresentInfo != nullptr && pPresentInfo->pSwapchains != nullptr) {
     for (uint32_t i = 0; i < pPresentInfo->swapchainCount; ++i) vk::NoteWindowSizePresent(pPresentInfo->pSwapchains[i]);

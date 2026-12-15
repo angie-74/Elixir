@@ -140,6 +140,8 @@ option(ELIXIR_WITH_VULKAN "Build the Vulkan System V thunks" ON)
 option(ELIXIR_WITH_APK "Build APK validation and installation" ON)
 option(ELIXIR_WITH_LAUNCHER "Build the Elixir.exe launcher" ON)
 
+include(cmake/ElixirRenderers.cmake)
+
 if(ELIXIR_WITH_JNI)
   include(${CMAKE_SOURCE_DIR}/cmake/ElixirJni.cmake OPTIONAL)
 endif()
@@ -226,14 +228,18 @@ include(${CMAKE_SOURCE_DIR}/cmake/ElixirAndroid.cmake)
 if(ELIXIR_GRAPHICS_CHECKS AND NOT BUILD_TESTING)
   enable_testing()
   add_executable(elixir_graphics_checks
+    src/elixir_runtime/gpu_memory.cc
     tests/windows/android/egl_driver_test.cc
     tests/windows/android/egl_cache_test.cc
     tests/windows/android/gl_programs_test.cc
+    tests/windows/vulkan/dxil_provider_test.cc
+    tests/windows/vulkan/bundled_drivers_test.cc
     tests/windows/vulkan/vulkan_pipeline_cache_test.cc
     tests/windows/vulkan/vulkan_etc2_decoder_test.cc
     tests/windows/vulkan/vulkan_etc2_emulation_test.cc
     tests/windows/vulkan/vulkan_extension_policy_test.cc)
   elixir_target(elixir_graphics_checks)
+  elixir_embed_renderers(elixir_graphics_checks)
   target_link_libraries(elixir_graphics_checks PRIVATE elixir_android elixir_vulkan GTest::gtest_main)
   add_test(NAME graphics_checks COMMAND elixir_graphics_checks)
 endif()

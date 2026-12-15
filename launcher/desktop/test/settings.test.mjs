@@ -11,9 +11,9 @@ const section = (page, name) => button(page.getByRole('navigation', { name: 'Set
 const calls = (page, action) => page.evaluate(key => window.requests.filter(r => r.action === key), action)
 const sent = (page, action) => page.waitForFunction(key => window.requests.some(r => r.action === key), action)
 
-async function settings(t, replies = {}) {
+async function settings(t, replies = {}, providers = {}) {
   const config = {
-    graphics: { gpu_id: '', gpu_name: '', resolution_scale: 1, stretch: 0, shader_cache: true },
+    graphics: { renderer: 'vulkan', gpu_id: '', gpu_name: '', resolution_scale: 1, stretch: 0, shader_cache: true },
     audio: { input_device_id: '', input_device_name: '', output_device_id: '', output_device_name: '' },
     windows: { background_fps: 15, background_fps_on: false, background_mute: false, memory_limit_mb: 2048, memory_limit_on: false },
     performance: { high_priority: false, disable_power_throttling: false, timer_resolution_1ms: false, mmcss: true },
@@ -24,7 +24,7 @@ async function settings(t, replies = {}) {
     roblox: { auto_update: true },
   }
   const page = await launch(t, {
-    width: 960, height: 650, state: { config, cards: [{ id: 'card-1', name: 'Graphics adapter' }] },
+    width: 960, height: 650, state: { config, ...providers, cards: [{ id: 'card-1', name: 'Graphics adapter' }] },
     replies: {
       'global-read': { quality: 0, fps: -1, sensitivity: 1, textSize: 1, transparency: 0, readOnly: false },
       devices: { inputs: [{ id: 'input-2', name: 'Headset' }], outputs: [] },
@@ -36,12 +36,28 @@ async function settings(t, replies = {}) {
   return page
 }
 
+test('bundled renderers are selectable and identify the one-time Dozen download', async t => {
+  const page = await settings(t, {}, { angleAvailable: true, dozenAvailable: true })
+  const renderer = combo(page, 'Renderer')
+  await renderer.click()
+  assert.deepEqual(await page.getByRole('option').allTextContents(), [
+    'Automatic', 'Native Vulkan', 'ANGLE Direct3D 11', 'ANGLE Vulkan', 'ANGLE WARP (software)',
+    'Dozen · Direct3D 12 (experimental)',
+  ])
+  await option(page, 'Dozen · Direct3D 12 (experimental)').click()
+  await page.getByText(/Downloads the Microsoft shader validator once/).waitFor()
+  await page.keyboard.press('Control+s')
+  await sent(page, 'save')
+  assert.deepEqual((await calls(page, 'save'))[0].patch, { graphics: { renderer: 'dozen' } })
+})
+
 test('graphics preferences save separately from Roblox quality settings', async t => {
   const page = await settings(t)
-  for (const [name, choice] of [['Graphics API', 'Automatic'], ['Presentation', 'Adaptive'],
-    ['Maximum frame latency', '2 frames'], ['Texture decoding', 'Prefer GPU']]) {
+  assert.equal(await combo(page, 'Presentation').count(), 0)
+  assert.equal(await combo(page, 'Maximum frame latency').count(), 0)
+  for (const [name, choice] of [['Renderer', 'Automatic'], ['Texture decoding', 'Prefer GPU']]) {
     await combo(page, name).click()
-    assert.equal(await option(page, 'ANGLE WARP').count(), 0)
+    assert.equal(await option(page, 'ANGLE WARP (software)').count(), 0)
     assert.equal(await option(page, 'BC compression (experimental)').count(), 0)
     await option(page, choice).click()
   }
@@ -49,7 +65,7 @@ test('graphics preferences save separately from Roblox quality settings', async 
   await page.keyboard.press('Control+s')
   await sent(page, 'save')
   assert.deepEqual((await calls(page, 'save'))[0].patch.graphics, {
-    renderer: 'auto', present_mode: 'adaptive', max_frame_latency: '2', texture_decoder: 'gpu', shader_cache: false,
+    renderer: 'auto', texture_decoder: 'gpu', shader_cache: false,
   })
   assert.equal((await calls(page, 'global-save')).length, 0)
 })

@@ -781,33 +781,21 @@ export default function Settings({ state, section, onSection, notify, refresh, l
   function body() {
     switch (page) {
       case 'Graphics': return <>
-        <Section title="Renderer">
-          <Row label="Graphics API" hint="Automatic checks Vulkan first. OpenGL ES requires support from the Android game.">
-            <Select label="Graphics API" value={String(read('graphics.renderer') || 'vulkan')}
+        <Section title="Graphics">
+          <Row label="Renderer" hint={read('graphics.renderer') === 'dozen'
+            ? 'Experimental. Downloads the Microsoft shader validator once (32 MB).'
+            : ['angle-d3d11', 'angle-vulkan', 'warp'].includes(String(read('graphics.renderer')))
+              ? 'Requires a game build that supports OpenGL ES.'
+              : 'Automatic tries native Vulkan first.'}>
+            <Select label="Renderer" value={String(read('graphics.renderer') || 'auto')}
               options={[{ id: 'auto', name: 'Automatic' }, { id: 'vulkan', name: 'Native Vulkan' },
                 ...(state.glesAvailable ? [{ id: 'native', name: 'Native OpenGL ES' }] : []),
                 ...(state.angleAvailable ? [{ id: 'angle-d3d11', name: 'ANGLE Direct3D 11' },
-                  { id: 'angle-vulkan', name: 'ANGLE Vulkan' }, { id: 'warp', name: 'ANGLE WARP' }] : [])]}
+                  { id: 'angle-vulkan', name: 'ANGLE Vulkan' }, { id: 'warp', name: 'ANGLE WARP (software)' }] : []),
+                ...(state.dozenAvailable ? [{ id: 'dozen', name: 'Dozen · Direct3D 12 (experimental)' }] : [])]}
               onChange={id => change('graphics.renderer', id)} />
           </Row>
-        </Section>
-        <Section title="Vulkan">
           {device('Graphics card', 'graphics.gpu_id', [{ id: '', name: 'Automatic' }, ...(state.cards ?? [])])}
-          <Row label="Presentation" hint="VSync prevents tearing. Adaptive allows tearing below the refresh rate.">
-            <Select label="Presentation" value={String(read('graphics.present_mode') ?? 'fifo')}
-              options={[
-                { id: 'fifo', name: 'Default' }, { id: 'auto', name: 'Automatic' },
-                { id: 'vsync', name: 'VSync' }, { id: 'adaptive', name: 'Adaptive' },
-                { id: 'uncapped', name: 'Uncapped' },
-                ...(['mailbox', 'immediate'].includes(String(read('graphics.present_mode')))
-                  ? [{ id: String(read('graphics.present_mode')), name: String(read('graphics.present_mode')) }] : [])
-              ]} onChange={id => change('graphics.present_mode', id)} />
-          </Row>
-          <Row label="Maximum frame latency" hint="Limit queued frames on drivers with Vulkan present wait support.">
-            <Select label="Maximum frame latency" value={String(read('graphics.max_frame_latency') ?? '0')}
-              options={[{ id: '0', name: 'Driver default' }, { id: '1', name: '1 frame' }, { id: '2', name: '2 frames' }, { id: '3', name: '3 frames' }]}
-              onChange={id => change('graphics.max_frame_latency', id)} />
-          </Row>
           <Row label="Texture decoding" hint="Use GPU compute for supported uploads when the card lacks native ETC2 support.">
             <Select label="Texture decoding" value={String(read('graphics.texture_decoder') ?? 'auto')}
               options={[{ id: 'auto', name: 'Automatic' }, { id: 'gpu', name: 'Prefer GPU' }, { id: 'cpu', name: 'CPU' },

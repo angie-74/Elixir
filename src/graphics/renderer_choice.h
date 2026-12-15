@@ -14,6 +14,6 @@ inline bool IsGlesRenderer(std::string_view name) {
 }
 
 inline bool ValidRenderer(std::string_view name) {
-  return name == "vulkan" || name == "auto" || IsGlesRenderer(name);
+  return name == "vulkan" || name == "auto" || name == "dozen" || IsGlesRenderer(name);
 }
 }

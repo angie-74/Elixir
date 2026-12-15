@@ -1,4 +1,5 @@
 #include "android/android_internal.h"
+#include "graphics/bundled_drivers.h"
 #include <array>
 #include <cstdlib>
 #include <cstdio>
@@ -31,7 +32,8 @@ TEST(EglDriver, RejectsUnknownAndForeignHandles) {
 }
 
 TEST(EglDriver, NativeWindowShaderBufferAndReset) {
-  if (!std::getenv("ELIXIR_ANGLE_DIR") && !std::getenv("ELIXIR_GLES_DIR")) GTEST_SKIP();
+  if (!std::getenv("ELIXIR_ANGLE_DIR") && !std::getenv("ELIXIR_GLES_DIR") &&
+      !elixir::graphics::HasProvider(elixir::graphics::Provider::Angle)) GTEST_SKIP();
   const auto start = GetTickCount64();
   auto display = E<void*(void*)>("eglGetDisplay")(nullptr);
   ASSERT_NE(display, nullptr);

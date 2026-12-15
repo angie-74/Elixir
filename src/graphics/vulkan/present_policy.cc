@@ -10,25 +10,11 @@
 #include <atomic>
 #include <cstdlib>
 #include <cstring>
-#include <memory>
-#include <mutex>
-#include <unordered_map>
 
 namespace elixir::vulkan {
 namespace {
 
 std::atomic<bool> g_core_modes_only{false};
-
-struct PresentQueue {
-  VkDevice device{};
-  PFN_vkWaitForPresent2KHR wait{};
-  std::mutex gate;
-  std::uint64_t last = 0;
-  unsigned timeouts = 0;
-};
-
-std::mutex g_queues_mutex;
-std::unordered_map<VkSwapchainKHR, std::shared_ptr<PresentQueue>> g_queues;
 
 std::string_view EnvironmentOr(const char* name, const char* fallback) {
   const char* value = std::getenv(name);
@@ -38,99 +24,8 @@ std::string_view EnvironmentOr(const char* name, const char* fallback) {
 
 }
 
-unsigned MaxFrameLatency() {
-  static const unsigned latency = [] {
-    const auto value = EnvironmentOr("ELIXIR_MAX_FRAME_LATENCY", "0");
-    return value.size() == 1 && value[0] >= '1' && value[0] <= '3' ? unsigned(value[0] - '0') : 0u;
-  }();
-  return latency;
-}
-
-bool EnablePresentWaitForSurface(VkPhysicalDevice physical, VkSurfaceKHR surface,
-                                 PFN_vkGetPhysicalDeviceSurfaceCapabilities2KHR query) {
-  if (!query || !physical || !surface) return false;
-  VkPhysicalDeviceSurfaceInfo2KHR info{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SURFACE_INFO_2_KHR};
-  info.surface = surface;
-  VkSurfaceCapabilitiesPresentWait2KHR wait{VK_STRUCTURE_TYPE_SURFACE_CAPABILITIES_PRESENT_WAIT_2_KHR};
-  VkSurfaceCapabilitiesPresentId2KHR id{VK_STRUCTURE_TYPE_SURFACE_CAPABILITIES_PRESENT_ID_2_KHR};
-  id.pNext = &wait;
-  VkSurfaceCapabilities2KHR caps{VK_STRUCTURE_TYPE_SURFACE_CAPABILITIES_2_KHR};
-  caps.pNext = &id;
-  return query(physical, &info, &caps) == VK_SUCCESS && id.presentId2Supported && wait.presentWait2Supported;
-}
-
-void RegisterPresentWait(VkDevice device, VkSwapchainKHR chain, PFN_vkWaitForPresent2KHR wait) {
-  if (!device || !chain || !wait) return;
-  auto limiter = std::make_shared<PresentQueue>();
-  limiter->device = device;
-  limiter->wait = wait;
-  std::lock_guard<std::mutex> lock(g_queues_mutex);
-  g_queues[chain] = std::move(limiter);
-}
-
-void ForgetPresentWait(VkDevice device, VkSwapchainKHR chain) {
-  if (!chain) return;
-  std::shared_ptr<PresentQueue> retired;
-  {
-    std::lock_guard<std::mutex> lock(g_queues_mutex);
-    const auto it = g_queues.find(chain);
-    if (it == g_queues.end() || it->second->device != device) return;
-    retired = std::move(it->second);
-    g_queues.erase(it);
-  }
-  std::lock_guard<std::mutex> draining(retired->gate);
-  retired->wait = nullptr;
-}
-
-VkResult PresentWithLatency(PFN_vkQueuePresentKHR present, VkQueue queue, const VkPresentInfoKHR* info,
-                            unsigned latency) {
-  if (!latency || latency > 3 || !info || info->swapchainCount != 1 || !info->pSwapchains) return present(queue, info);
-  std::shared_ptr<PresentQueue> limiter;
-  const auto chain = *info->pSwapchains;
-  {
-    std::lock_guard<std::mutex> lock(g_queues_mutex);
-    const auto it = g_queues.find(chain);
-    if (it != g_queues.end()) limiter = it->second;
-  }
-  if (!limiter) return present(queue, info);
-  std::lock_guard<std::mutex> lock(limiter->gate);
-  if (!limiter->wait) return present(queue, info);
-  for (auto* entry = static_cast<const VkBaseInStructure*>(info->pNext); entry; entry = entry->pNext) {
-    if (entry->sType == VK_STRUCTURE_TYPE_PRESENT_ID_KHR || entry->sType == VK_STRUCTURE_TYPE_PRESENT_ID_2_KHR) {
-      limiter->wait = nullptr;
-      return present(queue, info);
-    }
-  }
-  const std::uint64_t next = limiter->last + 1;
-  VkPresentId2KHR marker{VK_STRUCTURE_TYPE_PRESENT_ID_2_KHR, info->pNext, 1, &next};
-  VkPresentInfoKHR tagged = *info;
-  tagged.pNext = &marker;
-  const VkResult result = present(queue, &tagged);
-  if ((result != VK_SUCCESS && result != VK_SUBOPTIMAL_KHR) ||
-      (info->pResults && *info->pResults != VK_SUCCESS && *info->pResults != VK_SUBOPTIMAL_KHR)) {
-    limiter->wait = nullptr;
-    return result;
-  }
-  limiter->last = next;
-  if (next >= latency) {
-    const VkPresentWait2InfoKHR wait{VK_STRUCTURE_TYPE_PRESENT_WAIT_2_INFO_KHR, nullptr, next - latency + 1,
-                                     32'000'000ULL};
-    const auto status = limiter->wait(limiter->device, chain, &wait);
-    if (status == VK_SUCCESS) limiter->timeouts = 0;
-    else if (status != VK_TIMEOUT || ++limiter->timeouts >= 3) limiter->wait = nullptr;
-  }
-  return result;
-}
-
 PresentModePolicy ResolvePresentModePolicy(std::string_view vsync_value,
-                                           std::string_view frame_rate_value,
-                                           std::string_view present_mode) {
-  if (present_mode == "fifo") return PresentModePolicy::kFifo;
-  if (present_mode == "mailbox") return PresentModePolicy::kMailbox;
-  if (present_mode == "immediate") return PresentModePolicy::kImmediate;
-  if (present_mode == "vsync") return PresentModePolicy::kFifo;
-  if (present_mode == "uncapped") return PresentModePolicy::kUnthrottled;
-  if (present_mode == "adaptive") return PresentModePolicy::kAdaptive;
+                                           std::string_view frame_rate_value) {
   if (vsync_value == "on" || vsync_value == "1") return PresentModePolicy::kVsync;
   if (vsync_value == "off" || vsync_value == "0") return PresentModePolicy::kUnthrottled;
   if (frame_rate_value == "unlimited") return PresentModePolicy::kUnthrottled;
@@ -139,12 +34,8 @@ PresentModePolicy ResolvePresentModePolicy(std::string_view vsync_value,
 }
 
 PresentModePolicy CachedPresentModePolicy() {
-  static const PresentModePolicy policy = [] {
-    const auto mode = EnvironmentOr("ELIXIR_PRESENT_MODE", "");
-    return ResolvePresentModePolicy(EnvironmentOr("ELIXIR_VSYNC", mode == "auto" ? "on" : "auto"),
-                                    EnvironmentOr("ELIXIR_FRAME_RATE_LIMIT", "-1"),
-                                    mode);
-  }();
+  static const PresentModePolicy policy = ResolvePresentModePolicy(
+      EnvironmentOr("ELIXIR_VSYNC", "auto"), EnvironmentOr("ELIXIR_FRAME_RATE_LIMIT", "-1"));
   return policy;
 }
 
@@ -154,11 +45,6 @@ std::vector<VkPresentModeKHR> FilterPresentModes(PresentModePolicy policy,
   const auto supported = [&](VkPresentModeKHR mode) {
     return std::find(host_modes.begin(), host_modes.end(), mode) != host_modes.end();
   };
-  if (const auto explicit_mode = ExplicitPresentMode(policy)) {
-    if (supported(*explicit_mode)) return {*explicit_mode};
-    if (supported(VK_PRESENT_MODE_FIFO_KHR)) return {VK_PRESENT_MODE_FIFO_KHR};
-    return {};
-  }
   if (policy == PresentModePolicy::kUnthrottled && supported(VK_PRESENT_MODE_IMMEDIATE_KHR)) {
     return {VK_PRESENT_MODE_IMMEDIATE_KHR};
   }
@@ -187,16 +73,6 @@ std::vector<VkPresentModeKHR> CorePresentModes(const std::vector<VkPresentModeKH
   return core;
 }
 
-std::optional<VkPresentModeKHR> ExplicitPresentMode(PresentModePolicy policy) {
-  switch (policy) {
-    case PresentModePolicy::kFifo: return VK_PRESENT_MODE_FIFO_KHR;
-    case PresentModePolicy::kMailbox: return VK_PRESENT_MODE_MAILBOX_KHR;
-    case PresentModePolicy::kImmediate: return VK_PRESENT_MODE_IMMEDIATE_KHR;
-    case PresentModePolicy::kAdaptive: return VK_PRESENT_MODE_FIFO_RELAXED_KHR;
-    default: return std::nullopt;
-  }
-}
-
 const char* PresentModeKhrName(VkPresentModeKHR mode) {
   switch (mode) {
     case VK_PRESENT_MODE_IMMEDIATE_KHR: return "immediate";
@@ -213,18 +89,18 @@ const char* PresentModePolicyName(PresentModePolicy policy) {
     case PresentModePolicy::kHostDefault: return "host-default";
     case PresentModePolicy::kVsync: return "vsync";
     case PresentModePolicy::kUnthrottled: return "unthrottled";
-    case PresentModePolicy::kFifo: return "fifo";
-    case PresentModePolicy::kMailbox: return "mailbox";
-    case PresentModePolicy::kImmediate: return "immediate";
-    case PresentModePolicy::kAdaptive: return "adaptive";
   }
   return "unknown";
 }
 
-std::uint32_t PreferSwapchainMinImageCount(PresentModePolicy policy, std::uint32_t requested,
-                                           std::uint32_t min_images, std::uint32_t max_images) {
+std::uint32_t PreferSwapchainMinImageCount(PresentModePolicy policy, VkPresentModeKHR mode,
+                                           std::uint32_t requested, std::uint32_t min_images,
+                                           std::uint32_t max_images) {
   std::uint32_t count = std::max(requested, min_images);
-  if (policy == PresentModePolicy::kUnthrottled) {
+  if (mode == VK_PRESENT_MODE_MAILBOX_KHR) {
+    count = std::max(count, 3U);
+    if (min_images < UINT32_MAX) count = std::max(count, min_images + 1);
+  } else if (policy == PresentModePolicy::kUnthrottled) {
     constexpr std::uint32_t kUnthrottledImages = 5;
     count = std::max(count, kUnthrottledImages);
     if (min_images != 0) count = std::max(count, min_images + 2);
@@ -232,9 +108,6 @@ std::uint32_t PreferSwapchainMinImageCount(PresentModePolicy policy, std::uint32
     constexpr std::uint32_t kVsyncImages = 4;
     count = std::max(count, kVsyncImages);
     if (min_images != 0) count = std::max(count, min_images + 2);
-  } else if (policy == PresentModePolicy::kMailbox) {
-    count = std::max(count, 3U);
-    if (min_images < UINT32_MAX) count = std::max(count, min_images + 1);
   }
   if (max_images != 0) count = std::min(count, max_images);
   return count;
@@ -306,15 +179,8 @@ VkResult ApplySwapchainPresentPolicy(PresentModePolicy policy, VkPhysicalDevice 
   }
   if (result != VK_SUCCESS) return result;
 
-  auto image_policy = policy;
-  if (selected.presentMode == VK_PRESENT_MODE_MAILBOX_KHR) {
-    image_policy = PresentModePolicy::kMailbox;
-  } else if (const auto explicit_mode = ExplicitPresentMode(policy);
-             explicit_mode && selected.presentMode != *explicit_mode) {
-    image_policy = PresentModePolicy::kFifo;
-  }
-  selected.minImageCount = PreferSwapchainMinImageCount(
-      image_policy, selected.minImageCount, capabilities.minImageCount, capabilities.maxImageCount);
+  selected.minImageCount = PreferSwapchainMinImageCount(policy, selected.presentMode, selected.minImageCount,
+                                                       capabilities.minImageCount, capabilities.maxImageCount);
   *create_info = selected;
   return VK_SUCCESS;
 }

@@ -14,21 +14,8 @@ namespace elixir::launcher {
 
 namespace {
 
-constexpr const char* kPresentModeNames[] = {"fifo", "mailbox", "immediate", "auto", "vsync", "adaptive", "uncapped"};
-
 bool IsValidResolutionScale(double scale) {
   return scale >= kResolutionScaleMin && scale <= kResolutionScaleMax;
-}
-
-template <typename Enum, std::size_t N>
-bool ParseEnum(std::string_view text, const char* const (&names)[N], Enum* out) {
-  for (std::size_t i = 0; i < N; ++i) {
-    if (text == names[i]) {
-      *out = static_cast<Enum>(i);
-      return true;
-    }
-  }
-  return false;
 }
 
 class Reader {
@@ -67,17 +54,6 @@ class Reader {
     *value = member->string_ref();
   }
 
-  template <typename Enum, std::size_t N>
-  void EnumValue(const Json* section, const char* section_name, const char* key, const char* const (&names)[N],
-                 Enum* value) {
-    std::string text;
-    String(section, section_name, key, &text);
-    if (text.empty()) return;
-    if (!ParseEnum(text, names, value)) {
-      Warn(std::string(section_name) + "." + key + " has unknown value \"" + text + "\"; using default");
-    }
-  }
-
   void Warn(std::string message) {
     if (warnings_ != nullptr) warnings_->push_back(std::move(message));
   }
@@ -88,9 +64,6 @@ class Reader {
 };
 
 }
-
-const char* ToString(PresentMode mode) { return kPresentModeNames[static_cast<int>(mode)]; }
-bool ParsePresentMode(std::string_view text, PresentMode* mode) { return ParseEnum(text, kPresentModeNames, mode); }
 
 double ResolutionScaleOrDefault(double scale) { return IsValidResolutionScale(scale) ? scale : 1.0; }
 int BackgroundFpsOrDefault(std::int64_t fps) {
@@ -142,10 +115,8 @@ Json ConfigToJson(const LauncherConfig& config) {
 
   Json& graphics = root.Set("graphics", Json::MakeObject());
   graphics.Set("renderer", config.graphics.renderer);
-  graphics.Set("present_mode", ToString(config.graphics.present_mode));
   graphics.Set("shader_cache", config.graphics.shader_cache);
   graphics.Set("texture_decoder", config.graphics.texture_decoder);
-  graphics.Set("max_frame_latency", config.graphics.max_frame_latency);
   graphics.Set("resolution_scale", ResolutionScaleOrDefault(config.graphics.resolution_scale));
   graphics.Set("stretch", StretchOrDefault(config.graphics.stretch));
   const bool card_chosen = IsGraphicsCardId(config.graphics.gpu_id);
@@ -251,16 +222,12 @@ LauncherConfig ConfigFromJson(const Json& json, std::vector<std::string>* warnin
     if (graphics::ValidRenderer(renderer)) {
       config.graphics.renderer = renderer;
     } else {
-      reader.Warn("graphics.renderer \"" + renderer + "\" is not supported; using vulkan");
+      reader.Warn("graphics.renderer \"" + renderer + "\" is not supported; using automatic selection");
     }
-    reader.EnumValue(graphics, "graphics", "present_mode", kPresentModeNames, &config.graphics.present_mode);
     reader.Bool(graphics, "graphics", "shader_cache", &config.graphics.shader_cache);
     reader.String(graphics, "graphics", "texture_decoder", &config.graphics.texture_decoder);
     auto& decoder = config.graphics.texture_decoder;
     if (decoder != "cpu" && decoder != "gpu" && decoder != "compressed") decoder = "auto";
-    reader.String(graphics, "graphics", "max_frame_latency", &config.graphics.max_frame_latency);
-    auto& latency = config.graphics.max_frame_latency;
-    if (latency.size() != 1 || latency[0] < '0' || latency[0] > '3') latency = "0";
     if (const Json* scale = graphics->Find("resolution_scale")) {
       const double value = scale->AsDouble(-1.0);
       if (!IsValidResolutionScale(value)) {

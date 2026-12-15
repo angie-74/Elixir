@@ -1,5 +1,6 @@
 #include "android/egl_cache.h"
 #include "android/gl_programs.h"
+#include "graphics/bundled_drivers.h"
 #include "android/gles_dispatch.h"
 
 #include <cstdlib>
@@ -50,7 +51,8 @@ class GlPrograms : public ::testing::Test {
   fs::path directory;
 
   void SetUp() override {
-    if (!gles::ProgramThunk("glLinkProgram") || !std::getenv("ELIXIR_ANGLE_DIR")) GTEST_SKIP();
+    if (!gles::ProgramThunk("glLinkProgram") || (!std::getenv("ELIXIR_ANGLE_DIR") &&
+        !elixir::graphics::HasProvider(elixir::graphics::Provider::Angle))) GTEST_SKIP();
     using GetDisplay = void* (ELIXIR_SYSV *)(void*);
     display = reinterpret_cast<GetDisplay>(FindEglEntryPoint("eglGetDisplay"))(nullptr);
     ASSERT_NE(display, nullptr);

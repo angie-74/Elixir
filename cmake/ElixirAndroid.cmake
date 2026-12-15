@@ -29,7 +29,7 @@ elixir_target(elixir_android)
 target_include_directories(elixir_android PRIVATE "${CMAKE_SOURCE_DIR}/include")
 target_link_libraries(elixir_android PUBLIC
   elixir_bionic elixir_linker elixir_platform_windows zlibstatic
-  user32 gdi32 bcrypt dxgi dwmapi advapi32 mfplat mfuuid wmcodecdspuuid ole32 delayimp)
+  elixir_renderers user32 gdi32 bcrypt dxgi dwmapi advapi32 mfplat mfuuid wmcodecdspuuid ole32 delayimp)
 target_link_options(elixir_android INTERFACE "/DELAYLOAD:mfplat.dll")
 if(TARGET elixir_vulkan)
   target_link_libraries(elixir_android PUBLIC elixir_vulkan)

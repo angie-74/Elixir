@@ -1,4 +1,41 @@
-# Rendering audit and implementation plan
+# Graphics in Elixir 0.1.56
+
+Choose **Settings → Graphics → Renderer → Automatic** for normal use. New profiles start here. Native Vulkan is the first choice. Elixir checks for a usable graphics adapter and a presentation queue. If that probe fails, it can request OpenGL ES from a compatible Android build. This cannot turn a Vulkan-only game into a GLES application.
+
+The launcher no longer offers Presentation or Maximum frame latency. Old configuration values are ignored and disappear the next time the launcher saves settings. Elixir follows the display refresh rate and the game frame cap. The launcher no longer enables Vulkan present-wait extensions or inserts a queued-frame limit. Resolution scale and the game's frame cap still work independently.
+
+## Renderer choices
+
+| Renderer | When to use it |
+|---|---|
+| Automatic | Start here and let Elixir check the graphics driver. |
+| Native Vulkan | Use the system Vulkan driver directly. |
+| ANGLE Direct3D 11 | Try this with a GLES-capable game if the native graphics driver has issues. |
+| ANGLE Vulkan | Run an OpenGL ES guest through ANGLE's Vulkan backend. |
+| ANGLE WARP | Diagnose rendering problems with software rendering. Expect lower frame rates. |
+| Dozen · Direct3D 12 | Try the experimental Vulkan driver on a Direct3D 12 GPU. Dozen reports that its Vulkan implementation is non-conformant. |
+
+Elixir.exe includes the 64-bit ANGLE libraries, a fallback Vulkan loader and Mesa Dozen. The system Vulkan loader takes precedence. The first time you select Dozen, Elixir downloads a 32 MB archive directly from [Microsoft](https://github.com/microsoft/DirectXShaderCompiler/releases/tag/v1.9.2609) and keeps only the verified shader validator and its license files. It reuses this copy offline. If setup or the adapter probe fails, Elixir logs the failure and tries automatic selection. The driver choice applies only to the game process. No system driver installation or registry edits are needed.
+
+The cache lives in `%LOCALAPPDATA%\Elixir\Renderers`. Each provider has a versioned directory. Elixir checks SHA-256 digests before use and replaces damaged files atomically. A normal native Vulkan launch does not need to unpack ANGLE or Dozen. The GLES provider and Mesa notices are also embedded in the executable.
+
+## Building and verifying
+
+The default Windows launcher build uses Node.js and CMake to fetch two pinned archives from [Electron 43.9.2](https://github.com/electron/electron/releases/tag/v43.9.2) and [Mesa for Windows 26.3.1](https://github.com/pal1000/mesa-dist-win/releases/tag/26.3.1). The packer in `tools/pack_renderers.mjs` verifies the complete archives before extracting an allowlist of files. Set `ELIXIR_DRIVER_ARCHIVES` in CMake to share the build cache or use `ELIXIR_BUNDLE_RENDERERS=OFF` for a developer build without providers.
+
+Configure with `BUILD_TESTING=OFF` and `ELIXIR_GRAPHICS_CHECKS=ON`. Build `elixir_graphics_checks` and run it with no external driver directories. Set `ELIXIR_GL_PROGRAM_CACHE=1` for the optional GLES program tests. To run all network and Dozen checks explicitly, run the following from the build directory.
+
+```powershell
+.\elixir_graphics_checks.exe --gtest_also_run_disabled_tests '--gtest_filter=BundledDrivers.*:DxilProviderTest.*'
+```
+
+The Radeon 780M test used the packaged drivers. D3D11, ANGLE Vulkan and WARP passed context creation, mapping, shader link, pixel readback, swap and teardown. Dozen exposed the Radeon adapter through Direct3D 12. Separate tests drew a triangle, checked all 64 sampled pixels, verified 16 ETC2 compute samples and presented to an offscreen Win32 window. These tests do not establish compatibility with a particular Roblox build, or verify NVIDIA or Intel hardware.
+
+---
+
+# Historical audit and measurements for 0.1.55
+
+The following sections describe the previous version. The controls and installation instructions above apply to 0.1.56.
 
 Baseline is Elixir v0.1.54 on Win32 x64. The comparison uses [Blox7 at 90cebba](https://github.com/Zephkek/Blox7/tree/90cebba546a6f594a07a78e8b187071313b10fa7) and [Nightcap at 75e708b](https://github.com/CoderDayton/nightcap/tree/75e708b4cde5cf3ec46704af2e7521dced1d138b). This is a scope checklist. See the verification section for release status.
 
@@ -27,27 +64,11 @@ Baseline is Elixir v0.1.54 on Win32 x64. The comparison uses [Blox7 at 90cebba](
 Native Vulkan is the default. The launcher saves controls under **Settings → Graphics** and applies them next launch. Resolution scale and GPU selection still use the original Vulkan paths.
 
 * **Automatic** checks the selected Vulkan adapter for graphics and presentation queues, independently of its reported memory budget. If the probe fails, the runtime can request OpenGL ES from a guest when a compatible provider is configured. GLES driver selection tries an explicitly configured native EGL provider, ANGLE D3D11, ANGLE Vulkan and WARP. Each candidate must initialize and create an ES 3 window-capable context. The selection is bounded and pinned for the process. The game decides which API it uses. A Vulkan guest cannot run Vulkan commands through ANGLE.
-* **Presentation** keeps the previous refresh-aware behavior under Default. Automatic prefers Mailbox with FIFO fallback. VSync requests FIFO, Adaptive requests relaxed FIFO and Uncapped prefers Immediate. Driver support and the game's own frame limit still apply. Adaptive and Uncapped may tear. A minimized game targets 15 FPS or a lower configured cap. Restoring the window releases the throttle.
-* **Maximum frame latency** requests one to three outstanding presents on surfaces supporting both KHR present ID 2 and present wait 2. It defaults to driver control. Timeouts are bounded. Driver errors, repeated timeouts, unsupported surfaces and guest-owned present IDs disable the extra wait. This does not guarantee an input-to-display time.
 * **Texture decoding** leaves hardware ETC2 alone. Automatic uses compute for eligible uploads at least 512 KiB in size on compute-capable queues. Small transfers, unavailable pipelines and busy staging slots fall back to CPU. Prefer GPU lowers the threshold. CPU keeps the SIMD path. Larger CPU batches can split across four workers from 32,768 blocks. Reuse takes priority over trimming stale staging buffers. Retained staging has a 64 MiB ceiling.
 * **Shader cache** supplies an internal cache for graphics and compute pipelines when the guest supplies none. Pipeline binary and capture requests pass through. Disk writes run in the background, with at most 16 MiB of payload per cache file. A version-specific directory and driver, adapter and cache header checks reject incompatible files. Atomic replacement and checksums protect against interrupted writes and corruption. A forced quit can lose the latest additions. The setting also controls EGL blobs. The driver and guest can independently maintain their own caches.
 * APK decompression retains up to 128 verified entries within 8 MiB per archive. Loose-file overrides stay live. XInput scans disconnected slots across successive input ticks.
 
-## Optional GLES providers
-
-The release contains the bridge. Supply a trusted, matching 64-bit EGL and GLESv2 pair from your own [ANGLE build](https://github.com/google/angle/blob/main/doc/DevSetup.md) or a native EGL driver. Keep the provider's runtime dependencies together. The release does not redistribute a Chromium application, its DLLs or Mesa. Do not mix DLLs from different releases.
-
-For a development session, set `ELIXIR_DEVELOPMENT_RENDERERS=1` and set `ELIXIR_ANGLE_DIR` or `ELIXIR_GLES_DIR` to an absolute local directory containing `libEGL.dll` and `libGLESv2.dll`. Launch Elixir from that environment. The graphics menu offers the corresponding provider choices. The driver still has to pass the runtime probe. D3D11 requests fast presentation only when advertised, then retries without it. Some Chromium ANGLE builds [load their Vulkan loader dynamically](https://github.com/google/angle/blob/e43cf6b8c0d4/src/libANGLE/renderer/vulkan/vk_renderer.cpp#L2454-L2461) from the provider directory. Test this packaging requirement with a matching loader. The tested ANGLE revision mapped buffers, swapped frames and supported the Android blob cache. This does not establish parity with Blox7's Chromium 109 performance patches.
-
-A developer can enable `ELIXIR_GL_PROGRAM_CACHE=1` for eligible unshared ES 3 contexts without the EGL blob cache. The fallback only considers programs with verified shader and link status and skips ambiguous linkage state. The experimental BC option uses BC4/BC5 for EAC and BC7 for color. It trades image fidelity for storage. A correctly encoded BC block can still differ visually from its ETC source.
-
-The Win32 host resolves live Android window handles to HWNDs. The driver owns context binding, synchronization and resources. Device and context failures are logged. Surface loss signals the window recovery path and EGL errors go back to the guest. Applications must recreate lost GPU resources. No automated restart loop, full guest state replay or external window library is involved. Unsupported callback and platform-specific host procedures are excluded from the ABI table. Regenerate it with `node tools/gen_gles_thunks.mjs` using the Windows NDK include tree set through `ELIXIR_NDK`. Run `py -3 tools/gen_vulkan_thunks.py --check` and `py -3 tools/gen_etc2_gpu.py --glslc <path-to-glslc.exe> --check` for Vulkan generated sources.
-
-## Verification
-
-Use the normal Windows build configuration with `-DBUILD_TESTING=OFF -DELIXIR_GRAPHICS_CHECKS=ON`. Build and run `elixir_graphics_checks`. The standalone checks cover texture formats, staging, presentation policies, driver cache handling, ABI routing and invalid handles. Set the provider directory and `ELIXIR_GLES_BACKEND` to `angle-d3d11`, `angle-vulkan` or `warp` in separate processes for hardware checks. These create a hidden Win32 window, bind through the Android exports, draw, check readback, map a buffer, link shaders, swap, tear down and repeat. Run the launcher tests from the desktop project with `node --test test/*.test.mjs` after building the frontend.
-
-### Local measurements
+## Local measurements
 
 Windows x64, AMD Radeon 780M, driver 32.0.32029.2010. The figures below are synthetic. System-wide CPU use varied from 64% to 71% during the presentation tests. Each sample used 50 warm-up frames and 2,000 timed frames clearing an offscreen 320 × 240 guest window with a queue idle wait every frame. The lows convert mean time of the slowest 1% and 0.1% of frames to FPS. CPU is the share of the whole 16-thread machine used by the test process.
 
@@ -77,6 +98,6 @@ The default mode used FIFO latest ready in the baseline and FIFO in the revision
 * Vulkan Android guest sampling checked ten formats, 147,530 texels and 26 mip levels with zero CPU/compute mismatches. Separate compressed readback matched the CPU encoder over three layers, including partial blocks.
 * 32 synthetic graphics pipelines took 600.76 ms cold and 2.29 ms when reloaded with 32/32 application-cache hits. AMD's warmed driver alone took 1.99 ms. A damaged file was rejected and rebuilt. The test demonstrates persistence, with no clear advantage over a warm driver here.
 * With two attached controllers, peak scan median fell from 596.5 to 318.6 µs and p95 from 1082.5 to 677.9 µs. The work is distributed across ticks. New controller discovery can take three extra ticks.
-* In one release smoke test the first EGL context was ready after 94 ms (D3D11), 485 ms (Vulkan) and 32 ms (WARP). The EGL smoke test passed on ANGLE D3D11, ANGLE Vulkan and WARP. Native EGL provider routing was exercised with ANGLE libraries. No independent hardware-native EGL driver or Mesa Dozen runtime was available. Dozen stays out of the menu.
+* In one release smoke test the first EGL context was ready after 94 ms (D3D11), 485 ms (Vulkan) and 32 ms (WARP). The EGL smoke test passed on ANGLE D3D11, ANGLE Vulkan and WARP. Native EGL provider routing was exercised with ANGLE libraries. No independent hardware-native EGL driver or Mesa Dozen runtime was available. Dozen was absent in 0.1.55.
 
 These tests do not measure live Roblox startup, sustained gameplay, input-to-display latency, VRR or total GPU utilization. Validation on NVIDIA, Intel, dedicated AMD cards and high-refresh monitor combinations remains open. The launcher does not promise that a Vulkan-only Android build can launch via GLES.

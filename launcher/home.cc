@@ -1,5 +1,6 @@
 #include "ui/app.h"
 #include "graphics/renderer_choice.h"
+#include "graphics/bundled_drivers.h"
 #include "core/mods.h"
 #include "core/util.h"
 
@@ -375,9 +376,10 @@ std::string App::HomeAction(std::string_view request) {
     cards.Push(std::move(card));
   }
   result.Set("cards", std::move(cards));
+  result.Set("angleAvailable", graphics::HasProvider(graphics::Provider::Angle) || _wgetenv(L"ELIXIR_ANGLE_DIR") != nullptr);
+  result.Set("dozenAvailable", graphics::HasProvider(graphics::Provider::Dozen));
   if (graphics::DevelopmentRenderers()) {
     result.Set("developmentRenderers", true);
-    result.Set("angleAvailable", _wgetenv(L"ELIXIR_ANGLE_DIR") != nullptr);
     result.Set("glesAvailable", _wgetenv(L"ELIXIR_GLES_DIR") != nullptr);
   }
   if (activity_.loaded) {

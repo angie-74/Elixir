@@ -12,7 +12,9 @@ Download `Elixir.exe` from the [latest release](https://github.com/angie-74/Elix
 Run Elixir.exe to open Home. Choose **Install & play** to install Roblox. Run
 `Elixir.exe --install` for the separate installer or to upgrade an existing installation.
 
-Elixir needs 64-bit Windows 10 or 11, the Microsoft Edge WebView2 Runtime and a graphics card with Vulkan.
+Elixir needs 64-bit Windows 10 or 11 and the Microsoft Edge WebView2 Runtime. A GPU with native Vulkan support is recommended.
+
+Leave **Settings → Graphics → Renderer** on **Automatic** to try Vulkan first. Elixir includes ANGLE for games with OpenGL ES support. Experimental Mesa Dozen uses Direct3D 12 and downloads the Microsoft shader validator once when selected. See [graphics setup](docs/rendering.md) for details.
 
 ## Desktop launcher
 

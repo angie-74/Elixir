@@ -59,6 +59,7 @@
 
 #if defined(ELIXIR_RUNTIME_HAS_VULKAN)
 #include "elixir_runtime/gpu_memory.h"
+#include "graphics/bundled_drivers.h"
 #include "graphics/vulkan/device_order.h"
 #include "graphics/vulkan/etc2_gpu.h"
 #include "graphics/vulkan/pipeline_cache.h"
@@ -126,7 +127,6 @@ class CommandLineEnvironment final : public mr::Environment {
  public:
   explicit CommandLineEnvironment(const LaunchOptions& options) {
     if (!options.renderer.empty()) values_["MOCKTAIL_GRAPHICS_BACKEND"] = "direct-vulkan";
-    if (!options.present_mode.empty()) values_["MOCKTAIL_PRESENT_MODE"] = options.present_mode;
     if (!options.audio_device.empty()) values_["MOCKTAIL_AUDIO_OUTPUT_DEVICE"] = options.audio_device;
     const std::string host_input = process_.GetOr("ELIXIR_AUDIO_INPUT_DEVICE", "");
     const std::string legacy_input = process_.GetOr("MOCKTAIL_AUDIO_INPUT_DEVICE", "");
@@ -517,11 +517,30 @@ int RunElixirRuntime(const std::vector<std::string>& arguments) {
   android::ConfigureEglCache(config.launcher.shader_cache ? graphics_cache / L"egl" : std::filesystem::path{});
 #endif
 #if defined(ELIXIR_RUNTIME_HAS_VULKAN)
+  const auto& renderer = options.renderer.empty() ? config.launcher.renderer : options.renderer;
+  graphics::DozenSession dozen;
+  if (run_mode && renderer == "dozen" && !config.config.headless()) {
+    EmitEvent(1, "graphics", "Preparing Direct3D 12");
+    std::string detail;
+    if (!dozen.Start(&detail)) {
+      LogError("Mesa Dozen: " + detail + " Trying automatic selection.");
+      EmitEvent(1, "graphics", "Direct3D 12 unavailable. Trying automatic selection.");
+    } else {
+      bool ready = false;
+      DetectVulkanGpuMemory(nullptr, &ready);
+      if (!ready) {
+        dozen.Stop();
+        LogError("Mesa Dozen did not expose a usable graphics and presentation queue. Trying the system driver.");
+        EmitEvent(1, "graphics", "Direct3D 12 unavailable. Trying automatic selection.");
+      } else {
+        Log("renderer=dozen stage=probe Direct3D 12 available");
+      }
+    }
+  }
   vulkan::ConfigurePipelineCache(config.launcher.shader_cache ? graphics_cache / L"pipelines" : std::filesystem::path{});
   const auto& decoder = config.launcher.texture_decoder;
   vulkan::SetEtcGpuMode(decoder == "compressed" && graphics::DevelopmentRenderers() ? vulkan::EtcGpuMode::kCompressed :
                          decoder == "gpu" ? vulkan::EtcGpuMode::kGpu : decoder == "cpu" ? vulkan::EtcGpuMode::kCpu : vulkan::EtcGpuMode::kAuto);
-  if (!std::getenv("ELIXIR_MAX_FRAME_LATENCY")) _putenv_s("ELIXIR_MAX_FRAME_LATENCY", config.launcher.max_frame_latency.c_str());
   Log("graphics: texture decoder " + decoder + ", pipeline cache " + (config.launcher.shader_cache ? "enabled" : "disabled"));
 #endif
   const bool timer_1ms = options.timer_resolution_1ms.value_or(config.launcher.timer_resolution_1ms);
@@ -726,10 +745,9 @@ int RunElixirRuntime(const std::vector<std::string>& arguments) {
       Log("fast flag " + report.name + " not applied: " + elixir::fflags::FlagStatusName(report.status) +
           (report.detail.empty() ? std::string() : " (" + report.detail + ")"));
     }
-    const auto& renderer = options.renderer.empty() ? config.launcher.renderer : options.renderer;
-#if defined(ELIXIR_RUNTIME_HAS_ANDROID)
-    const bool explicit_gles = graphics::IsGlesRenderer(renderer) && graphics::DevelopmentRenderers();
-    if (explicit_gles || (renderer == "auto" && !vulkan_ready && !config.config.headless())) {
+#if defined(ELIXIR_RUNTIME_HAS_ANDROID) && defined(ELIXIR_RUNTIME_HAS_VULKAN)
+    const bool explicit_gles = graphics::IsGlesRenderer(renderer);
+    if (explicit_gles || ((renderer == "auto" || renderer == "dozen") && !vulkan_ready && !config.config.headless())) {
       if (explicit_gles) _putenv_s("ELIXIR_GLES_BACKEND", renderer.c_str());
       if (const char* backend = android::SelectedEglDriver()) {
         resolution.effective.Set("FFlagDebugGraphicsPreferVulkan", "False");
@@ -841,23 +859,9 @@ int RunElixirRuntime(const std::vector<std::string>& arguments) {
     EmitEvent(3, "stopped", "before JNI_OnLoad");
     return shutdown(kExitOk);
   }
-  bool present_policy_is_default = false;
-  {
-    const auto unset = [](const char* name) {
-      const char* value = std::getenv(name);
-      return value == nullptr || value[0] == '\0';
-    };
-    if (!options.present_mode.empty()) {
-      _putenv_s("ELIXIR_PRESENT_MODE", options.present_mode.c_str());
-    } else if (unset("ELIXIR_PRESENT_MODE") && unset("ELIXIR_VSYNC")) {
-      if (config.launcher.present_mode == "fifo") {
-        _putenv_s("ELIXIR_VSYNC", "on");
-        present_policy_is_default = true;
-      } else {
-        _putenv_s("ELIXIR_PRESENT_MODE", config.launcher.present_mode.c_str());
-      }
-    }
-  }
+  const auto* vsync = std::getenv("ELIXIR_VSYNC");
+  const bool present_policy_is_default = !vsync || !*vsync;
+  if (present_policy_is_default) _putenv_s("ELIXIR_VSYNC", "on");
   const RenderScale render_scale = Normalized(
       RenderScale{static_cast<float>(options.resolution_scale.value_or(config.launcher.resolution_scale)),
                   static_cast<float>(1.0 - options.stretch.value_or(config.launcher.stretch))});

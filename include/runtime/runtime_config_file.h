@@ -16,11 +16,9 @@ namespace runtime {
 #if defined(_WIN32)
 struct LauncherConfigValues {
   int schema = 0;
-  std::string renderer = "vulkan";
-  std::string present_mode = "fifo";
+  std::string renderer = "auto";
   bool shader_cache = true;
   std::string texture_decoder = "auto";
-  std::string max_frame_latency = "0";
   double resolution_scale = 1.0;
   double stretch = 0.0;
   bool high_priority = false;

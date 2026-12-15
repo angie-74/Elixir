@@ -92,23 +92,6 @@ std::string PathOption(std::filesystem::path* target, const std::string& value) 
   return {};
 }
 
-std::string Choice(std::string* target, const std::string& value, std::initializer_list<const char*> allowed) {
-  for (const char* option : allowed) {
-    if (value == option) {
-      *target = value;
-      return {};
-    }
-  }
-  std::string message = "expected ";
-  std::size_t index = 0;
-  for (const char* option : allowed) {
-    if (index > 0) message += index + 1 == allowed.size() ? " or " : ", ";
-    message += option;
-    ++index;
-  }
-  return message + ", got " + Quoted(value);
-}
-
 std::string OnOff(std::optional<bool>* target, const std::string& value) {
   bool parsed = false;
   if (!ParseOnOff(value, &parsed)) return "expected on or off, got " + Quoted(value);
@@ -155,7 +138,7 @@ const std::vector<OptionSpec>& Options() {
        [](LaunchOptions* o, const std::string& v) { return PathOption(&o->roblox_library, v); }},
       {"--renderer", true,
        [](LaunchOptions* o, const std::string& v) -> std::string {
-         if (!graphics::ValidRenderer(v)) return "expected auto, vulkan or a developer GLES renderer, got " + Quoted(v);
+         if (!graphics::ValidRenderer(v)) return "expected auto, vulkan, dozen or a GLES renderer, got " + Quoted(v);
          o->renderer = v;
          return {};
        }},
@@ -174,8 +157,6 @@ const std::vector<OptionSpec>& Options() {
          o->gpu = v;
          return {};
        }},
-      {"--present-mode", true,
-       [](LaunchOptions* o, const std::string& v) { return Choice(&o->present_mode, v, {"fifo", "mailbox", "immediate", "auto", "vsync", "adaptive", "uncapped"}); }},
       {"--frame-rate-cap", true,
        [](LaunchOptions* o, const std::string& v) -> std::string {
          errno = 0;
@@ -439,7 +420,7 @@ std::string RuntimeUsage() {
            "  --guest-runtime <dir>       Android-side runtime libraries (default: guest-runtime next to the exe)\n"
            "\n"
            "Settings (default: config.json):\n"
-           "  --renderer auto|vulkan  --present-mode auto|vsync|adaptive|uncapped|fifo|mailbox|immediate  --frame-rate-cap <fps>\n"
+           "  --renderer auto|vulkan|angle-d3d11|angle-vulkan|warp|dozen  --frame-rate-cap <fps>\n"
            "  --resolution-scale <0.25-1.00>  --stretch <0.00-0.50>  --controller on|off\n"
            "  --gpu auto|<vendor:device>  the graphics card Roblox is offered first (default: the dedicated one)\n"
            "  (no frame-rate cap or window mode: Roblox's own settings decide both)\n"
@@ -498,7 +479,6 @@ std::vector<std::string> FormatRuntimeArguments(const LaunchOptions& options) {
   if (!options.guest_runtime_dir.empty()) add("--guest-runtime", NativeUtf8(options.guest_runtime_dir));
   if (!options.renderer.empty()) add("--renderer", options.renderer);
   if (!options.gpu.empty()) add("--gpu", options.gpu);
-  if (!options.present_mode.empty()) add("--present-mode", options.present_mode);
   if (options.frame_rate_cap > 0) add("--frame-rate-cap", std::to_string(options.frame_rate_cap));
   if (options.background_fps > 0) add("--background-fps", std::to_string(options.background_fps));
   if (options.background_mute) add("--background-mute", on_off(*options.background_mute));

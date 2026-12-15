@@ -355,13 +355,6 @@ bool ValidateAndMap(const ValueMap& yaml, ValueMap* environment,
     }
     (*environment)["MOCKTAIL_VSYNC"] = *vsync;
   }
-  if (const auto mode = value("graphics.present_mode"); mode.has_value()) {
-    if (!RuntimeConfig::IsValidPresentMode(*mode)) {
-      *error = "graphics.present_mode must be auto, vsync, adaptive, uncapped, fifo, mailbox, or immediate";
-      return false;
-    }
-    (*environment)["MOCKTAIL_PRESENT_MODE"] = *mode;
-  }
   if (const auto multithreaded_rendering =
           value("performance.multithreaded_rendering");
       multithreaded_rendering.has_value()) {
@@ -854,12 +847,9 @@ bool LoadLauncherJson(const std::filesystem::path& path, LauncherConfigValues* v
   }
   values->schema = schema->get<int>();
   const LauncherJsonReader reader(root, warnings);
-  reader.Choice("graphics", "renderer", {"vulkan", "auto", "native", "angle-d3d11", "angle-vulkan", "warp"}, &values->renderer);
-  reader.Choice("graphics", "present_mode", {"fifo", "mailbox", "immediate", "auto", "vsync", "adaptive", "uncapped"},
-                &values->present_mode);
+  reader.Choice("graphics", "renderer", {"vulkan", "auto", "native", "angle-d3d11", "angle-vulkan", "warp", "dozen"}, &values->renderer);
   reader.Boolean("graphics", "shader_cache", &values->shader_cache);
   reader.Choice("graphics", "texture_decoder", {"auto", "cpu", "gpu", "compressed"}, &values->texture_decoder);
-  reader.Choice("graphics", "max_frame_latency", {"0", "1", "2", "3"}, &values->max_frame_latency);
   reader.Number("graphics", "resolution_scale", 0.25, 1.0, &values->resolution_scale);
   reader.Number("graphics", "stretch", 0.0, 0.5, &values->stretch);
   reader.Boolean("performance", "high_priority", &values->high_priority);
@@ -881,7 +871,6 @@ bool LoadLauncherJson(const std::filesystem::path& path, LauncherConfigValues* v
   reader.String("installed", "install_dir", &values->installed_install_dir);
 
   (*fallback)["MOCKTAIL_GRAPHICS_BACKEND"] = "direct-vulkan";
-  (*fallback)["MOCKTAIL_PRESENT_MODE"] = values->present_mode;
   (*fallback)["MOCKTAIL_FRAME_RATE_LIMIT"] = "-1";
   (*fallback)["MOCKTAIL_AUDIO_OUTPUT_DEVICE"] =
       values->audio_output_device_id.empty() ? std::string("default")
@@ -1036,8 +1025,6 @@ RuntimeConfigLoadResult LoadRuntimeConfig(
              result.config.vsync_mode() != "on" &&
              result.config.vsync_mode() != "off") {
     result.error = "VSync policy is invalid";
-  } else if (!RuntimeConfig::IsValidPresentMode(result.config.present_mode())) {
-    result.error = "graphics.present_mode must be auto, vsync, adaptive, uncapped, fifo, mailbox, or immediate";
   } else if (!result.config.audio_output_device_valid()) {
     result.error = "audio output device is invalid";
   } else if (!result.config.audio_input_device_valid()) {
@@ -1062,10 +1049,6 @@ RuntimeConfigLoadResult LoadRuntimeConfig(
 
 bool ExportRuntimeConfigEnvironment(const RuntimeConfig& config,
                                     std::string* error) {
-  if (!RuntimeConfig::IsValidPresentMode(config.present_mode())) {
-    if (error != nullptr) *error = "cannot export an invalid present mode";
-    return false;
-  }
   if (!config.fleasion_valid()) {
     if (error != nullptr) *error = "cannot export invalid Fleasion configuration";
     return false;
@@ -1169,7 +1152,6 @@ bool ExportRuntimeConfigEnvironment(const RuntimeConfig& config,
       SetEnvironmentValue("MOCKTAIL_FRAME_RATE_LIMIT",
                           FrameRateValue(config.frame_rate()), error) &&
       SetEnvironmentValue("MOCKTAIL_VSYNC", config.vsync_mode(), error) &&
-      SetEnvironmentValue("MOCKTAIL_PRESENT_MODE", config.present_mode(), error) &&
       SetEnvironmentValue(
           "MOCKTAIL_MULTITHREADED_RENDERING",
           config.performance().multithreaded_rendering ? "1" : "0", error) &&

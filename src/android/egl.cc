@@ -1,6 +1,7 @@
 #include "android/gles_dispatch.h"
 #include "android/egl_cache.h"
 #include "android/egl_driver.h"
+#include "graphics/bundled_drivers.h"
 #include "android/gl_programs.h"
 
 #include <cstdlib>
@@ -127,7 +128,10 @@ struct Driver {
     const std::string_view mode = option && *option ? option : "auto";
     if ((mode == "auto" || mode == "native") && Load(_wgetenv(L"ELIXIR_GLES_DIR"), "native")) return;
     if (mode == "auto" || mode == "angle-d3d11" || mode == "angle-vulkan" || mode == "warp") {
-      Load(_wgetenv(L"ELIXIR_ANGLE_DIR"), mode);
+      const auto* override_path = _wgetenv(L"ELIXIR_ANGLE_DIR");
+      if (override_path && *override_path && Load(override_path, mode)) return;
+      const auto& bundled = elixir::graphics::AngleDirectory();
+      if (!bundled.empty()) Load(bundled.c_str(), mode);
     }
   }
 };
@@ -243,9 +247,6 @@ ELIXIR_ANDROID_FN(unsigned, eglSwapBuffers)(void* display, void* surface) noexce
 
 ELIXIR_ANDROID_FN(unsigned, eglSwapInterval)(void* display, int interval) noexcept {
   const auto set = Host().Fn<unsigned (*)(void*, int)>("eglSwapInterval");
-  const char* mode = std::getenv("ELIXIR_PRESENT_MODE");
-  if (mode && (std::strcmp(mode, "uncapped") == 0 || std::strcmp(mode, "immediate") == 0)) interval = 0;
-  if (mode && (std::strcmp(mode, "vsync") == 0 || std::strcmp(mode, "fifo") == 0)) interval = 1;
   return Result(set && set(display, interval));
 }
 

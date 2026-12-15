@@ -8,7 +8,6 @@
 #define ELIXIR_GRAPHICS_VULKAN_PRESENT_POLICY_H_
 
 #include <cstdint>
-#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -21,26 +20,11 @@ enum class PresentModePolicy {
   kHostDefault,
   kVsync,
   kUnthrottled,
-  kFifo,
-  kMailbox,
-  kImmediate,
-  kAdaptive,
 };
 
 PresentModePolicy ResolvePresentModePolicy(std::string_view vsync_value,
-                                           std::string_view frame_rate_value,
-                                           std::string_view present_mode = "auto");
+                                           std::string_view frame_rate_value);
 PresentModePolicy CachedPresentModePolicy();
-unsigned MaxFrameLatency();
-
-bool EnablePresentWaitForSurface(VkPhysicalDevice physical, VkSurfaceKHR surface,
-                                 PFN_vkGetPhysicalDeviceSurfaceCapabilities2KHR query);
-void RegisterPresentWait(VkDevice device, VkSwapchainKHR chain, PFN_vkWaitForPresent2KHR wait);
-void ForgetPresentWait(VkDevice device, VkSwapchainKHR chain);
-VkResult PresentWithLatency(PFN_vkQueuePresentKHR present, VkQueue queue, const VkPresentInfoKHR* info,
-                            unsigned latency);
-
-std::optional<VkPresentModeKHR> ExplicitPresentMode(PresentModePolicy policy);
 
 std::vector<VkPresentModeKHR> FilterPresentModes(PresentModePolicy policy,
                                                  const std::vector<VkPresentModeKHR>& host_modes);
@@ -50,8 +34,9 @@ std::vector<VkPresentModeKHR> CorePresentModes(const std::vector<VkPresentModeKH
 const char* PresentModePolicyName(PresentModePolicy policy);
 const char* PresentModeKhrName(VkPresentModeKHR mode);
 
-std::uint32_t PreferSwapchainMinImageCount(PresentModePolicy policy, std::uint32_t requested,
-                                           std::uint32_t min_images, std::uint32_t max_images);
+std::uint32_t PreferSwapchainMinImageCount(PresentModePolicy policy, VkPresentModeKHR mode,
+                                           std::uint32_t requested, std::uint32_t min_images,
+                                           std::uint32_t max_images);
 
 bool EnableSurfaceMaintenanceExtensions(const std::vector<VkExtensionProperties>& supported,
                                         std::vector<std::string>* enabled);

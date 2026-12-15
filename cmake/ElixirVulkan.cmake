@@ -25,7 +25,7 @@ set_source_files_properties("${ELIXIR_VULKAN_SRC}/etc2_decoder.cc" PROPERTIES
   COMPILE_OPTIONS "$<$<CONFIG:Release,RelWithDebInfo>:/Ob2>")
 target_include_directories(elixir_vulkan SYSTEM PUBLIC
   "${CMAKE_SOURCE_DIR}/third_party/Vulkan-Headers/include")
-target_link_libraries(elixir_vulkan PUBLIC elixir_etc2 elixir_platform_windows windowscodecs ole32)
+target_link_libraries(elixir_vulkan PUBLIC elixir_renderers elixir_etc2 elixir_platform_windows windowscodecs ole32)
 
 find_package(Python3 COMPONENTS Interpreter QUIET)
 if(Python3_Interpreter_FOUND)
@@ -42,10 +42,15 @@ if(BUILD_TESTING)
   elixir_gtest(elixir_vulkan_unit_test
     "${ELIXIR_VULKAN_TESTS}/vulkan_thunk_table_test.cc"
     "${ELIXIR_VULKAN_TESTS}/vulkan_pipeline_cache_test.cc"
+    "${ELIXIR_VULKAN_TESTS}/dxil_provider_test.cc"
+    "${ELIXIR_VULKAN_TESTS}/bundled_drivers_test.cc"
     "${ELIXIR_VULKAN_TESTS}/vulkan_extension_policy_test.cc"
     "${ELIXIR_VULKAN_TESTS}/vulkan_present_scaling_test.cc"
     "${ELIXIR_VULKAN_TESTS}/vulkan_window_size_pass_test.cc")
-  target_link_libraries(elixir_vulkan_unit_test PRIVATE elixir_vulkan)
+  target_sources(elixir_vulkan_unit_test PRIVATE src/elixir_runtime/gpu_memory.cc)
+  target_link_libraries(elixir_vulkan_unit_test PRIVATE elixir_vulkan dxgi)
+
+  elixir_embed_renderers(elixir_vulkan_unit_test)
 
   elixir_gtest(elixir_vulkan_integration_test
     "${ELIXIR_VULKAN_TESTS}/vulkan_guest_integration_test.cc")

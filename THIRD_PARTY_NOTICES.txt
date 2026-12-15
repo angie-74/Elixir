@@ -12,6 +12,22 @@ Mocktail
 - Some Mocktail files carry the note "Includes changes by vii from
   CoderDayton/nightcap"; those notices are preserved in the files.
 
+Windows graphics providers
+--------------------------
+
+Elixir includes the unmodified x64 libEGL.dll, libGLESv2.dll and vulkan-1.dll
+from [Electron 43.9.2](https://github.com/electron/electron/releases/tag/v43.9.2).
+Elixir embeds Electron's LICENSE and LICENSES.chromium.html with the binaries.
+They include the ANGLE and Vulkan Loader Components license texts. Elixir
+extracts them together under %LOCALAPPDATA%\Elixir\Renderers\angle-43.9.2-x64.
+
+[Dozen](https://github.com/pal1000/mesa-dist-win/releases/tag/26.3.1) is an
+experimental Mesa Vulkan driver for Direct3D 12. See third_party/mesa-notices.txt
+and the NOTICE.txt embedded with the driver for copyrights and license terms.
+The DirectX shader validator is obtained directly from [Microsoft](https://github.com/microsoft/DirectXShaderCompiler/releases/tag/v1.9.2609)
+only when Dozen is selected. Its license files accompany the verified validator in
+%LOCALAPPDATA%\Elixir\Renderers\dozen-26.3.1-x64.
+
 Blox7
 -----
 

@@ -108,6 +108,7 @@ if(EXISTS "${ELIXIR_LAUNCHER_DIR}/ui/app.cc")
     ${ELIXIR_LAUNCHER_DIR}/ui/ui.cc
   )
   elixir_target(elixir_launcher_ui)
+  target_link_libraries(elixir_launcher_ui PRIVATE elixir_renderers)
   target_link_libraries(elixir_launcher_ui PUBLIC
     elixir_launcher_core elixir_fflags d2d1 dwrite windowscodecs dwmapi uxtheme oleacc comctl32 comdlg32 gdi32 user32)
   if(BUILD_TESTING)
@@ -184,6 +185,7 @@ if(EXISTS "${ELIXIR_LAUNCHER_DIR}/ui/app.cc")
     "${ELIXIR_LAUNCHER_RC}"
     ${ELIXIR_LAUNCHER_DIR}/Elixir.manifest)
   elixir_target(elixir_launcher)
+  elixir_embed_renderers(elixir_launcher)
   set_target_properties(elixir_launcher PROPERTIES OUTPUT_NAME Elixir)
   target_include_directories(elixir_launcher PRIVATE "${ELIXIR_LAUNCHER_ROOT}/src")
   target_link_libraries(elixir_launcher PRIVATE elixir_launcher_ui elixir_runtime_host elixir_apk_tool_lib shell32)
