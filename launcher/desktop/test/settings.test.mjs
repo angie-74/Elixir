@@ -17,8 +17,8 @@ async function settings(t, replies = {}) {
     audio: { input_device_id: '', input_device_name: '', output_device_id: '', output_device_name: '' },
     windows: { background_fps: 15, background_fps_on: false, background_mute: false, memory_limit_mb: 2048, memory_limit_on: false },
     performance: { high_priority: false, disable_power_throttling: false, timer_resolution_1ms: false, mmcss: true },
-    mods: { enabled: true, sky: '', sky_light: false, reflect: 'ground', shaders: { bloom: { on: false, strength: 40 } } },
-    integrations: { activity_history: true, server_location: false, discord_rich_presence: false,
+    mods: { enabled: true },
+    integrations: { activity_history: true, discord_rich_presence: false,
       discord_show_game: false, discord_join_button: false, discord_allow_game_presence: false },
     updates: { auto_update: true },
     roblox: { auto_update: true },
@@ -49,9 +49,8 @@ test('settings preserve edits across sections, unlock first and save only change
   await page.getByLabel('Frame rate cap in FPS').fill('165')
   await combo(page, 'Graphics card').click()
   await option(page, 'Graphics adapter').click()
-  await section(page, 'Effects')
-  await check(page, 'Bloom').click()
-  await page.getByLabel('Bloom strength').press('End')
+  await section(page, 'Mods')
+  await check(page, 'Enable local mods').click()
   await section(page, 'Audio devices')
   await combo(page, 'Microphone').press('Space')
   await page.keyboard.press('ArrowDown')
@@ -67,35 +66,26 @@ test('settings preserve edits across sections, unlock first and save only change
     [['readOnly', false], ['quality', 10], ['fps', '165']])
   assert.deepEqual((await calls(page, 'save'))[0].patch, {
     graphics: { gpu_id: 'card-1', gpu_name: 'Graphics adapter' },
-    mods: { shaders: { bloom: { on: true, strength: 100 } } },
+    mods: { enabled: false },
     audio: { input_device_id: 'input-2', input_device_name: 'Headset' },
     performance: { high_priority: true },
   })
   await button(page, 'Save changes').waitFor({ state: 'hidden' })
 })
 
-test('the overlay shortcut accepts a chord and the optional region lookup is a separate preference', async t => {
-  const page = await settings(t, {
-    'overlay-read': { binding: 113 },
-    'overlay-key': req => ({ binding: req.binding }),
-    'shortcuts-read': { shortcuts: [] },
-  })
-  await section(page, 'Effects')
-  const shortcut = button(page, 'Overlay shortcut')
-  assert.equal(await shortcut.innerText(), 'F2')
-  await shortcut.click()
-  await shortcut.press('a')
-  assert.equal(await shortcut.getAttribute('aria-pressed'), 'true')
-  await shortcut.press('Shift+F3')
-  assert.equal(await shortcut.innerText(), 'Shift + F3')
+test('settings list the available sections and save activity history independently', async t => {
+  const page = await settings(t, { 'shortcuts-read': { shortcuts: [] } })
+  const sections = page.getByRole('navigation', { name: 'Settings sections' })
+  assert.deepEqual(await sections.getByRole('button').allTextContents(), [
+    'Graphics', 'Display', 'Mods', 'Performance', 'Fast Flags', 'Audio devices', 'Integrations', 'Installation', 'About',
+  ])
   await section(page, 'Integrations')
-  const region = check(page, 'Show estimated server region')
-  assert.equal(await region.getAttribute('aria-checked'), 'false')
-  await region.click()
+  const history = check(page, 'Activity history')
+  assert.equal(await history.getAttribute('aria-checked'), 'true')
+  await history.click()
   await button(page, 'Save changes').click()
   await sent(page, 'save')
-  assert.deepEqual((await calls(page, 'overlay-key')).map(r => r.binding), [1138])
-  assert.deepEqual((await calls(page, 'save'))[0].patch, { integrations: { overlay_region: true } })
+  assert.deepEqual((await calls(page, 'save'))[0].patch, { integrations: { activity_history: false } })
 })
 
 test('checkmarks draw and erase for keyboard and installation actions, then respect Interface animations', async t => {

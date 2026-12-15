@@ -5,6 +5,7 @@
 #include <windows.h>
 
 #include <atomic>
+#include <chrono>
 
 namespace elixir::runtime {
 namespace {
@@ -21,11 +22,7 @@ HANDLE g_stop = nullptr;
 HANDLE g_thread = nullptr;
 
 std::int64_t NowMicroseconds() {
-  LARGE_INTEGER frequency{}, counter{};
-  QueryPerformanceFrequency(&frequency);
-  QueryPerformanceCounter(&counter);
-  return counter.QuadPart / frequency.QuadPart * 1000000 +
-         counter.QuadPart % frequency.QuadPart * 1000000 / frequency.QuadPart;
+  return std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
 }
 
 DWORD WINAPI Watch(void*) {

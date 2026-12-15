@@ -6,14 +6,9 @@
 #include <atomic>
 #include <cstdint>
 #include <filesystem>
-#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
-
-namespace elixir {
-struct GameOverlayState;
-}
 
 namespace elixir::window {
 class GameWindow;
@@ -37,6 +32,7 @@ struct GameSessionOptions {
   int width = 1280;
   int height = 720;
   std::wstring title = L"Roblox";
+  std::filesystem::path icon_folder;
   std::filesystem::path state_path;
   bool offscreen = false;
 };
@@ -62,8 +58,6 @@ class GameSession {
   GameSession& operator=(const GameSession&) = delete;
 
   bool Open(const GameSessionOptions& options, std::string* error);
-  void EnableOverlay(const GameOverlayState& initial, const std::filesystem::path& config_file,
-                     std::function<std::wstring()> region);
   void* native_window() const { return native_window_; }
   GameSessionGeometry Geometry() const;
 

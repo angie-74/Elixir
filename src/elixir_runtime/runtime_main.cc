@@ -62,8 +62,6 @@
 #include "graphics/vulkan/device_order.h"
 #include "graphics/vulkan/extension_policy.h"
 #include "graphics/vulkan/present_scaling.h"
-#include "graphics/vulkan/sky_shaders.h"
-#include "window/game_overlay_settings.h"
 #include "graphics/vulkan/window_size_pass.h"
 #endif
 
@@ -78,7 +76,6 @@
 #endif
 #if defined(ELIXIR_RUNTIME_HAS_EXPERIENCE)
 #include "elixir_runtime/activity_journal.h"
-#include "elixir_runtime/server_region.h"
 #include "elixir_runtime/discord_presence.h"
 #include "elixir_runtime/experience_session.h"
 #endif
@@ -438,50 +435,6 @@ int BuildRuntimeFlagsDocument(const RuntimeSettings& settings, std::string* json
   return kExitOk;
 }
 
-#if defined(ELIXIR_RUNTIME_HAS_VULKAN)
-GameOverlayState ConfigureSky(const LaunchOptions& options, const std::filesystem::path& shader_pack,
-                              const std::filesystem::path& config_file, bool live) {
-  vulkan::SkyOptions sky;
-  GameOverlayState overlay;
-  overlay.sky = options.sky;
-  overlay.sky_light = options.sky_light.value_or(false);
-  overlay.reflect_everything = options.reflect == "everything";
-  ShaderStrengths shader_strengths{};
-  if (!options.shaders.empty() && ParseShaderSpec(options.shaders, &shader_strengths)) {
-    for (std::size_t i = 0; i < kShaderCount; ++i) {
-      if (shader_strengths[i] == 0) continue;
-      overlay.checked[i] = true;
-      overlay.strength[i] = shader_strengths[i];
-    }
-  }
-#if defined(ELIXIR_RUNTIME_HAS_WINDOW)
-  if (live) overlay = LoadOverlaySettings(config_file, std::move(overlay));
-  sky.live = live;
-#endif
-  sky.sky = overlay.enabled ? overlay.sky : std::string();
-  sky.look = vulkan::ShaderLookFrom(overlay.EffectiveStrengths());
-  sky.look.reflect_everything = overlay.reflect_everything;
-  const char* hide_interface = std::getenv("ELIXIR_SKY_TEST_HIDE_UI");
-  sky.hide_interface = hide_interface != nullptr && (hide_interface[0] == '1' || hide_interface[0] == '2');
-  sky.keep_interface_boxes = hide_interface != nullptr && hide_interface[0] == '2';
-  sky.shader_pack = shader_pack.wstring();
-  const char* trace_pipelines = std::getenv("ELIXIR_VK_TRACE_PIPELINES");
-  sky.trace_pipelines = trace_pipelines != nullptr && trace_pipelines[0] == '1';
-  sky.light_match = overlay.enabled && overlay.sky_light;
-  const char* everywhere = std::getenv("ELIXIR_SKY_TEST_EVERYWHERE");
-  sky.everywhere = everywhere != nullptr && everywhere[0] == '1';
-  const char* weather = std::getenv("ELIXIR_SKY_TEST_WEATHER");
-  if (weather != nullptr && weather[0] >= '0' && weather[0] <= '2' && weather[1] == '\0') sky.weather = weather[0] - '0';
-  const char* clock_rate = std::getenv("ELIXIR_SKY_TEST_CLOCK");
-  if (clock_rate != nullptr) {
-    const double rate = std::atof(clock_rate);
-    if (rate > 0.0 && rate <= 1000.0) sky.clock_rate = rate;
-  }
-  vulkan::ConfigureSkyShaders(sky);
-  return overlay;
-}
-#endif
-
 int RunElixirRuntime(const std::vector<std::string>& arguments) {
   const CommandLineResult parsed = ParseRuntimeCommandLine(arguments);
   if (!parsed.ok()) {
@@ -791,7 +744,7 @@ int RunElixirRuntime(const std::vector<std::string>& arguments) {
         (extracted ? std::string() : " (not extracted)"));
     if (mods) {
       Log("mods: files in " + NativeUtf8(options.mods_dir) +
-          " replace Roblox's textures, sounds, fonts and sky images of the same path");
+          " replace Roblox's textures, sounds and fonts of the same path");
     }
     const char* configured_assets = std::getenv("MOCKTAIL_ASSET_PATH");
     if (extracted && (configured_assets == nullptr || configured_assets[0] == '\0')) {
@@ -886,10 +839,6 @@ int RunElixirRuntime(const std::vector<std::string>& arguments) {
       vulkan::RefuseWindowSizePassAfterFrames(static_cast<std::uint32_t>(std::strtoul(refuse_after, nullptr, 10)));
     }
   }
-  const auto overlay = ConfigureSky(options, location.app_dir.empty()
-                               ? std::filesystem::path()
-                               : location.app_dir / L"assets" / L"shaders" / L"shaders_vulkan_mobile.pack",
-                               paths.config_file(), !config.config.headless());
 #endif
   if (renders_smaller && RendersSmaller(render_scale.size)) {
     Log("resolution scale: games render at " + std::to_string(static_cast<int>(render_scale.size * 100.0f + 0.5f)) +
@@ -1069,7 +1018,6 @@ int RunElixirRuntime(const std::vector<std::string>& arguments) {
 #if defined(ELIXIR_RUNTIME_HAS_EXPERIENCE)
   std::unique_ptr<DiscordPresence> discord;
   std::unique_ptr<ActivityJournal> activity;
-  std::shared_ptr<ServerRegion> region;
   if (!options.discord_app.empty() && !startup.headless) {
     DiscordPresenceOptions discord_options;
     discord_options.application_id = options.discord_app;
@@ -1090,20 +1038,13 @@ int RunElixirRuntime(const std::vector<std::string>& arguments) {
     window_options.height = config.config.window().height;
     window_options.title = PathFromUtf8(config.config.window().title).wstring();
     if (options.instance) window_options.title += L" (" + std::to_wstring(*options.instance) + L")";
+    if (!location.app_dir.empty()) {
+      window_options.icon_folder = location.app_dir / L"assets/ExtraContent/textures/ui/LuaApp";
+    }
     window_options.state_path = paths.state_root() / L"window_state.json";
     window_options.offscreen = mr::ProcessEnvironment().GetOr("ELIXIR_WINDOW_OFFSCREEN", "") == "1";
     std::string window_error;
     if (!game.Open(window_options, &window_error)) return shutdown(Fail(kExitGuestRuntime, window_error));
-#if defined(ELIXIR_RUNTIME_HAS_VULKAN)
-    std::function<std::wstring()> read_region;
-#if defined(ELIXIR_RUNTIME_HAS_EXPERIENCE)
-    if (OverlayRegionEnabled(paths.config_file())) {
-      region = std::make_shared<ServerRegion>();
-      read_region = [region] { return region->Current(); };
-    }
-#endif
-    game.EnableOverlay(overlay, paths.config_file(), std::move(read_region));
-#endif
 #if defined(ELIXIR_RUNTIME_HAS_AUDIO_JNI)
     game.SetMicrophonePicker(std::move(microphone_picker));
 #endif
@@ -1157,21 +1098,17 @@ int RunElixirRuntime(const std::vector<std::string>& arguments) {
     experience_options.keyboard_enabled = input.keyboard_enabled;
     experience_options.microphone_enabled = config.config.microphone_enabled();
     if (discord != nullptr) experience_options.presence = discord->observer();
-    if (!options.activity_dir.empty() || region) {
+    if (!options.activity_dir.empty()) {
       ActivityJournalOptions journal_options;
-      journal_options.server_region = region;
-      if (!options.activity_dir.empty()) journal_options.folder = Absolute(options.activity_dir);
+      journal_options.folder = Absolute(options.activity_dir);
       journal_options.next = experience_options.presence;
       journal_options.user = [signed_in_user] { return signed_in_user->load(); };
       activity = std::make_unique<ActivityJournal>(std::move(journal_options));
       experience_options.presence = activity->observer();
-      if (!options.activity_dir.empty()) Log("activity: the games you play are noted for the launcher's Activity page");
+      Log("activity: the games you play are noted for the launcher's Activity page");
     }
     experience_options.in_game_changed = [account_use](bool in_game) {
       account_use->SetInGame(in_game);
-#if defined(ELIXIR_RUNTIME_HAS_VULKAN)
-      vulkan::SetSkyInGame(in_game);
-#endif
     };
     std::string experience_unavailable;
     experience = ExperienceSession::Create(handle, java_vm, experience_options, &experience_unavailable);
@@ -1179,9 +1116,6 @@ int RunElixirRuntime(const std::vector<std::string>& arguments) {
       Log("experience launch unavailable: " + experience_unavailable);
       if (RefuseLinkJoins() > 0) EmitEvent(3, "join", "rejected");
     }
-#if defined(ELIXIR_RUNTIME_HAS_VULKAN)
-    if (experience != nullptr) vulkan::SetSkyInGame(false);
-#endif
     game.AttachExperience(experience.get());
 #endif
   }

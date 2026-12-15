@@ -7,6 +7,7 @@
 namespace elixir {
 
 inline constexpr wchar_t kAppUserModelId[] = L"ElixirProject.Elixir";
+inline constexpr wchar_t kGameAppUserModelId[] = L"ElixirProject.Roblox";
 
 }
 

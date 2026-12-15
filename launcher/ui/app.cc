@@ -28,9 +28,7 @@
 #include "core/shared_settings.h"
 #include "core/util.h"
 #include "core/i18n.h"
-#include "graphics/sky_names.h"
 #include "ui/theme.h"
-#include "window/game_overlay_settings.h"
 
 #ifndef ELIXIR_VERSION
 #define ELIXIR_VERSION "0.0.0"
@@ -164,7 +162,6 @@ App::App(AppOptions options)
   if (!EnsureLauncherDirectories(paths_, &error)) save_error_ = SettingsSaveError(error);
   load_result_ = store_.Load();
   config_ = load_result_.config;
-  MergeSavedOverlay();
   load_notice_ = load_result_.outcome == LoadOutcome::kRecoveredFromBackup ||
                  load_result_.outcome == LoadOutcome::kResetToDefaults || !load_result_.saved;
   RefreshControlAccent();
@@ -1238,26 +1235,6 @@ void App::ChooseLanguage(int option) {
   Invalidate();
 }
 
-void App::ChooseReflect(int option) {
-  const bool everything = option == 1;
-  if (config_.mods.reflect_everything == everything) return;
-  config_.mods.reflect_everything = everything;
-  sky_pending_ = runtime_.running;
-  SaveConfig();
-  Invalidate();
-}
-
-void App::ChooseSky(int option) {
-  const auto& choices = SkyChoices();
-  const std::string wanted =
-      option >= 1 && option <= static_cast<int>(choices.size()) ? std::string(choices[option - 1].id) : std::string();
-  if (config_.mods.sky == wanted) return;
-  config_.mods.sky = wanted;
-  sky_pending_ = runtime_.running;
-  SaveConfig();
-  Invalidate();
-}
-
 void App::MoveFocus(bool forward) {
   std::vector<std::size_t> stops;
   for (std::size_t i = 0; i < records_.size(); ++i) {
@@ -2175,29 +2152,6 @@ void App::OnRuntimeEvent(const RuntimeEvent& event) {
   }
 }
 
-bool App::MergeSavedOverlay() {
-  GameOverlayState values;
-  if (!ReadSavedOverlay(paths_.config_file, &values)) return true;
-  auto next = config_;
-  auto& mods = next.mods;
-  mods.sky = values.enabled && IsKnownSkyName(values.sky) ? values.sky : std::string();
-  mods.sky_light = values.enabled && values.sky_light;
-  mods.reflect_everything = values.enabled && values.reflect_everything;
-  for (std::size_t i = 0; i < mods.shaders.size(); ++i) {
-    mods.shaders[i].on = values.enabled && values.checked[i] && values.strength[i] > 0;
-    mods.shaders[i].strength = std::clamp(values.strength[i], 1, kShaderStrengthMax);
-  }
-  std::wstring error;
-  if (!store_.Save(next, &error)) {
-    save_error_ = SettingsSaveError(error);
-    return false;
-  }
-  config_.mods = std::move(mods);
-  save_error_.clear();
-  AcknowledgeOverlay(paths_.config_file);
-  return true;
-}
-
 void App::NoteRuntimeEnding(const RuntimeEnding& ending, const FILETIME& started, bool append_to_log, bool report) {
   const std::wstring sessions = JoinPath(paths_.logs_dir, L"sessions");
   if (append_to_log) AppendRuntimeEndingToSessionLog(sessions, started, ending);
@@ -2241,12 +2195,10 @@ void App::OnRuntimeExited(DWORD exit_code) {
   const std::size_t crash_reports_before = crash_.entries.size();
   runtime_.running = false;
   runtime_.stopping = false;
-  MergeSavedOverlay();
   SyncLauncherVisibility();
   runtime_.connected = false;
   runtime_.in_game = false;
   runtime_.exited = true;
-  sky_pending_ = false;
   windows_pending_ = false;
   runtime_.exit_code = exit_code;
   DropPendingJoin();

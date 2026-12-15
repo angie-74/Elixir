@@ -33,22 +33,7 @@ if(NOT TARGET nlohmann_json::nlohmann_json)
   FetchContent_MakeAvailable(nlohmann_json)
 endif()
 
-add_library(elixir_overlay_settings STATIC src/window/game_overlay_settings.cc)
-elixir_target(elixir_overlay_settings)
-target_include_directories(elixir_overlay_settings PUBLIC "${CMAKE_SOURCE_DIR}/src")
-target_link_libraries(elixir_overlay_settings PRIVATE nlohmann_json::nlohmann_json)
-if(TARGET elixir_launcher_ui)
-  target_link_libraries(elixir_launcher_ui PUBLIC elixir_overlay_settings)
-endif()
-
 add_library(elixir_window STATIC
-  src/window/game_overlay.cc
-  src/window/game_overlay_ping.cc
-  src/window/hud_widget_painter.cc
-  src/window/metrics_hud.cc
-  src/window/overlay_crosshair_editor.cc
-  src/window/overlay_surface.cc
-  src/window/crosshair_hud.cc
   src/window/window_pointer_capture_owner.cc
   src/window/window_text_input_owner.cc
   src/window/window_resize_readiness_gate.cc
@@ -70,8 +55,7 @@ target_include_directories(elixir_window PUBLIC
   "${CMAKE_SOURCE_DIR}/src/window/sdl3_compat")
 target_link_libraries(elixir_window
   PUBLIC elixir_fflags nlohmann_json::nlohmann_json
-  PRIVATE user32 gdi32 imm32 dwmapi d2d1 dwrite d3d11 dxgi dcomp ole32 windowscodecs comdlg32 iphlpapi elixir_overlay_settings)
-include("${CMAKE_CURRENT_LIST_DIR}/ElixirSkyThumbnails.cmake")
+  PRIVATE user32 gdi32 imm32 dwmapi)
 
 add_library(elixir_input_runtime STATIC
   src/runtime/roblox_input_router.cc
@@ -146,7 +130,6 @@ if(TARGET elixir_runtime_core)
       src/runtime/roblox_platform_web_symbols.cc
       src/elixir_runtime/experience_session.cc
       src/elixir_runtime/activity_journal.cc
-      src/elixir_runtime/server_region.cc
       src/elixir_runtime/frame_times.cc
       src/elixir_runtime/discord_presence.cc)
     target_link_libraries(elixir_runtime_core PUBLIC elixir_roblox_experience elixir_discord_rpc)
@@ -172,10 +155,6 @@ if(BUILD_TESTING)
   target_link_libraries(elixir_window_mocktail_test PRIVATE elixir_input_runtime)
 
   elixir_gtest(elixir_window_input_test
-    tests/windows/window/game_overlay_test.cc
-    tests/windows/window/game_overlay_ping_test.cc
-    tests/windows/window/metrics_hud_test.cc
-    tests/windows/window/crosshair_hud_test.cc
     tests/windows/window/keyboard_mapping_test.cc
     tests/windows/window/gamepad_mapping_test.cc
     tests/windows/window/game_window_test.cc

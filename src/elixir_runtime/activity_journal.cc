@@ -12,7 +12,6 @@
 #include <utility>
 
 #include "elixir_runtime/host_log.h"
-#include "elixir_runtime/server_region.h"
 
 namespace elixir::runtime {
 
@@ -132,16 +131,12 @@ class ActivityJournal::Impl {
       if (session_.job.empty() && (session_.place == place || session_.place == 0)) {
         session_.place = place;
         session_.job = job;
-        if (session_.public_join) options_.server_region->Joined(place, job);
         if (options_.folder.empty()) return;
         Write("{\"v\":1,\"e\":\"server\",\"s\":\"" + session_.id + "\",\"t\":" + std::to_string(Now()) +
               ",\"place\":" + std::to_string(place) + ",\"job\":\"" + job + "\"}");
         return;
       }
-      if (session_.job == job) {
-        if (session_.public_join && session_.place == place) options_.server_region->Joined(place, job);
-        return;
-      }
+      if (session_.job == job) return;
       EndLocked();
       asked_ = Server{};
       seen_ = Server{place, job, {}, true};
@@ -156,13 +151,11 @@ class ActivityJournal::Impl {
     std::string job;
     std::string kind;
     bool set = false;
-    bool region_eligible = false;
   };
   struct Session {
     std::string id;
     std::int64_t place = 0;
     std::string job;
-    bool public_join = false;
   };
 
   void OnPhase(mr::RobloxExperiencePresencePhase phase, const mr::RobloxExperienceLaunchRequest* request) {
@@ -179,14 +172,6 @@ class ActivityJournal::Impl {
                     : request->user_id != 0                                         ? "unknown"
                                                                                     : "public";
       asked_.set = true;
-      asked_.region_eligible = options_.server_region && asked_.kind == "public" && asked_.place > 0 &&
-                               request->user_id == 0 && request->reserved_server_access_code.empty() &&
-                               request->access_code.empty() && request->link_code.empty() &&
-                               (request->game_instance_id.empty() || !asked_.job.empty());
-      if (options_.server_region && !asked_.region_eligible) {
-        session_.public_join = false;
-        options_.server_region->Clear();
-      }
     }
     switch (phase) {
       case mr::RobloxExperiencePresencePhase::kBrowsing:
@@ -195,8 +180,6 @@ class ActivityJournal::Impl {
         seen_ = Server{};
         break;
       case mr::RobloxExperiencePresencePhase::kJoining:
-        session_.public_join = false;
-        if (options_.server_region) options_.server_region->Clear();
         break;
       case mr::RobloxExperiencePresencePhase::kPlaying:
         if (!open_) StartLocked();
@@ -208,9 +191,6 @@ class ActivityJournal::Impl {
     session_ = Session{};
     session_.place = seen_.set ? seen_.place : asked_.place;
     session_.job = seen_.set ? seen_.job : asked_.job;
-    session_.public_join = asked_.region_eligible && session_.place == asked_.place &&
-                           (asked_.job.empty() || asked_.job == session_.job);
-    if (session_.public_join && seen_.set) options_.server_region->Joined(session_.place, session_.job);
     seen_ = Server{};
     open_ = true;
     if (options_.folder.empty()) return;
@@ -226,7 +206,6 @@ class ActivityJournal::Impl {
 
   void EndLocked() {
     open_ = false;
-    if (options_.server_region) options_.server_region->Clear();
     if (!options_.folder.empty()) {
       Write("{\"v\":1,\"e\":\"end\",\"s\":\"" + session_.id + "\",\"t\":" + std::to_string(Now()) + "}");
     }

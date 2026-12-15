@@ -178,9 +178,9 @@ Fishstrap and Bloxstrap (design reference)
   the UserGameSettings property names its settings editor edits
   (FramerateCap, SavedQualityLevel, MouseSensitivity,
   PreferredTransparency, ReducedMotion, PreferredTextSize), the
-  BloxstrapRPC message format and its limits, and the RoValra geolocation
-  endpoint. The Mods, Shortcuts and About pages follow theirs as well: the
-  Mods folder and the custom font preset are Bloxstrap's design (the page's
+  BloxstrapRPC message format and its limits. The Mods, Shortcuts and
+  About pages follow their design as well. The Mods folder and the
+  custom font preset are Bloxstrap's design (the page's
   Help button opens https://bloxstraplabs.com/wiki/features/modding/), and
   Elixir serves the files while Roblox runs instead of copying them into the
   installation. The window shown while Roblox starts has the layout of
@@ -211,8 +211,8 @@ Fishstrap and Bloxstrap (design reference)
 Bloxstrap: the same MIT terms, Copyright (c) 2022 pizzaboxer
 (references/fishstrap/LICENSE.Bloxstrap).
 
-rbxcache (file layouts and sky shader frames)
----------------------------------------------
+rbxcache (file layouts)
+-----------------------
 
 - Source: https://github.com/PirxcyFinal/rbxcache (studied at version 1.2.0)
 - License: MIT (notice below)
@@ -222,17 +222,9 @@ rbxcache (file layouts and sky shader frames)
   Roblox's download cache (launcher/core/asset_put_back.cc); it uses two
   facts taken from rbxcache: the columns of the cache's index and the RBXH
   wrapper of an entry. No Rust code was copied.
-- The moving skies of the Mods page are Elixir's own code
-  (src/graphics/vulkan/sky/real_functions.hlsl, real_effect.hlsl and
-  src/graphics/vulkan/sky_maps.cc). The frames they are compiled into
-  (classic_pixel.hlsl, adv_pixel.hlsl, classic_vertex.hlsl and
-  adv_vertex.hlsl in the same folder) follow rbxcache's frames. Elixir
-  0.1.17 to 0.1.20 also carried four of rbxcache's sky effects (Cherry
-  blossom, Lanterns, Synthwave, Blood moon); none of that code is part of
-  Elixir since 0.1.21. The compiled skies are in
-  src/graphics/vulkan/generated/sky_shaders_data.inc, which is part of
-  Elixir.exe. The layout of Roblox's shader pack
-  (src/graphics/vulkan/shader_pack.cc) is the one rbxcache describes.
+- Earlier versions also used rbxcache's descriptions of the shader pack
+  format and sky shader layouts. The current build no longer bundles
+  replacement skies.
 
     MIT License
 

@@ -269,7 +269,7 @@ int HostError(LauncherPipe& launcher, int code, const std::string& message) {
 
 int ElixirRuntimeHostMain(int argc, wchar_t** argv) {
   SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32 | LOAD_LIBRARY_SEARCH_APPLICATION_DIR);
-  SetCurrentProcessExplicitAppUserModelID(elixir::kAppUserModelId);
+  SetCurrentProcessExplicitAppUserModelID(elixir::kGameAppUserModelId);
 
   std::wstring pipe_name;
   unsigned long after_pid = 0;

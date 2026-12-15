@@ -120,7 +120,6 @@ fn allowed_link(raw: &str) -> Option<Url> {
         return None;
     }
     let valid = match url.host_str()? {
-        "rovalra.com" => raw == "https://rovalra.com/",
         "github.com" => {
             url.path().trim_end_matches('/') == "/angie-74/Elixir" && url.query().is_none()
         }

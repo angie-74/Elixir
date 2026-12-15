@@ -1,7 +1,6 @@
 // Copyright 2026 Elixir Project Authors
 // Licensed under the Apache License, Version 2.0
 #include "graphics/vulkan/window_size_pass.h"
-#include "graphics/vulkan/overlay_blur_internal.h"
 
 #include <algorithm>
 #include <atomic>
@@ -15,6 +14,7 @@
 #include <vector>
 
 #include "graphics/vulkan/generated/vk_sysv_thunks.h"
+#include "graphics/vulkan/present_scaling.h"
 
 namespace elixir::vulkan {
 
@@ -584,9 +584,103 @@ ELIXIR_SYSV VkResult elixir_vk_intercept_vkGetSwapchainImagesKHR(VkDevice device
 
 ELIXIR_SYSV void elixir_vk_intercept_vkDestroySwapchainKHR(VkDevice device, VkSwapchainKHR swapchain,
                                                            const VkAllocationCallbacks*) {
-  vk::ForgetBlurSwapchain(device, swapchain);
   if (vk::WindowSizePassActive()) vk::ForgetWindowSizeSwapchain(swapchain);
   ELIXIR_VK_HOST(vkDestroySwapchainKHR)(device, swapchain, nullptr);
+}
+
+ELIXIR_SYSV VkResult elixir_vk_intercept_vkCreateGraphicsPipelines(VkDevice device, VkPipelineCache pipelineCache,
+                                                                   uint32_t createInfoCount,
+                                                                   const VkGraphicsPipelineCreateInfo* pCreateInfos,
+                                                                   const VkAllocationCallbacks*,
+                                                                   VkPipeline* pPipelines) {
+  const VkResult result = ELIXIR_VK_HOST(vkCreateGraphicsPipelines)(device, pipelineCache, createInfoCount,
+                                                                     pCreateInfos, nullptr, pPipelines);
+  if (result == VK_SUCCESS && vk::PresentStretchWanted()) {
+    vk::NoteWindowSizePipelines(createInfoCount, pCreateInfos, pPipelines);
+  }
+  return result;
+}
+
+ELIXIR_SYSV void elixir_vk_intercept_vkDestroyPipeline(VkDevice device, VkPipeline pipeline,
+                                                       const VkAllocationCallbacks*) {
+  vk::ForgetWindowSizePipeline(pipeline);
+  ELIXIR_VK_HOST(vkDestroyPipeline)(device, pipeline, nullptr);
+}
+
+ELIXIR_SYSV void elixir_vk_intercept_vkCmdBindPipeline(VkCommandBuffer commandBuffer,
+                                                       VkPipelineBindPoint pipelineBindPoint, VkPipeline pipeline) {
+  if (pipelineBindPoint == VK_PIPELINE_BIND_POINT_GRAPHICS) vk::NoteWindowSizeBind(commandBuffer, pipeline);
+  ELIXIR_VK_HOST(vkCmdBindPipeline)(commandBuffer, pipelineBindPoint, pipeline);
+}
+
+ELIXIR_SYSV void elixir_vk_intercept_vkDestroyImageView(VkDevice device, VkImageView imageView,
+                                                        const VkAllocationCallbacks*) {
+  vk::ForgetWindowSizeView(imageView);
+  ELIXIR_VK_HOST(vkDestroyImageView)(device, imageView, nullptr);
+}
+
+ELIXIR_SYSV VkResult elixir_vk_intercept_vkCreateFramebuffer(VkDevice device, const VkFramebufferCreateInfo* pCreateInfo,
+                                                             const VkAllocationCallbacks*,
+                                                             VkFramebuffer* pFramebuffer) {
+  VkResult result = VK_SUCCESS;
+  if (pCreateInfo == nullptr || !vk::CreateWindowSizeFrame(device, *pCreateInfo, pFramebuffer, &result)) {
+    result = ELIXIR_VK_HOST(vkCreateFramebuffer)(device, pCreateInfo, nullptr, pFramebuffer);
+  }
+  return result;
+}
+
+ELIXIR_SYSV void elixir_vk_intercept_vkDestroyFramebuffer(VkDevice device, VkFramebuffer framebuffer,
+                                                          const VkAllocationCallbacks*) {
+  vk::ForgetWindowSizeFrame(framebuffer);
+  ELIXIR_VK_HOST(vkDestroyFramebuffer)(device, framebuffer, nullptr);
+}
+
+ELIXIR_SYSV void elixir_vk_intercept_vkCmdBeginRenderPass(VkCommandBuffer commandBuffer,
+                                                          const VkRenderPassBeginInfo* pRenderPassBegin,
+                                                          VkSubpassContents contents) {
+  VkRenderPassBeginInfo larger;
+  if (pRenderPassBegin != nullptr && vk::BeginWindowSizePass(commandBuffer, *pRenderPassBegin, &larger)) {
+    ELIXIR_VK_HOST(vkCmdBeginRenderPass)(commandBuffer, &larger, contents);
+    vk::WindowSizePassBegun(commandBuffer);
+    return;
+  }
+  ELIXIR_VK_HOST(vkCmdBeginRenderPass)(commandBuffer, pRenderPassBegin, contents);
+}
+
+ELIXIR_SYSV void elixir_vk_intercept_vkCmdBeginRenderPass2(VkCommandBuffer commandBuffer,
+                                                           const VkRenderPassBeginInfo* pRenderPassBegin,
+                                                           const VkSubpassBeginInfo* pSubpassBeginInfo) {
+  VkRenderPassBeginInfo larger;
+  if (pRenderPassBegin != nullptr && vk::BeginWindowSizePass(commandBuffer, *pRenderPassBegin, &larger)) {
+    ELIXIR_VK_HOST(vkCmdBeginRenderPass2)(commandBuffer, &larger, pSubpassBeginInfo);
+    vk::WindowSizePassBegun(commandBuffer);
+    return;
+  }
+  ELIXIR_VK_HOST(vkCmdBeginRenderPass2)(commandBuffer, pRenderPassBegin, pSubpassBeginInfo);
+}
+
+ELIXIR_SYSV void elixir_vk_intercept_vkCmdBeginRenderPass2KHR(VkCommandBuffer commandBuffer,
+                                                              const VkRenderPassBeginInfo* pRenderPassBegin,
+                                                              const VkSubpassBeginInfo* pSubpassBeginInfo) {
+  VkRenderPassBeginInfo larger;
+  if (pRenderPassBegin != nullptr && vk::BeginWindowSizePass(commandBuffer, *pRenderPassBegin, &larger)) {
+    ELIXIR_VK_HOST(vkCmdBeginRenderPass2KHR)(commandBuffer, &larger, pSubpassBeginInfo);
+    vk::WindowSizePassBegun(commandBuffer);
+    return;
+  }
+  ELIXIR_VK_HOST(vkCmdBeginRenderPass2KHR)(commandBuffer, pRenderPassBegin, pSubpassBeginInfo);
+}
+
+ELIXIR_SYSV void elixir_vk_intercept_vkCmdBeginRendering(VkCommandBuffer commandBuffer,
+                                                         const VkRenderingInfo* pRenderingInfo) {
+  if (pRenderingInfo != nullptr) vk::NoteWindowSizeRendering(*pRenderingInfo);
+  ELIXIR_VK_HOST(vkCmdBeginRendering)(commandBuffer, pRenderingInfo);
+}
+
+ELIXIR_SYSV void elixir_vk_intercept_vkCmdBeginRenderingKHR(VkCommandBuffer commandBuffer,
+                                                            const VkRenderingInfo* pRenderingInfo) {
+  if (pRenderingInfo != nullptr) vk::NoteWindowSizeRendering(*pRenderingInfo);
+  ELIXIR_VK_HOST(vkCmdBeginRenderingKHR)(commandBuffer, pRenderingInfo);
 }
 
 ELIXIR_SYSV void elixir_vk_intercept_vkCmdSetViewport(VkCommandBuffer commandBuffer, uint32_t firstViewport,

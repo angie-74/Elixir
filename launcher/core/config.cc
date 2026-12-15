@@ -8,7 +8,6 @@
 
 #include "core/i18n.h"
 #include "core/util.h"
-#include "graphics/sky_names.h"
 
 namespace elixir::launcher {
 
@@ -174,19 +173,9 @@ Json ConfigToJson(const LauncherConfig& config) {
   integrations.Set("discord_join_button", config.integrations.discord_join_button);
   integrations.Set("discord_allow_game_presence", config.integrations.discord_allow_game_presence);
   integrations.Set("server_location", config.integrations.server_location);
-  integrations.Set("overlay_region", config.integrations.overlay_region);
   integrations.Set("activity_history", config.integrations.activity_history);
   Json& mods = root.Set("mods", Json::MakeObject());
   mods.Set("enabled", config.mods.enabled);
-  mods.Set("sky", IsKnownSkyName(config.mods.sky) ? config.mods.sky : std::string());
-  mods.Set("sky_light", config.mods.sky_light);
-  mods.Set("reflect", config.mods.reflect_everything ? "everything" : "ground");
-  Json& shaders = mods.Set("shaders", Json::MakeObject());
-  for (std::size_t i = 0; i < kShaderCount; ++i) {
-    Json& shader = shaders.Set(kShaderNames[i], Json::MakeObject());
-    shader.Set("on", config.mods.shaders[i].on);
-    shader.Set("strength", std::clamp(config.mods.shaders[i].strength, 1, kShaderStrengthMax));
-  }
   Json& windows = root.Set("windows", Json::MakeObject());
   windows.Set("background_fps_on", config.windows.background_fps_on);
   windows.Set("background_fps", BackgroundFpsOrDefault(config.windows.background_fps));
@@ -315,36 +304,10 @@ LauncherConfig ConfigFromJson(const Json& json, std::vector<std::string>* warnin
     reader.Bool(integrations, "integrations", "discord_join_button", &out.discord_join_button);
     reader.Bool(integrations, "integrations", "discord_allow_game_presence", &out.discord_allow_game_presence);
     reader.Bool(integrations, "integrations", "server_location", &out.server_location);
-    reader.Bool(integrations, "integrations", "overlay_region", &out.overlay_region);
     reader.Bool(integrations, "integrations", "activity_history", &out.activity_history);
   }
   if (const Json* mods = reader.Section("mods")) {
     reader.Bool(mods, "mods", "enabled", &config.mods.enabled);
-    const std::string sky = mods->GetString("sky");
-    if (IsKnownSkyName(sky)) {
-      config.mods.sky = sky;
-    } else if (!sky.empty()) {
-      reader.Warn("mods.sky is not a sky Elixir has; using Roblox's own");
-    }
-    reader.Bool(mods, "mods", "sky_light", &config.mods.sky_light);
-    const std::string reflect = mods->GetString("reflect");
-    config.mods.reflect_everything = reflect == "everything";
-    if (!reflect.empty() && reflect != "ground" && reflect != "everything") {
-      reader.Warn("mods.reflect is not ground or everything; using ground");
-    }
-    const Json* shaders = mods->Find("shaders");
-    for (std::size_t i = 0; shaders != nullptr && shaders->is_object() && i < kShaderCount; ++i) {
-      const Json* shader = shaders->Find(kShaderNames[i]);
-      if (shader == nullptr || !shader->is_object()) continue;
-      config.mods.shaders[i].on = shader->GetBool("on", false);
-      const std::int64_t strength = shader->GetInt("strength", kShaderStrengthDefault);
-      if (strength < 1 || strength > kShaderStrengthMax) {
-        reader.Warn("mods.shaders." + std::string(kShaderNames[i]) + ".strength is not from 1 to 100; using 50");
-        config.mods.shaders[i].strength = kShaderStrengthDefault;
-      } else {
-        config.mods.shaders[i].strength = static_cast<int>(strength);
-      }
-    }
   }
 
   if (const Json* windows = reader.Section("windows")) {

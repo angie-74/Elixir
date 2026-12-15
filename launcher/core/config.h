@@ -4,14 +4,12 @@
 #define ELIXIR_LAUNCHER_CORE_CONFIG_H_
 
 #include <algorithm>
-#include <array>
 #include <cstdint>
 #include <string>
 #include <vector>
 
 #include "core/json.h"
 #include "elixir_runtime/window_limits.h"
-#include "graphics/shader_names.h"
 
 namespace elixir::launcher {
 
@@ -66,30 +64,12 @@ struct IntegrationSettings {
   bool discord_join_button = false;
   bool discord_allow_game_presence = true;
   bool server_location = false;
-  bool overlay_region = false;
   bool activity_history = true;
-};
-
-struct ShaderSetting {
-  bool on = false;
-  int strength = kShaderStrengthDefault;
 };
 
 struct ModSettings {
   bool enabled = true;
-  std::string sky;
-  bool sky_light = false;
-  std::array<ShaderSetting, kShaderCount> shaders{};
-  bool reflect_everything = false;
 };
-
-inline ShaderStrengths ShaderStrengthsOf(const ModSettings& mods) {
-  ShaderStrengths strengths{};
-  for (std::size_t i = 0; i < kShaderCount; ++i) {
-    strengths[i] = mods.shaders[i].on ? std::clamp(mods.shaders[i].strength, 1, kShaderStrengthMax) : 0;
-  }
-  return strengths;
-}
 
 struct WindowSettings {
   bool background_fps_on = false;

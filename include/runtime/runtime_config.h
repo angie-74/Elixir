@@ -28,11 +28,7 @@ enum class GraphicsBackend {
 struct WindowConfig {
   int width = 1280;
   int height = 720;
-#if defined(_WIN32)
-  std::string title = "Elixir";
-#else
   std::string title = "Roblox";
-#endif
   bool high_dpi = false;
   bool high_dpi_valid = true;
 };

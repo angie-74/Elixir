@@ -11,7 +11,6 @@
 #include "core/json.h"
 #include "core/util.h"
 #include "core/i18n.h"
-#include "graphics/sky_names.h"
 #include "runtime/mod_paths.h"
 
 namespace elixir::launcher {
@@ -199,44 +198,6 @@ bool RemoveCustomFont(const std::wstring& mods_directory, std::wstring* error) {
   RemoveDirectoryW(FontsDirectory(mods_directory).c_str());
   RemoveDirectoryW(JoinPath(mods_directory, L"content").c_str());
   return ok;
-}
-
-const std::array<SkyChoice, 8>& SkyChoices() {
-  static constexpr std::array<SkyChoice, 8> kChoices = {{
-      {"clear", ELIXIR_TR(L"Clear sky")},
-      {"clouds", ELIXIR_TR(L"Clouds")},
-      {"sunset", ELIXIR_TR(L"Sunset")},
-      {"dusk", ELIXIR_TR(L"Dusk")},
-      {"rain", ELIXIR_TR(L"Rain")},
-      {"storm", ELIXIR_TR(L"Storm")},
-      {"snow", ELIXIR_TR(L"Snow")},
-      {"aurora", ELIXIR_TR(L"Aurora")},
-  }};
-  static_assert(kChoices.size() == kSkyNames.size());
-  return kChoices;
-}
-
-const std::array<ShaderChoice, kShaderCount>& ShaderChoices() {
-  static constexpr std::array<ShaderChoice, kShaderCount> kChoices = {{
-      {"sharpen", ELIXIR_TR(L"Sharpen"), ELIXIR_TR(L"Makes edges and details crisper.")},
-      {"vibrance", ELIXIR_TR(L"Vibrance"), ELIXIR_TR(L"Makes dull colors richer.")},
-      {"contrast", ELIXIR_TR(L"Contrast"), ELIXIR_TR(L"Makes darks darker and lights lighter.")},
-      {"warmth", ELIXIR_TR(L"Warmth"), ELIXIR_TR(L"Gives the picture a warmer tone.")},
-      {"vignette", ELIXIR_TR(L"Vignette"), ELIXIR_TR(L"Darkens the corners of the picture.")},
-      {"bloom", ELIXIR_TR(L"Bloom"), ELIXIR_TR(L"Makes bright things glow.")},
-      {"motionblur", ELIXIR_TR(L"Motion blur"), ELIXIR_TR(L"Blurs things that move.")},
-      {"ambientocclusion", ELIXIR_TR(L"Ambient occlusion"), ELIXIR_TR(L"Darkens corners and creases.")},
-      {"reflections", ELIXIR_TR(L"Reflections"), ELIXIR_TR(L"Mirrors the scene on the surfaces you choose.")},
-      {"globalillumination", ELIXIR_TR(L"Global illumination"), ELIXIR_TR(L"Lets bright surfaces light what is near.")},
-      {"tonemapping", ELIXIR_TR(L"HDR tone mapping"), ELIXIR_TR(L"Deepens contrast and softens bright areas.")},
-      {"godrays", ELIXIR_TR(L"God rays"), ELIXIR_TR(L"Draws shafts of light from the sun.")},
-      {"contactshadows", ELIXIR_TR(L"Contact shadows"), ELIXIR_TR(L"Adds small shadows where things touch.")},
-      {"depthoffield", ELIXIR_TR(L"Depth of field"), ELIXIR_TR(L"Blurs what is far behind the center.")},
-      {"lensflare", ELIXIR_TR(L"Lens flare"), ELIXIR_TR(L"Adds glints from bright lights.")},
-      {"fog", ELIXIR_TR(L"Volumetric fog"), ELIXIR_TR(L"Adds drifting fog in the distance.")},
-  }};
-  static_assert(kChoices.size() == kShaderNames.size());
-  return kChoices;
 }
 
 }

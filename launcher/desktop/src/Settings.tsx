@@ -4,9 +4,9 @@ import { createPortal } from 'react-dom'
 import {
   ArrowClockwise, CaretDown, Check, DownloadSimple, FileArrowUp, Flag, FolderOpen,
   Gauge, Info, MagnifyingGlass, Monitor, PencilSimple, PlugsConnected, Plus, SlidersHorizontal,
-  Sparkle, SpeakerHigh, Trash, WarningCircle, Wrench, X,
+  SpeakerHigh, Trash, WarningCircle, Wrench, X,
 } from '@phosphor-icons/react'
-import { host, openLink, chooseJson, confirmAction, saveLayout, type Layout } from './bridge'
+import { host, chooseJson, confirmAction, saveLayout, type Layout } from './bridge'
 import Installation from './Installation'
 import './settings.css'
 
@@ -28,7 +28,6 @@ type SettingsProps = {
 export const pages = [
   ['Graphics', 'Graphics', SlidersHorizontal],
   ['Display', 'Display', Monitor],
-  ['Effects', 'Effects', Sparkle],
   ['Mods', 'Mods', Wrench],
   ['Performance', 'Performance', Gauge],
   ['Flags', 'Fast Flags', Flag],
@@ -38,10 +37,6 @@ export const pages = [
   ['About', 'About', Info],
 ] as const
 
-const effects = ['Sharpen', 'Vibrance', 'Contrast', 'Warmth', 'Vignette', 'Bloom', 'Motion blur',
-  'Ambient occlusion', 'Reflections', 'Global illumination', 'Tone mapping', 'God rays', 'Contact shadows',
-  'Depth of field', 'Lens flare', 'Fog']
-const skies = ['Default', 'Clear', 'Clouds', 'Sunset', 'Dusk', 'Rain', 'Storm', 'Snow', 'Aurora']
 const describe = (error: unknown) => error instanceof Error ? error.message : String(error)
 const valueAt = (config: Data, path: string) => path.split('.').reduce<any>((obj, key) => obj?.[key], config)
 const choices = (labels: string[]) => labels.map((name, i) => ({ id: String(i), name }))
@@ -568,42 +563,6 @@ let pendingSave: (() => Promise<void>) | undefined
 export function hasUnsavedSettings() { return !!pendingSave }
 export async function saveSettings() { await pendingSave?.() }
 
-function OverlayShortcut({binding,update,disabled}:{binding:number;update:(value:number)=>void;disabled:boolean}) {
-  const [listening,listen] = useState(false)
-  const [invalid,flag] = useState(false)
-  const key = binding & 255
-  const modifiers = binding >> 8
-  const text = [modifiers & 2 ? 'Ctrl' : '',modifiers & 4 ? 'Shift' : '',modifiers & 1 ? 'Alt' : '',
-    key >= 112 ? 'F' + (key - 111) : String.fromCharCode(key)].filter(Boolean).join(' + ')
-  function capture(event:ReactKeyEvent<HTMLButtonElement>) {
-    if (!listening) return
-    event.stopPropagation()
-    event.preventDefault()
-    if (event.key === 'Escape') {listen(false);flag(false);return}
-    if (event.repeat || ['Control','Shift','Alt','Meta'].includes(event.key)) return
-    const bits = (event.ctrlKey ? 2 : 0) | (event.altKey ? 1 : 0) | (event.shiftKey ? 4 : 0)
-    const input = event.code.match(/^F([1-9]|1[0-9]|2[0-4])$/)
-    const letter = event.code.match(/^(?:Key([A-Z])|Digit([0-9]))$/)
-    if (event.metaKey || (!input && !(bits && letter)) || (event.altKey && event.code === 'F4')) {
-      flag(true)
-      return
-    }
-    update((bits << 8) | (input ? Number(input[1])+111 : (letter![1] || letter![2]).charCodeAt(0)))
-    flag(false)
-    listen(false)
-  }
-  return <Row label="In-game overlay" hint={disabled ? 'Change the shortcut in the overlay while Roblox is open.' :
-    invalid ? 'Choose F1–F24 or a letter or digit with Ctrl, Shift or Alt.' :
-    'Change skies, effects and your crosshair while playing.'}>
-    <button type="button" className="cfg-button" aria-label="Overlay shortcut" disabled={disabled}
-      aria-pressed={listening} onClick={()=>{flag(false);listen(!listening)}} onKeyDown={capture}
-      onBlur={()=>{listen(false);flag(false)}}>
-      {listening ? 'Press a shortcut…' : text}
-    </button>
-    {binding !== 113 && <button type="button" className="cfg-button" disabled={disabled} onClick={()=>update(113)}>Reset to F2</button>}
-  </Row>
-}
-
 export default function Settings({ state, section, onSection, notify, refresh, layout, onLayout }: SettingsProps) {
   const [edits, setEdits] = useState<Edits>({})
   const [globalEdits, setGlobalEdits] = useState<Edits>({})
@@ -617,8 +576,7 @@ export default function Settings({ state, section, onSection, notify, refresh, l
   const content = useRef<HTMLDivElement>(null)
   const current = pages.find(([name]) => name === section) ?? pages[0]
   const page = current[0]
-  const overlay = useDetails(page === 'Effects' ? 'overlay-read' : '')
-  const config: Data = { ...state.config, layout, overlayKey:overlay.data?.binding ?? 113 }
+  const config: Data = { ...state.config, layout }
   const global = useDetails(page === 'Graphics' || page === 'Display' ? 'global-read' : '')
   const globalInfo = global.data ?? {}
   const dirty = flagsDirty(flags) || Object.keys(edits).length > 0 || Object.keys(globalEdits).length > 0
@@ -694,8 +652,7 @@ export default function Settings({ state, section, onSection, notify, refresh, l
       })
     }
     if (Object.keys(edits).length) {
-      const { layout: changes, overlayKey, ...patch } = patchFor(edits)
-      if (overlayKey !== undefined) overlay.setData(await host('overlay-key', {binding:overlayKey}))
+      const { layout: changes, ...patch } = patchFor(edits)
       if (Object.keys(patch).length) await host('save', { patch })
       if (changes) {
         const next = { ...layout, ...changes }
@@ -848,36 +805,8 @@ export default function Settings({ state, section, onSection, notify, refresh, l
         </Section>
         {preferences()}
       </>
-      case 'Effects': return <>
-        <Section title="Game bar">
-          <OverlayShortcut binding={Number(read('overlayKey'))} update={value=>change('overlayKey',value)} disabled={!!state.running}/>
-        </Section>
-        <Section title="Sky and weather">
-          <Row label="Sky"><Select label="Sky" value={String(read('mods.sky') || '')}
-            options={skies.map((name, i) => ({ name, id: i ? name.toLowerCase() : '' }))} onChange={id => change('mods.sky', id)} /></Row>
-          {toggle('Light from the sky', 'mods.sky_light', 'Match the scene lighting to the selected sky.')}
-        </Section>
-        <Section title="Visual effects">
-          {effects.map(label => {
-            const path = 'mods.shaders.' + label.replaceAll(' ', '').toLowerCase()
-            const on = !!read(path + '.on')
-            return <div key={path}>
-              <Row label={label}>
-                <Range label={label + ' strength'} min={1} max={100} value={Number(read(path + '.strength') ?? 50)}
-                  onChange={value => change(path + '.strength', value)} disabled={!on} />
-                <Toggle label={label} checked={on} onChange={value => change(path + '.on', value)} />
-              </Row>
-              {label === 'Reflections' && <Row label="Reflective surfaces">
-                <Select label="Reflective surfaces" value={String(read('mods.reflect') || 'ground')}
-                  options={[{ id: 'ground', name: 'Ground' }, { id: 'everything', name: 'All surfaces' }]}
-                  onChange={value => change('mods.reflect', value)} />
-              </Row>}
-            </div>
-          })}
-        </Section>
-      </>
       case 'Mods': return <Section title="Local files">
-        {toggle('Enable local mods', 'mods.enabled', 'Load custom assets from your Mods folder. Sky and effect settings work independently.')}
+        {toggle('Enable local mods', 'mods.enabled', 'Load custom assets from your Mods folder.')}
         <Row label="Mods folder" hint="Add or remove replacement files here.">
           <button className="cfg-button" onClick={() => void modAction('mods')}><FolderOpen size={16} /> Open folder</button>
         </Row>
@@ -903,10 +832,6 @@ export default function Settings({ state, section, onSection, notify, refresh, l
         </Section>
         <Section title="Activity">
           {toggle('Activity history', 'integrations.activity_history', 'Keep a local record of recent games.')}
-          <Row label="Show estimated server region" hint="Sends public place and server IDs to RoValra for the in-game overlay. Applies on the next launch.">
-            <button className="cfg-button" onClick={()=>openLink('https://rovalra.com/')}>Powered by RoValra</button>
-            <Toggle label="Show estimated server region" checked={!!read('integrations.overlay_region')} onChange={v=>change('integrations.overlay_region',v)}/>
-          </Row>
         </Section>
         <Shortcuts notify={notify} />
       </>

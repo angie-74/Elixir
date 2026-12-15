@@ -13,7 +13,6 @@
 #include <string_view>
 
 #include "elixir_runtime/text.h"
-#include "graphics/shader_names.h"
 
 #ifndef ELIXIR_VERSION
 #define ELIXIR_VERSION "unknown"
@@ -238,26 +237,6 @@ const std::vector<OptionSpec>& Options() {
          return {};
        }},
       {"--mods-dir", true, [](LaunchOptions* o, const std::string& v) { return PathOption(&o->mods_dir, v); }},
-      {"--sky", true,
-       [](LaunchOptions* o, const std::string& v) -> std::string {
-         const bool plain = !v.empty() && v.size() <= 24 && std::all_of(v.begin(), v.end(), [](unsigned char c) {
-           return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9');
-         });
-         if (!plain) return "expected the name of a sky, got " + Quoted(v);
-         o->sky = v;
-         return {};
-       }},
-      {"--shaders", true,
-       [](LaunchOptions* o, const std::string& v) -> std::string {
-         if (v.size() > 512 || !ParseShaderSpec(v, nullptr)) {
-           return "expected shaders as name=1..100 with commas between, got " + Quoted(v);
-         }
-         o->shaders = v;
-         return {};
-       }},
-      {"--sky-light", true, [](LaunchOptions* o, const std::string& v) { return OnOff(&o->sky_light, v); }},
-      {"--reflect", true,
-       [](LaunchOptions* o, const std::string& v) { return Choice(&o->reflect, v, {"ground", "everything"}); }},
       {"--accounts-dir", true,
        [](LaunchOptions* o, const std::string& v) { return PathOption(&o->accounts_dir, v); }},
       {"--activity-dir", true,
@@ -453,7 +432,7 @@ std::string RuntimeUsage() {
            "Locations (default: %LOCALAPPDATA%\\Elixir, or .\\data next to the exe in portable mode):\n"
            "  --data-dir <dir>  --config <config.json>  --crash-dir <dir>  --fflags <fflags.json>\n"
            "  --user-fflags on|off        off: start Roblox with none of the Fast Flags file's flags\n"
-           "  --instance <2-8>            one of several Roblox windows (its own --data-dir; title \"Elixir (n)\")\n"
+           "  --instance <2-8>            one of several Roblox windows (its own --data-dir; title \"Roblox (n)\")\n"
            "  --accounts-dir <dir>        saved accounts shared by every Roblox window (default: auth\\accounts)\n"
            "  --activity-dir <dir>        where the games you play are noted for the launcher (default: not noted)\n"
            "  --guest-runtime <dir>       Android-side runtime libraries (default: guest-runtime next to the exe)\n"
@@ -462,10 +441,6 @@ std::string RuntimeUsage() {
            "  --renderer vulkan  --present-mode fifo|mailbox|immediate  --frame-rate-cap <fps>\n"
            "  --resolution-scale <0.25-1.00>  --stretch <0.00-0.50>  --controller on|off\n"
            "  --gpu auto|<vendor:device>  the graphics card Roblox is offered first (default: the dedicated one)\n"
-           "  --sky <name>                one of Elixir's moving skies in place of each game's own\n"
-           "  --shaders <name=1-100,...>  sharpen, bloom, ambientocclusion, reflections, fog and the rest\n"
-           "  --sky-light on|off          dim and tint the game's light toward the chosen sky (default off)\n"
-           "  --reflect ground|everything what the reflections shader mirrors the scene on (default ground)\n"
            "  (no frame-rate cap or window mode: Roblox's own settings decide both)\n"
            "  --background-fps <5-60>     frames a second while another program is in front (default: no limit)\n"
            "  --background-mute on|off    no sound while another program is in front (default off)\n"
@@ -516,10 +491,6 @@ std::vector<std::string> FormatRuntimeArguments(const LaunchOptions& options) {
   if (!options.crash_dir.empty()) add("--crash-dir", NativeUtf8(options.crash_dir));
   if (!options.fflags_file.empty()) add("--fflags", NativeUtf8(options.fflags_file));
   if (!options.mods_dir.empty()) add("--mods-dir", NativeUtf8(options.mods_dir));
-  if (!options.sky.empty()) add("--sky", options.sky);
-  if (!options.shaders.empty()) add("--shaders", options.shaders);
-  if (options.sky_light) add("--sky-light", on_off(*options.sky_light));
-  if (!options.reflect.empty()) add("--reflect", options.reflect);
   if (!options.accounts_dir.empty()) add("--accounts-dir", NativeUtf8(options.accounts_dir));
   if (!options.activity_dir.empty()) add("--activity-dir", NativeUtf8(options.activity_dir));
   if (options.wait_spin_us) add("--wait-spin", std::to_string(*options.wait_spin_us));

@@ -106,7 +106,6 @@ void App::SyncLauncherVisibility() {
 }
 
 void App::BringToFront() {
-  MergeSavedOverlay();
   runtime_.launcher_requested = runtime_.running;
   hidden_for_game_ = false;
   if (options_.home) {

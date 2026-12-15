@@ -10,7 +10,7 @@ test('wheel scrolls Home and each panel in steps without a scrollbar',async t =>
   const page = await launch(t,{width:840,height:560,state:{activity},stories})
   for (const [name,selector] of [['Home','.home'],['Library','.panel-body'],['News','.panel-body'],['Settings','.cfg-body']]) {
     if (name !== 'Home') await page.getByRole('navigation',{name:'Main'}).getByText(name,{exact:true}).click()
-    if (name === 'Settings') await page.getByRole('button',{name:'Effects',exact:true}).click()
+    if (name === 'Settings') await page.getByRole('button',{name:'Display',exact:true}).click()
     const body = page.locator(selector)
     await body.waitFor()
     const result = await body.evaluate(async node => {

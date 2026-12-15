@@ -3,14 +3,12 @@
 #ifndef ELIXIR_LAUNCHER_CORE_MODS_H_
 #define ELIXIR_LAUNCHER_CORE_MODS_H_
 
-#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <string>
 #include <vector>
 
 #include "core/paths.h"
-#include "graphics/shader_names.h"
 
 namespace elixir::launcher {
 
@@ -44,21 +42,6 @@ struct CustomFontResult {
 CustomFontResult ApplyCustomFont(const std::wstring& mods_directory, const std::wstring& client_assets_directory,
                                  const std::wstring& font_file);
 bool RemoveCustomFont(const std::wstring& mods_directory, std::wstring* error);
-
-struct SkyChoice {
-  const char* id;
-  const wchar_t* title;
-};
-
-const std::array<SkyChoice, 8>& SkyChoices();
-
-struct ShaderChoice {
-  const char* id;
-  const wchar_t* title;
-  const wchar_t* description;
-};
-
-const std::array<ShaderChoice, kShaderCount>& ShaderChoices();
 
 }
 

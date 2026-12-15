@@ -21,10 +21,8 @@
 #include "graphics/vulkan/etc2_emulation.h"
 #include "graphics/vulkan/extension_policy.h"
 #include "graphics/vulkan/generated/vk_sysv_thunks.h"
-#include "graphics/vulkan/overlay_blur_internal.h"
 #include "graphics/vulkan/present_policy.h"
 #include "graphics/vulkan/present_scaling.h"
-#include "graphics/vulkan/sky_shaders.h"
 #include "platform/windows/guest_tls.h"
 
 namespace elixir::vulkan {
@@ -231,16 +229,6 @@ void RememberSurfaceWindow(VkSurfaceKHR surface, const void* anative_window) {
 void ForgetSurfaceWindow(VkSurfaceKHR surface) {
   std::lock_guard<std::mutex> lock(WindowMutex());
   SurfaceWindows().erase(reinterpret_cast<std::uint64_t>(surface));
-}
-
-bool IsGameSurface(VkSurfaceKHR surface) {
-  std::lock_guard<std::mutex> lock(WindowMutex());
-  const auto owner = SurfaceWindows().find(reinterpret_cast<std::uint64_t>(surface));
-  if (owner == SurfaceWindows().end()) return false;
-  const auto window = Windows().find(owner->second);
-  DWORD process = 0;
-  return window != Windows().end() && window->second.hwnd &&
-         GetWindowThreadProcessId(window->second.hwnd, &process) && process == GetCurrentProcessId();
 }
 
 RenderScale SurfaceRenderScale(VkSurfaceKHR surface, bool* rounds_down = nullptr) {
@@ -1248,7 +1236,6 @@ ELIXIR_SYSV VkResult elixir_vk_intercept_vkCreateDevice(VkPhysicalDevice physica
     device_proc_addr = reinterpret_cast<PFN_vkGetDeviceProcAddr>(state.trampolines[gen::kCmd_vkGetDeviceProcAddr]);
   }
   vk::Etc2Emulation().RegisterDevice(*pDevice, physicalDevice, etc2_emulated, memory_properties, device_proc_addr);
-  vk::RememberSkyDevice(*pDevice, physicalDevice, memory_properties);
 
   State& state = GetState();
   std::lock_guard<std::mutex> lock(state.mutex);
@@ -1266,7 +1253,6 @@ ELIXIR_SYSV VkResult elixir_vk_intercept_vkCreateDevice(VkPhysicalDevice physica
 ELIXIR_SYSV void elixir_vk_intercept_vkDestroyDevice(VkDevice device,
                                                      const VkAllocationCallbacks* ) {
   if (device == VK_NULL_HANDLE) return;
-  vk::ForgetBlurDevice(device);
   State& state = GetState();
   PFN_vkDestroyDevice destroy = nullptr;
   std::unique_ptr<vk::DeviceRecord> record;
@@ -1281,7 +1267,6 @@ ELIXIR_SYSV void elixir_vk_intercept_vkDestroyDevice(VkDevice device,
     vk::RespecializeLocked(state);
   }
   vk::Etc2Emulation().DestroyDevice(device);
-  vk::ForgetSkyDevice(device);
   if (destroy != nullptr) destroy(device, nullptr);
 }
 
@@ -1455,8 +1440,6 @@ ELIXIR_SYSV VkResult elixir_vk_intercept_vkCreateSwapchainKHR(VkDevice device,
       host_info = *pCreateInfo;
     }
   }
-  const bool blur = physical_device && vk::IsGameSurface(host_info.surface) &&
-                    vk::EnableOverlayBlur(physical_device, &host_info);
   VkSwapchainPresentScalingCreateInfoKHR scaling{};
   VkExtent2D window_extent{};
   bool stretched = false;
@@ -1524,9 +1507,6 @@ ELIXIR_SYSV VkResult elixir_vk_intercept_vkCreateSwapchainKHR(VkDevice device,
       created = create(device, &host_info, nullptr, pSwapchain);
     }
   }
-  if (created == VK_SUCCESS && blur && pSwapchain) {
-    vk::RememberBlurSwapchain(device, physical_device, *pSwapchain, host_info);
-  }
   if (created == VK_SUCCESS && enlarged && pSwapchain != nullptr) {
     vk::RememberWindowSizeSwapchain(*pSwapchain, host_info.surface, vk::WindowSizeScale{guest_extent, window_extent});
   }
@@ -1576,8 +1556,7 @@ ELIXIR_SYSV VkResult elixir_vk_intercept_vkQueuePresentKHR(VkQueue queue,
   VkResult result = VK_SUCCESS;
   {
     const vk::CallTimer timer(vk::kTimedPresent);
-    const unsigned phase = vk::g_overlay_blur.load(std::memory_order_relaxed);
-    result = phase ? vk::PresentOverlayBlur(present, queue, pPresentInfo, phase) : present(queue, pPresentInfo);
+    result = present(queue, pPresentInfo);
   }
   if (vk::WindowSizePassActive() && pPresentInfo != nullptr && pPresentInfo->pSwapchains != nullptr) {
     for (uint32_t i = 0; i < pPresentInfo->swapchainCount; ++i) vk::NoteWindowSizePresent(pPresentInfo->pSwapchains[i]);
@@ -1733,21 +1712,11 @@ ELIXIR_SYSV VkResult elixir_vk_intercept_vkCreateImage(VkDevice device, const Vk
     vk::PrepareEmulatedImageInfo(*pCreateInfo, &info);
     return etc2->CreateImage(device, &info.create_info, nullptr, pImage);
   }
-  VkImageCreateInfo wider;
-  const VkImageCreateInfo* used = pCreateInfo;
-  if (pCreateInfo != nullptr && vk::WidenSkyTarget(device, *pCreateInfo, &wider)) used = &wider;
-  VkResult result = ELIXIR_VK_HOST(vkCreateImage)(device, used, nullptr, pImage);
-  if (result != VK_SUCCESS && used != pCreateInfo) {
-    used = pCreateInfo;
-    result = ELIXIR_VK_HOST(vkCreateImage)(device, pCreateInfo, nullptr, pImage);
-  }
-  if (result == VK_SUCCESS && used != nullptr && pImage != nullptr) vk::RememberSkyTarget(*pImage, *used);
-  return result;
+  return ELIXIR_VK_HOST(vkCreateImage)(device, pCreateInfo, nullptr, pImage);
 }
 
 ELIXIR_SYSV void elixir_vk_intercept_vkDestroyImage(VkDevice device, VkImage image,
                                                     const VkAllocationCallbacks* ) {
-  vk::ForgetSkyTarget(image);
   vk::VulkanEtc2Emulation* etc2 = vk::ActiveEtc2();
   if (etc2 != nullptr && etc2->Emulates(device)) {
     etc2->DestroyImage(device, image, nullptr);
@@ -1766,7 +1735,6 @@ ELIXIR_SYSV VkResult elixir_vk_intercept_vkCreateImageView(VkDevice device, cons
   }
   const VkResult result = ELIXIR_VK_HOST(vkCreateImageView)(device, pCreateInfo, nullptr, pView);
   if (result == VK_SUCCESS && pCreateInfo != nullptr && pView != nullptr) {
-    vk::RememberSkyView(*pView, *pCreateInfo);
     vk::RememberWindowSizeView(*pView, *pCreateInfo);
   }
   return result;
@@ -1775,73 +1743,46 @@ ELIXIR_SYSV VkResult elixir_vk_intercept_vkCreateImageView(VkDevice device, cons
 ELIXIR_SYSV VkResult elixir_vk_intercept_vkBindBufferMemory(VkDevice device, VkBuffer buffer, VkDeviceMemory memory,
                                                             VkDeviceSize memoryOffset) {
   vk::VulkanEtc2Emulation* etc2 = vk::ActiveEtc2();
-  const VkResult result = etc2 != nullptr && etc2->Emulates(device)
-                              ? etc2->BindBufferMemory(device, buffer, memory, memoryOffset)
-                              : ELIXIR_VK_HOST(vkBindBufferMemory)(device, buffer, memory, memoryOffset);
-  if (result == VK_SUCCESS) vk::RememberSkyBuffer(buffer, memory, memoryOffset);
-  return result;
+  return etc2 != nullptr && etc2->Emulates(device) ? etc2->BindBufferMemory(device, buffer, memory, memoryOffset)
+                                                   : ELIXIR_VK_HOST(vkBindBufferMemory)(device, buffer, memory, memoryOffset);
 }
 
 ELIXIR_SYSV VkResult elixir_vk_intercept_vkBindBufferMemory2(VkDevice device, uint32_t bindInfoCount,
                                                              const VkBindBufferMemoryInfo* pBindInfos) {
   vk::VulkanEtc2Emulation* etc2 = vk::ActiveEtc2();
-  const VkResult result = etc2 != nullptr && etc2->Emulates(device)
-                              ? etc2->BindBufferMemory2(device, bindInfoCount, pBindInfos)
-                              : ELIXIR_VK_HOST(vkBindBufferMemory2)(device, bindInfoCount, pBindInfos);
-  for (uint32_t i = 0; result == VK_SUCCESS && pBindInfos != nullptr && i < bindInfoCount; ++i) {
-    vk::RememberSkyBuffer(pBindInfos[i].buffer, pBindInfos[i].memory, pBindInfos[i].memoryOffset);
-  }
-  return result;
+  return etc2 != nullptr && etc2->Emulates(device) ? etc2->BindBufferMemory2(device, bindInfoCount, pBindInfos)
+                                                   : ELIXIR_VK_HOST(vkBindBufferMemory2)(device, bindInfoCount, pBindInfos);
 }
 
 ELIXIR_SYSV VkResult elixir_vk_intercept_vkBindBufferMemory2KHR(VkDevice device, uint32_t bindInfoCount,
                                                                 const VkBindBufferMemoryInfo* pBindInfos) {
   vk::VulkanEtc2Emulation* etc2 = vk::ActiveEtc2();
-  const VkResult result = etc2 != nullptr && etc2->Emulates(device)
-                              ? etc2->BindBufferMemory2(device, bindInfoCount, pBindInfos)
-                              : ELIXIR_VK_HOST(vkBindBufferMemory2KHR)(device, bindInfoCount, pBindInfos);
-  for (uint32_t i = 0; result == VK_SUCCESS && pBindInfos != nullptr && i < bindInfoCount; ++i) {
-    vk::RememberSkyBuffer(pBindInfos[i].buffer, pBindInfos[i].memory, pBindInfos[i].memoryOffset);
-  }
-  return result;
+  return etc2 != nullptr && etc2->Emulates(device) ? etc2->BindBufferMemory2(device, bindInfoCount, pBindInfos)
+                                                   : ELIXIR_VK_HOST(vkBindBufferMemory2KHR)(device, bindInfoCount, pBindInfos);
 }
 
 ELIXIR_SYSV VkResult elixir_vk_intercept_vkMapMemory(VkDevice device, VkDeviceMemory memory, VkDeviceSize offset,
                                                      VkDeviceSize size, VkMemoryMapFlags flags, void** ppData) {
   vk::VulkanEtc2Emulation* etc2 = vk::ActiveEtc2();
-  const VkResult result = etc2 != nullptr && etc2->Emulates(device)
-                              ? etc2->MapMemory(device, memory, offset, size, flags, ppData)
-                              : ELIXIR_VK_HOST(vkMapMemory)(device, memory, offset, size, flags, ppData);
-  if (result == VK_SUCCESS && ppData != nullptr) vk::RememberSkyMemory(memory, offset, size, *ppData);
-  return result;
+  return etc2 != nullptr && etc2->Emulates(device) ? etc2->MapMemory(device, memory, offset, size, flags, ppData)
+                                                   : ELIXIR_VK_HOST(vkMapMemory)(device, memory, offset, size, flags, ppData);
 }
 
 ELIXIR_SYSV VkResult elixir_vk_intercept_vkMapMemory2(VkDevice device, const VkMemoryMapInfo* pMemoryMapInfo,
                                                       void** ppData) {
   vk::VulkanEtc2Emulation* etc2 = vk::ActiveEtc2();
-  const VkResult result = etc2 != nullptr && etc2->Emulates(device)
-                              ? etc2->MapMemory2(device, pMemoryMapInfo, ppData)
-                              : ELIXIR_VK_HOST(vkMapMemory2)(device, pMemoryMapInfo, ppData);
-  if (result == VK_SUCCESS && ppData != nullptr && pMemoryMapInfo != nullptr) {
-    vk::RememberSkyMemory(pMemoryMapInfo->memory, pMemoryMapInfo->offset, pMemoryMapInfo->size, *ppData);
-  }
-  return result;
+  return etc2 != nullptr && etc2->Emulates(device) ? etc2->MapMemory2(device, pMemoryMapInfo, ppData)
+                                                   : ELIXIR_VK_HOST(vkMapMemory2)(device, pMemoryMapInfo, ppData);
 }
 
 ELIXIR_SYSV VkResult elixir_vk_intercept_vkMapMemory2KHR(VkDevice device, const VkMemoryMapInfo* pMemoryMapInfo,
                                                          void** ppData) {
   vk::VulkanEtc2Emulation* etc2 = vk::ActiveEtc2();
-  const VkResult result = etc2 != nullptr && etc2->Emulates(device)
-                              ? etc2->MapMemory2(device, pMemoryMapInfo, ppData)
-                              : ELIXIR_VK_HOST(vkMapMemory2KHR)(device, pMemoryMapInfo, ppData);
-  if (result == VK_SUCCESS && ppData != nullptr && pMemoryMapInfo != nullptr) {
-    vk::RememberSkyMemory(pMemoryMapInfo->memory, pMemoryMapInfo->offset, pMemoryMapInfo->size, *ppData);
-  }
-  return result;
+  return etc2 != nullptr && etc2->Emulates(device) ? etc2->MapMemory2(device, pMemoryMapInfo, ppData)
+                                                   : ELIXIR_VK_HOST(vkMapMemory2KHR)(device, pMemoryMapInfo, ppData);
 }
 
 ELIXIR_SYSV void elixir_vk_intercept_vkUnmapMemory(VkDevice device, VkDeviceMemory memory) {
-  vk::ForgetSkyMemory(memory);
   vk::VulkanEtc2Emulation* etc2 = vk::ActiveEtc2();
   if (etc2 != nullptr && etc2->Emulates(device)) {
     etc2->UnmapMemory(device, memory);
@@ -1851,7 +1792,6 @@ ELIXIR_SYSV void elixir_vk_intercept_vkUnmapMemory(VkDevice device, VkDeviceMemo
 }
 
 ELIXIR_SYSV VkResult elixir_vk_intercept_vkUnmapMemory2(VkDevice device, const VkMemoryUnmapInfo* pMemoryUnmapInfo) {
-  if (pMemoryUnmapInfo != nullptr) vk::ForgetSkyMemory(pMemoryUnmapInfo->memory);
   vk::VulkanEtc2Emulation* etc2 = vk::ActiveEtc2();
   if (etc2 != nullptr && etc2->Emulates(device)) return etc2->UnmapMemory2(device, pMemoryUnmapInfo);
   return ELIXIR_VK_HOST(vkUnmapMemory2)(device, pMemoryUnmapInfo);
@@ -1859,7 +1799,6 @@ ELIXIR_SYSV VkResult elixir_vk_intercept_vkUnmapMemory2(VkDevice device, const V
 
 ELIXIR_SYSV VkResult elixir_vk_intercept_vkUnmapMemory2KHR(VkDevice device,
                                                            const VkMemoryUnmapInfo* pMemoryUnmapInfo) {
-  if (pMemoryUnmapInfo != nullptr) vk::ForgetSkyMemory(pMemoryUnmapInfo->memory);
   vk::VulkanEtc2Emulation* etc2 = vk::ActiveEtc2();
   if (etc2 != nullptr && etc2->Emulates(device)) return etc2->UnmapMemory2(device, pMemoryUnmapInfo);
   return ELIXIR_VK_HOST(vkUnmapMemory2KHR)(device, pMemoryUnmapInfo);
@@ -1867,7 +1806,6 @@ ELIXIR_SYSV VkResult elixir_vk_intercept_vkUnmapMemory2KHR(VkDevice device,
 
 ELIXIR_SYSV void elixir_vk_intercept_vkFreeMemory(VkDevice device, VkDeviceMemory memory,
                                                   const VkAllocationCallbacks* ) {
-  vk::ForgetSkyMemory(memory);
   vk::VulkanEtc2Emulation* etc2 = vk::ActiveEtc2();
   if (etc2 != nullptr && etc2->Emulates(device)) {
     etc2->FreeMemory(device, memory, nullptr);
@@ -1878,7 +1816,6 @@ ELIXIR_SYSV void elixir_vk_intercept_vkFreeMemory(VkDevice device, VkDeviceMemor
 
 ELIXIR_SYSV void elixir_vk_intercept_vkDestroyBuffer(VkDevice device, VkBuffer buffer,
                                                      const VkAllocationCallbacks* ) {
-  vk::ForgetSkyBuffer(buffer);
   vk::VulkanEtc2Emulation* etc2 = vk::ActiveEtc2();
   if (etc2 != nullptr && etc2->Emulates(device)) {
     etc2->DestroyBuffer(device, buffer, nullptr);
@@ -2000,9 +1937,6 @@ ELIXIR_SYSV VkResult elixir_vk_intercept_vkAllocateCommandBuffers(VkDevice devic
     etc2->AllocateCommandBuffers(device, pAllocateInfo->commandPool, pAllocateInfo->commandBufferCount,
                                 pCommandBuffers);
   }
-  if (result == VK_SUCCESS && pAllocateInfo != nullptr) {
-    vk::RememberSkyCommandLevel(pAllocateInfo->level, pAllocateInfo->commandBufferCount, pCommandBuffers);
-  }
   return result;
 }
 
@@ -2012,7 +1946,6 @@ ELIXIR_SYSV void elixir_vk_intercept_vkFreeCommandBuffers(VkDevice device, VkCom
   vk::VulkanEtc2Emulation* etc2 = vk::ActiveEtc2();
   if (etc2 != nullptr) etc2->FreeCommandBuffers(commandBufferCount, pCommandBuffers);
   for (uint32_t i = 0; pCommandBuffers != nullptr && i < commandBufferCount; ++i) {
-    vk::ForgetSkyCommands(pCommandBuffers[i]);
     vk::ForgetWindowSizeCommands(pCommandBuffers[i]);
   }
   ELIXIR_VK_HOST(vkFreeCommandBuffers)(device, commandPool, commandBufferCount, pCommandBuffers);
@@ -2036,7 +1969,6 @@ ELIXIR_SYSV VkResult elixir_vk_intercept_vkBeginCommandBuffer(VkCommandBuffer co
                                                               const VkCommandBufferBeginInfo* pBeginInfo) {
   vk::VulkanEtc2Emulation* etc2 = vk::ActiveEtc2();
   if (etc2 != nullptr) etc2->ReleaseCommandBuffer(commandBuffer);
-  vk::ForgetSkyCommands(commandBuffer);
   vk::ForgetWindowSizeCommands(commandBuffer);
   return ELIXIR_VK_HOST(vkBeginCommandBuffer)(commandBuffer, pBeginInfo);
 }
@@ -2045,7 +1977,6 @@ ELIXIR_SYSV VkResult elixir_vk_intercept_vkResetCommandBuffer(VkCommandBuffer co
                                                               VkCommandBufferResetFlags flags) {
   vk::VulkanEtc2Emulation* etc2 = vk::ActiveEtc2();
   if (etc2 != nullptr) etc2->ReleaseCommandBuffer(commandBuffer);
-  vk::ForgetSkyCommands(commandBuffer);
   vk::ForgetWindowSizeCommands(commandBuffer);
   return ELIXIR_VK_HOST(vkResetCommandBuffer)(commandBuffer, flags);
 }
@@ -2054,17 +1985,8 @@ ELIXIR_SYSV VkResult elixir_vk_intercept_vkQueueSubmit(VkQueue queue, uint32_t s
                                                        const VkSubmitInfo* pSubmits, VkFence fence) {
   vk::PrepareEtc2Submit(submitCount, pSubmits);
   const elixir::platform::GuestThreadResume resume;
-  vk::SendSkyMaps(queue);
   const vk::CallTimer timer(vk::kTimedSubmit);
-  const VkResult result = ELIXIR_VK_HOST(vkQueueSubmit)(queue, submitCount, pSubmits, fence);
-  if (result == VK_SUCCESS && vk::SkySubmitsWatched()) {
-    for (uint32_t i = 0; pSubmits != nullptr && i < submitCount; ++i) {
-      for (uint32_t c = 0; pSubmits[i].pCommandBuffers != nullptr && c < pSubmits[i].commandBufferCount; ++c) {
-        vk::NoteSkySubmitted(pSubmits[i].pCommandBuffers[c]);
-      }
-    }
-  }
-  return result;
+  return ELIXIR_VK_HOST(vkQueueSubmit)(queue, submitCount, pSubmits, fence);
 }
 
 ELIXIR_SYSV VkResult elixir_vk_intercept_vkWaitForFences(VkDevice device, uint32_t fenceCount, const VkFence* pFences,
@@ -2090,34 +2012,16 @@ ELIXIR_SYSV VkResult elixir_vk_intercept_vkQueueSubmit2(VkQueue queue, uint32_t 
                                                         const VkSubmitInfo2* pSubmits, VkFence fence) {
   vk::PrepareEtc2Submit(submitCount, pSubmits);
   const elixir::platform::GuestThreadResume resume;
-  vk::SendSkyMaps(queue);
   const vk::CallTimer timer(vk::kTimedSubmit);
-  const VkResult result = ELIXIR_VK_HOST(vkQueueSubmit2)(queue, submitCount, pSubmits, fence);
-  if (result == VK_SUCCESS && vk::SkySubmitsWatched()) {
-    for (uint32_t i = 0; pSubmits != nullptr && i < submitCount; ++i) {
-      for (uint32_t c = 0; pSubmits[i].pCommandBufferInfos != nullptr && c < pSubmits[i].commandBufferInfoCount; ++c) {
-        vk::NoteSkySubmitted(pSubmits[i].pCommandBufferInfos[c].commandBuffer);
-      }
-    }
-  }
-  return result;
+  return ELIXIR_VK_HOST(vkQueueSubmit2)(queue, submitCount, pSubmits, fence);
 }
 
 ELIXIR_SYSV VkResult elixir_vk_intercept_vkQueueSubmit2KHR(VkQueue queue, uint32_t submitCount,
                                                            const VkSubmitInfo2* pSubmits, VkFence fence) {
   vk::PrepareEtc2Submit(submitCount, pSubmits);
   const elixir::platform::GuestThreadResume resume;
-  vk::SendSkyMaps(queue);
   const vk::CallTimer timer(vk::kTimedSubmit);
-  const VkResult result = ELIXIR_VK_HOST(vkQueueSubmit2KHR)(queue, submitCount, pSubmits, fence);
-  if (result == VK_SUCCESS && vk::SkySubmitsWatched()) {
-    for (uint32_t i = 0; pSubmits != nullptr && i < submitCount; ++i) {
-      for (uint32_t c = 0; pSubmits[i].pCommandBufferInfos != nullptr && c < pSubmits[i].commandBufferInfoCount; ++c) {
-        vk::NoteSkySubmitted(pSubmits[i].pCommandBufferInfos[c].commandBuffer);
-      }
-    }
-  }
-  return result;
+  return ELIXIR_VK_HOST(vkQueueSubmit2KHR)(queue, submitCount, pSubmits, fence);
 }
 
 ELIXIR_SYSV void elixir_vk_intercept_vkGetDeviceImageMemoryRequirements(

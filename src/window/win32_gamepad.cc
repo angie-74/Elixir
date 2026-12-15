@@ -9,6 +9,7 @@
 #include <SDL3/SDL_gamepad.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <mutex>
@@ -46,16 +47,7 @@ std::int16_t TriggerFromFloat(float value) {
 }
 
 std::uint64_t NowNs() {
-  static const std::uint64_t frequency = [] {
-    LARGE_INTEGER value{};
-    QueryPerformanceFrequency(&value);
-    return static_cast<std::uint64_t>(value.QuadPart);
-  }();
-  LARGE_INTEGER counter{};
-  QueryPerformanceCounter(&counter);
-  const auto ticks = static_cast<std::uint64_t>(counter.QuadPart);
-  return (ticks / frequency) * 1'000'000'000ULL +
-         (ticks % frequency) * 1'000'000'000ULL / frequency;
+  return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
 }
 
 HMODULE LoadSystemLibrary(const wchar_t* name) {

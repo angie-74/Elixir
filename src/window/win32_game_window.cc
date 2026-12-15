@@ -11,10 +11,12 @@
 #include <SDL3/SDL_scancode.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
+#include <fstream>
 #include <mutex>
 #include <utility>
 
@@ -290,16 +292,7 @@ std::size_t CurrentGameWindowReferenceCount(const GameWindow* window) {
 }
 
 std::uint64_t GameWindow::MonotonicNs() {
-  static const std::uint64_t frequency = [] {
-    LARGE_INTEGER value{};
-    QueryPerformanceFrequency(&value);
-    return static_cast<std::uint64_t>(value.QuadPart);
-  }();
-  LARGE_INTEGER counter{};
-  QueryPerformanceCounter(&counter);
-  const auto ticks = static_cast<std::uint64_t>(counter.QuadPart);
-  return (ticks / frequency) * 1'000'000'000ULL +
-         (ticks % frequency) * 1'000'000'000ULL / frequency;
+  return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
 }
 
 bool GameWindow::ClipCursorScreen(const RECT* screen_rect) {
@@ -477,12 +470,8 @@ Status GameWindow::Create(const GameWindowOptions& options) {
     window_class.hCursor = LoadCursorW(nullptr, IDC_ARROW);
     window_class.hbrBackground = BackgroundBrush();
     window_class.lpszClassName = kWindowClassName;
-    HICON icon = LoadIconW(instance, MAKEINTRESOURCEW(1));
-    window_class.hIcon = icon != nullptr ? icon : LoadIconW(nullptr, IDI_APPLICATION);
-    HICON small_icon = static_cast<HICON>(LoadImageW(instance, MAKEINTRESOURCEW(1), IMAGE_ICON,
-                                                     GetSystemMetrics(SM_CXSMICON),
-                                                     GetSystemMetrics(SM_CYSMICON), LR_SHARED));
-    window_class.hIconSm = small_icon != nullptr ? small_icon : window_class.hIcon;
+    window_class.hIcon = LoadIconW(nullptr, IDI_APPLICATION);
+    window_class.hIconSm = window_class.hIcon;
     class_atom = RegisterClassExW(&window_class);
   });
   if (class_atom == 0) {
@@ -678,18 +667,6 @@ void GameWindow::Destroy() {
                  "%lu\n",
                  GetCurrentThreadId(), owner_thread_id_);
   }
-  if (overlay_) {
-    overlay_ping_.SetOpen(false);
-    overlay_sampling_ = false;
-    crosshair_hud_.Close();
-    metrics_hud_.Close();
-    overlay_->Close();
-    overlay_.reset();
-    overlay_preview_ = {};
-    overlay_save_ = {};
-    overlay_frames_ = nullptr;
-    overlay_region_ = {};
-  }
   wake_hwnd_.store(nullptr, std::memory_order_release);
   RetireCurrentGameWindow(this);
   PersistWindowState();
@@ -883,31 +860,25 @@ LRESULT GameWindow::HandleMessage(UINT message, WPARAM wparam, LPARAM lparam) {
       return 0;
     }
     case WM_SETFOCUS:
-      metrics_at_ = 0;
       OnFocus(true);
       return 0;
     case WM_KILLFOCUS:
-      metrics_at_ = 0;
       OnFocus(false);
       return 0;
     case WM_SIZE:
       OnSize(wparam);
-      SyncHud();
       return 0;
     case WM_MOVE:
       pointer_backend_->Reassert();
       CaptureWindowState();
-      SyncHud();
       return 0;
     case WM_DPICHANGED:
       OnDpiChanged(wparam, reinterpret_cast<const RECT*>(lparam));
-      SyncHud();
       return 0;
     case WM_DISPLAYCHANGE:
       if (fullscreen_) {
         FitToMonitor();
       }
-      SyncHud();
       return 0;
     case WM_GETMINMAXINFO: {
       auto* info = reinterpret_cast<MINMAXINFO*>(lparam);
@@ -921,7 +892,6 @@ LRESULT GameWindow::HandleMessage(UINT message, WPARAM wparam, LPARAM lparam) {
     }
     case WM_EXITSIZEMOVE:
       CaptureWindowState();
-      SyncHud();
       return 0;
     case WM_SETCURSOR:
       if (LOWORD(lparam) == HTCLIENT) {
@@ -1096,123 +1066,6 @@ mwindow::WindowSurfaceSnapshot GameWindow::SurfaceSnapshot() const {
   return surface_.Snapshot();
 }
 
-void GameWindow::EnableOverlay(GameOverlayState initial, GameOverlay::Callback preview,
-                               GameOverlay::Callback save, std::uint64_t (*frames)(), GameOverlay::Blur blur) {
-  if (!IsOverlayShortcut(initial.hotkey, initial.modifiers)) {
-    initial.hotkey = VK_F2;
-    initial.modifiers = 0;
-  }
-  if (pixel_width_ && pixel_height_ && !options_.offscreen) {
-    const auto layout = LayoutHud(initial.hud, pixel_width_, pixel_height_, dpi_);
-    for (std::size_t i = 0; i < initial.hud.positions.size(); ++i) {
-      auto& pos = initial.hud.positions[i];
-      if (!initial.hud.enabled[i] || pos.x < 0 || pos.y < 0 || pos.dpi) continue;
-      const RECT& box = layout.boxes[i];
-      pos = HudPositionAt(box.left, box.top, pixel_width_, pixel_height_, box, dpi_);
-    }
-  }
-  overlay_state_ = std::move(initial);
-  overlay_preview_ = std::move(preview);
-  overlay_save_ = std::move(save);
-  overlay_frames_ = frames;
-  overlay_at_ = MonotonicNs();
-  overlay_before_ = frames ? frames() : 0;
-  overlay_ = std::make_unique<GameOverlay>(blur);
-}
-
-bool GameWindow::OverlayKey(UINT message, WPARAM key, LPARAM bits) {
-  if (!overlay_ || (message != WM_KEYDOWN && message != WM_SYSKEYDOWN) ||
-      (key != overlay_state_.hotkey && key != 'H') || overlay_->IsOpen()) return false;
-  const auto down = [](int vk) { return (GetKeyState(vk) & 0x8000) != 0; };
-  const UINT mods = (down(VK_SHIFT) ? MOD_SHIFT : 0) | (down(VK_CONTROL) ? MOD_CONTROL : 0) |
-                    (down(VK_MENU) ? MOD_ALT : 0);
-  if (down(VK_LWIN) || down(VK_RWIN)) return false;
-  if (key != overlay_state_.hotkey || mods != overlay_state_.modifiers) {
-    if (!IsHudShortcut(static_cast<UINT>(key), mods) || !overlay_state_.hud.Any()) return false;
-    if ((bits & (1LL << 30)) == 0) {
-      overlay_state_.hud.visible = !overlay_state_.hud.visible;
-      if (!overlay_state_.hud.visible) metrics_hud_.Close();
-      metrics_at_ = 0;
-      if (overlay_save_) overlay_save_(overlay_state_);
-    }
-    return true;
-  }
-  if ((bits & (1LL << 30)) != 0) return true;
-  crosshair_hud_.Close();
-  metrics_hud_.Close();
-  metrics_at_ = 0;
-  const bool held_focus = focused_;
-  if (held_focus) OnFocus(false);
-  const auto apply = [this](const GameOverlayState& next) {
-    const bool edited = next.sky != overlay_state_.sky || next.enabled != overlay_state_.enabled ||
-        next.sky_light != overlay_state_.sky_light || next.checked != overlay_state_.checked ||
-        next.strength != overlay_state_.strength || next.reflect_everything != overlay_state_.reflect_everything;
-    if (!edited && next.hotkey == overlay_state_.hotkey && next.modifiers == overlay_state_.modifiers &&
-        next.crosshair == overlay_state_.crosshair && next.hud == overlay_state_.hud) return;
-    overlay_state_ = next;
-    if (edited && overlay_preview_) overlay_preview_(next);
-    overlay_write_at_ = MonotonicNs() + 300000000;
-  };
-  const bool opened = overlay_->Show(hwnd_, overlay_state_, apply, [this,apply](const GameOverlayState& next) {
-    apply(next);
-    if (overlay_write_at_ && overlay_save_) overlay_save_(next);
-    overlay_write_at_ = 0;
-  });
-  if (!opened && held_focus) OnFocus(true);
-  return opened;
-}
-
-void GameWindow::SyncHud() {
-  if (syncing_hud_ || !overlay_ || overlay_->IsOpen() || options_.offscreen || !hwnd_) return;
-  const auto& hud = overlay_state_.hud;
-  if (!hud.visible || !hud.Any()) return;
-  syncing_hud_ = true;
-  metrics_hud_.Update(hwnd_, hud, overlay_->History(), overlay_sampling_ ? overlay_ping_.Milliseconds() : -1);
-  syncing_hud_ = false;
-}
-
-void GameWindow::TickOverlay() {
-  if (!overlay_) return;
-  const bool open = overlay_->IsOpen();
-  const auto& hud = overlay_state_.hud;
-  const auto now = pump_started_ns_;
-  double rate = -1;
-  if (overlay_frames_ && now - overlay_at_ >= OverlayFrameHistory::interval_ms * 1000000ULL) {
-    const auto frames = overlay_frames_();
-    if (frames > 0 && frames >= overlay_before_ && !IsIconic(hwnd_) && IsWindowVisible(hwnd_)) {
-      rate = static_cast<double>(frames - overlay_before_) * 1.0e9 / static_cast<double>(now - overlay_at_);
-    }
-    overlay_at_ = now;
-    overlay_before_ = frames;
-    if (open && overlay_region_) overlay_->SetRegion(overlay_region_());
-  }
-  const bool pinned_ping = hud.visible && hud.enabled[static_cast<int>(HudMetric::Ping)];
-  const bool refresh_hud = !open && !options_.offscreen && hud.visible && hud.Any() && now >= metrics_at_;
-  if (open || refresh_hud || (overlay_sampling_ && !pinned_ping)) {
-    const bool sample = !options_.offscreen && !IsIconic(hwnd_) &&
-        (open ? IsWindowVisible(overlay_->hwnd())
-              : pinned_ping && IsWindowVisible(hwnd_) && GetForegroundWindow() == hwnd_);
-    if (sample != overlay_sampling_) {
-      overlay_sampling_ = sample;
-      overlay_ping_.SetOpen(sample);
-    }
-  }
-  if (!open) {
-    if (rate >= 0) overlay_->Tick(rate);
-    if (overlay_state_.crosshair.enabled && !options_.offscreen) crosshair_hud_.Update(hwnd_, overlay_state_.crosshair);
-    if (refresh_hud) {
-      metrics_at_ = now + 33000000;
-      SyncHud();
-    }
-    return;
-  }
-  if (overlay_write_at_ && now >= overlay_write_at_) {
-    if (overlay_save_) overlay_save_(overlay_state_);
-    overlay_write_at_ = 0;
-  }
-  overlay_->Tick(rate, overlay_sampling_ ? overlay_ping_.Milliseconds() : -1);
-}
-
 bool GameWindow::Pump() {
   if (hwnd_ == nullptr) {
     return false;
@@ -1247,11 +1100,9 @@ bool GameWindow::Pump() {
       quit_requested_ = true;
       continue;
     }
-    if (message.hwnd == hwnd_ && OverlayKey(message.message, message.wParam, message.lParam)) continue;
     TranslateMessage(&message);
     DispatchMessageW(&message);
   }
-  TickOverlay();
   SampleCapturedCursor();
   HoldPinnedCursor();
   FlushFreeRawMotion();
@@ -1561,10 +1412,7 @@ void GameWindow::OnSize(WPARAM wparam) {
 }
 
 void GameWindow::ApplyIcons() {
-  if (hwnd_ == nullptr) {
-    return;
-  }
-  const HINSTANCE instance = GetModuleHandleW(nullptr);
+  if (!hwnd_ || options_.icon_folder.empty()) return;
   const struct {
     WPARAM which;
     int metric_x;
@@ -1572,19 +1420,32 @@ void GameWindow::ApplyIcons() {
     HICON* slot;
   } sizes[] = {{ICON_BIG, SM_CXICON, SM_CYICON, &icon_big_},
                {ICON_SMALL, SM_CXSMICON, SM_CYSMICON, &icon_small_}};
-  for (const auto& size : sizes) {
-    HICON icon = static_cast<HICON>(LoadImageW(instance, MAKEINTRESOURCEW(1), IMAGE_ICON,
-                                               GetSystemMetricsForDpi(size.metric_x, dpi_),
-                                               GetSystemMetricsForDpi(size.metric_y, dpi_),
-                                               LR_DEFAULTCOLOR));
-    if (icon == nullptr) {
-      continue;
+  for (const auto* name : {L"icons/pc_window_icon_128.png", L"graphic/app_icon_Default.png"}) {
+    std::ifstream input(options_.icon_folder / name, std::ios::binary | std::ios::ate);
+    if (!input || input.tellg() < 33 || input.tellg() > 1024 * 1024) continue;
+    std::vector<BYTE> bytes(static_cast<std::size_t>(input.tellg()));
+    input.seekg(0);
+    constexpr BYTE signature[] = {137, 80, 78, 71, 13, 10, 26, 10};
+    if (!input.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(bytes.size())) ||
+        !std::equal(std::begin(signature), std::end(signature), bytes.begin())) continue;
+    const auto dimension = [&](int i) {
+      return bytes[i] == 0 && bytes[i + 1] == 0 && bytes[i + 2] < 4 && (bytes[i + 2] || bytes[i + 3]);
+    };
+    if (!dimension(16) || !dimension(20)) continue;
+    bool loaded = true;
+    for (const auto& size : sizes) {
+      HICON icon = CreateIconFromResourceEx(bytes.data(), static_cast<DWORD>(bytes.size()), TRUE, 0x00030000,
+                                           GetSystemMetricsForDpi(size.metric_x, dpi_),
+                                           GetSystemMetricsForDpi(size.metric_y, dpi_), LR_DEFAULTCOLOR);
+      if (!icon) {
+        loaded = false;
+        continue;
+      }
+      SendMessageW(hwnd_, WM_SETICON, size.which, reinterpret_cast<LPARAM>(icon));
+      if (*size.slot) DestroyIcon(*size.slot);
+      *size.slot = icon;
     }
-    SendMessageW(hwnd_, WM_SETICON, size.which, reinterpret_cast<LPARAM>(icon));
-    if (*size.slot != nullptr) {
-      DestroyIcon(*size.slot);
-    }
-    *size.slot = icon;
+    if (loaded) break;
   }
 }
 
@@ -1694,7 +1555,6 @@ bool GameWindow::ApplyFullscreen(bool fullscreen) {
     }
   }
   MaybeEmitResized(true);
-  SyncHud();
   PushHostEvent(HostWindowEventType::kFullscreenChanged);
   if (!text_owner_->OnViewportChanged()) {
     std::fprintf(stderr, "  [input] text-input area reapply failed after fullscreen change\n");
@@ -2246,7 +2106,6 @@ void GameWindow::OnMouseWheel(bool horizontal, WPARAM wparam, LPARAM lparam) {
 }
 
 LRESULT GameWindow::OnKey(UINT message, WPARAM wparam, LPARAM lparam) {
-  if (OverlayKey(message, wparam, lparam)) return 0;
   DecodedKeyMessage decoded = DecodeKeyMessage(message, wparam, lparam);
   if (!decoded.valid) {
     return DefWindowProcW(hwnd_, message, wparam, lparam);

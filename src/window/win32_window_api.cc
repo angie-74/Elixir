@@ -25,11 +25,11 @@ std::unique_ptr<GameWindow> g_owned_window;
 
 std::wstring Utf8ToWide(const char* text) {
   if (text == nullptr || *text == '\0') {
-    return L"Elixir";
+    return L"Roblox";
   }
   const int units = MultiByteToWideChar(CP_UTF8, 0, text, -1, nullptr, 0);
   if (units <= 1) {
-    return L"Elixir";
+    return L"Roblox";
   }
   std::wstring wide(static_cast<std::size_t>(units), L'\0');
   MultiByteToWideChar(CP_UTF8, 0, text, -1, wide.data(), units);

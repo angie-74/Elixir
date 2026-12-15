@@ -1,7 +1,6 @@
 #include "ui/app.h"
 #include "core/mods.h"
 #include "core/util.h"
-#include "window/game_overlay_settings.h"
 
 namespace elixir::launcher::ui {
 
@@ -125,20 +124,6 @@ std::string App::HomeAction(std::string_view request) {
   const auto data = Json::Parse(request, &error);
   if (!data || !data->is_object()) return R"({"error":"Invalid launcher request"})";
   const std::string action = data->GetString("action");
-  if (action == "overlay-read" || action == "overlay-key") {
-    if (action == "overlay-key") {
-      if (HasPlayWindows() || switching_) return R"({"error":"Use the in-game overlay to change this shortcut while Roblox is open."})";
-      const auto binding = data->GetInt("binding", -1);
-      if (binding < 0 || binding > 0x7ff ||
-          !SaveOverlayShortcut(paths_.config_file, static_cast<UINT>(binding & 255), static_cast<UINT>(binding >> 8))) {
-        return R"({"error":"Could not save the overlay shortcut."})";
-      }
-    }
-    const auto overlay = LoadOverlaySettings(paths_.config_file, {});
-    Json response = Json::MakeObject();
-    response.Set("binding", static_cast<int>(overlay.hotkey | (overlay.modifiers << 8)));
-    return response.Dump(-1);
-  }
   if (action == "play" || action == "replay" || action == "play-place" ||
       action == "account-picker" || action == "add-account")
     RefreshMotionSetting();
@@ -250,7 +235,6 @@ std::string App::HomeAction(std::string_view request) {
   } else if (action == "save") {
     const Json* patch = data->Find("patch");
     if (patch == nullptr || !patch->is_object()) return R"({"error":"Missing preferences"})";
-    if (!MergeSavedOverlay()) return "{\"error\":" + JsonQuote(WideToUtf8(save_error_)) + "}";
     Json merged = ConfigToJson(config_);
     for (const auto& [key, value] : patch->members()) {
       if (key == "audio" || key == "mods" || key == "graphics" || key == "windows" || key == "integrations" ||

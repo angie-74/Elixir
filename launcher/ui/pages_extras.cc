@@ -99,70 +99,7 @@ float App::BuildMods(Ui& ui, float x, float y, float width) {
       Defer([this] { RemoveCustomFontMod(); });
     }
   }
-  const auto& skies = SkyChoices();
-  int sky_index = 0;
-  for (std::size_t i = 0; i < skies.size(); ++i) {
-    if (config_.mods.sky == skies[i].id) sky_index = static_cast<int>(i) + 1;
-  }
-  D2D1_RECT_F sky_button{};
-  cy = SettingRow(ui, cx, cy, cw, T(L"Sky"), T(L"A moving sky in place of each game’s own."), std::min(200.0f, cw), 32.0f,
-                  &sky_button, false);
-  const bool sky_open = MenuOpen(kSkyControl);
-  if (ui.ComboBox(kSkyControl, sky_button, T(L"Sky"), sky_index == 0 ? T(L"Off") : T(skies[sky_index - 1].title),
-                  sky_open, true)) {
-    Defer([this, sky_open, sky_index, count = static_cast<int>(skies.size()) + 1] {
-      SetMenu(kSkyControl, sky_open ? -1 : sky_index, count);
-    });
-  }
-  cy = SettingRow(ui, cx, cy, cw, T(L"Light from the sky"), T(L"Dims and tints each game’s light to suit the sky."),
-                  ui.ToggleWidth(), 32.0f, &control, false);
-  if (ui.Toggle(L"mods.sky.light", control, &config_.mods.sky_light, T(L"Light from the sky"))) {
-    sky_pending_ = runtime_.running;
-    SaveConfig();
-  }
-  y = EndOptions(cy) + 24.0f;
-
-  y = SectionTitle(ui, x, y, width, T(L"Effects"));
-  y += ui.Text(x, y - 4.0f, width, T(L"They change the game’s picture, not the interface or the mouse."),
-               TextStyle::kSecondary, theme::kTextSecondary) +
-       8.0f;
-  BeginOptions();
-  cy = y;
-  const auto& shaders = ShaderChoices();
-  const float toggle_width = ui.ToggleWidth();
-  D2D1_RECT_F reflect_button{};
-  const bool reflect_open = MenuOpen(kReflectControl);
-  const int reflect_index = config_.mods.reflect_everything ? 1 : 0;
-  for (std::size_t i = 0; i < shaders.size(); ++i) {
-    ShaderSetting& setting = config_.mods.shaders[i];
-    const std::wstring id = L"mods.shader." + Utf8ToWide(shaders[i].id);
-    cy = SettingRow(ui, cx, cy, cw, T(shaders[i].title), T(shaders[i].description), 220.0f + 12.0f + toggle_width,
-                    32.0f, &control, i == 0);
-    double strength = setting.strength;
-    if (ui.Slider(id + L".strength",
-                  D2D1::RectF(control.left, control.top, control.right - toggle_width - 12.0f, control.bottom),
-                  &strength, 5.0, static_cast<double>(kShaderStrengthMax), 5.0, T(L"Strength"),
-                  std::to_wstring(setting.strength) + L"%", setting.on, 48.0f)) {
-      setting.strength = static_cast<int>(std::lround(strength));
-      sky_pending_ = runtime_.running;
-      SaveConfig();
-    }
-    if (ui.Toggle(id, D2D1::RectF(control.right - toggle_width, control.top, control.right, control.bottom),
-                  &setting.on, T(shaders[i].title))) {
-      sky_pending_ = runtime_.running;
-      SaveConfig();
-    }
-    if (i == kReflectionsShader) {
-      cy = SettingRow(ui, cx, cy, cw, T(L"Reflective surfaces"), L"", std::min(200.0f, cw), 32.0f, &reflect_button,
-                      false);
-      if (ui.ComboBox(kReflectControl, reflect_button, T(L"Reflective surfaces"),
-                      reflect_index == 1 ? T(L"Everything") : T(L"Ground"), reflect_open, setting.on)) {
-        Defer([this, reflect_open, reflect_index] { SetMenu(kReflectControl, reflect_open ? -1 : reflect_index, 2); });
-      }
-    }
-  }
   y = EndOptions(cy) + 16.0f;
-  if (sky_pending_) y = Banner(ui, x, y, width, 4, T(L"Changes show the next time Roblox starts."), L"") + 12.0f;
 
   if (mods_.scanned) {
     if (summary.used_files == 0 && summary.unused_files == 0) {
@@ -193,27 +130,6 @@ float App::BuildMods(Ui& ui, float x, float y, float width) {
     }
   }
   if (!mods_.message.empty()) y = Banner(ui, x, y, width, mods_.message_status, mods_.message, L"") + 12.0f;
-  if (sky_open) {
-    std::vector<std::wstring> names{T(L"Off")};
-    for (const SkyChoice& sky : skies) names.emplace_back(T(sky.title));
-    const int chosen = MenuPanel(ui, kSkyControl, sky_button, names, sky_index);
-    if (chosen >= 0) {
-      Defer([this, chosen] {
-        CloseMenu();
-        ChooseSky(chosen);
-      });
-    }
-  }
-  if (reflect_open) {
-    const std::vector<std::wstring> names{std::wstring(T(L"Ground")), std::wstring(T(L"Everything"))};
-    const int chosen = MenuPanel(ui, kReflectControl, reflect_button, names, reflect_index);
-    if (chosen >= 0) {
-      Defer([this, chosen] {
-        CloseMenu();
-        ChooseReflect(chosen);
-      });
-    }
-  }
   return y - 12.0f;
 }
 

@@ -148,6 +148,10 @@ ELIXIR_SYSV void elixir_vk_sysv_vkCmdBindDescriptorBuffersEXT(VkCommandBuffer co
   ELIXIR_VK_HOST(vkCmdBindDescriptorBuffersEXT)(commandBuffer, bufferCount, pBindingInfos);
 }
 
+ELIXIR_SYSV void elixir_vk_sysv_vkCmdBindDescriptorSets(VkCommandBuffer commandBuffer, VkPipelineBindPoint pipelineBindPoint, VkPipelineLayout layout, uint32_t firstSet, uint32_t descriptorSetCount, const VkDescriptorSet* pDescriptorSets, uint32_t dynamicOffsetCount, const uint32_t* pDynamicOffsets) {
+  ELIXIR_VK_HOST(vkCmdBindDescriptorSets)(commandBuffer, pipelineBindPoint, layout, firstSet, descriptorSetCount, pDescriptorSets, dynamicOffsetCount, pDynamicOffsets);
+}
+
 ELIXIR_SYSV void elixir_vk_sysv_vkCmdBindDescriptorSets2(VkCommandBuffer commandBuffer, const VkBindDescriptorSetsInfo* pBindDescriptorSetsInfo) {
   ELIXIR_VK_HOST(vkCmdBindDescriptorSets2)(commandBuffer, pBindDescriptorSetsInfo);
 }
@@ -428,12 +432,20 @@ ELIXIR_SYSV void elixir_vk_sysv_vkCmdDispatchTileQCOM(VkCommandBuffer commandBuf
   ELIXIR_VK_HOST(vkCmdDispatchTileQCOM)(commandBuffer, pDispatchTileInfo);
 }
 
+ELIXIR_SYSV void elixir_vk_sysv_vkCmdDraw(VkCommandBuffer commandBuffer, uint32_t vertexCount, uint32_t instanceCount, uint32_t firstVertex, uint32_t firstInstance) {
+  ELIXIR_VK_HOST(vkCmdDraw)(commandBuffer, vertexCount, instanceCount, firstVertex, firstInstance);
+}
+
 ELIXIR_SYSV void elixir_vk_sysv_vkCmdDrawClusterHUAWEI(VkCommandBuffer commandBuffer, uint32_t groupCountX, uint32_t groupCountY, uint32_t groupCountZ) {
   ELIXIR_VK_HOST(vkCmdDrawClusterHUAWEI)(commandBuffer, groupCountX, groupCountY, groupCountZ);
 }
 
 ELIXIR_SYSV void elixir_vk_sysv_vkCmdDrawClusterIndirectHUAWEI(VkCommandBuffer commandBuffer, VkBuffer buffer, VkDeviceSize offset) {
   ELIXIR_VK_HOST(vkCmdDrawClusterIndirectHUAWEI)(commandBuffer, buffer, offset);
+}
+
+ELIXIR_SYSV void elixir_vk_sysv_vkCmdDrawIndexed(VkCommandBuffer commandBuffer, uint32_t indexCount, uint32_t instanceCount, uint32_t firstIndex, int32_t vertexOffset, uint32_t firstInstance) {
+  ELIXIR_VK_HOST(vkCmdDrawIndexed)(commandBuffer, indexCount, instanceCount, firstIndex, vertexOffset, firstInstance);
 }
 
 ELIXIR_SYSV void elixir_vk_sysv_vkCmdDrawIndexedIndirect(VkCommandBuffer commandBuffer, VkBuffer buffer, VkDeviceSize offset, uint32_t drawCount, uint32_t stride) {
@@ -634,6 +646,18 @@ ELIXIR_SYSV void elixir_vk_sysv_vkCmdNextSubpass2KHR(VkCommandBuffer commandBuff
 
 ELIXIR_SYSV void elixir_vk_sysv_vkCmdOpticalFlowExecuteNV(VkCommandBuffer commandBuffer, VkOpticalFlowSessionNV session, const VkOpticalFlowExecuteInfoNV* pExecuteInfo) {
   ELIXIR_VK_HOST(vkCmdOpticalFlowExecuteNV)(commandBuffer, session, pExecuteInfo);
+}
+
+ELIXIR_SYSV void elixir_vk_sysv_vkCmdPipelineBarrier(VkCommandBuffer commandBuffer, VkPipelineStageFlags srcStageMask, VkPipelineStageFlags dstStageMask, VkDependencyFlags dependencyFlags, uint32_t memoryBarrierCount, const VkMemoryBarrier* pMemoryBarriers, uint32_t bufferMemoryBarrierCount, const VkBufferMemoryBarrier* pBufferMemoryBarriers, uint32_t imageMemoryBarrierCount, const VkImageMemoryBarrier* pImageMemoryBarriers) {
+  ELIXIR_VK_HOST(vkCmdPipelineBarrier)(commandBuffer, srcStageMask, dstStageMask, dependencyFlags, memoryBarrierCount, pMemoryBarriers, bufferMemoryBarrierCount, pBufferMemoryBarriers, imageMemoryBarrierCount, pImageMemoryBarriers);
+}
+
+ELIXIR_SYSV void elixir_vk_sysv_vkCmdPipelineBarrier2(VkCommandBuffer commandBuffer, const VkDependencyInfo* pDependencyInfo) {
+  ELIXIR_VK_HOST(vkCmdPipelineBarrier2)(commandBuffer, pDependencyInfo);
+}
+
+ELIXIR_SYSV void elixir_vk_sysv_vkCmdPipelineBarrier2KHR(VkCommandBuffer commandBuffer, const VkDependencyInfo* pDependencyInfo) {
+  ELIXIR_VK_HOST(vkCmdPipelineBarrier2KHR)(commandBuffer, pDependencyInfo);
 }
 
 ELIXIR_SYSV void elixir_vk_sysv_vkCmdPreprocessGeneratedCommandsEXT(VkCommandBuffer commandBuffer, const VkGeneratedCommandsInfoEXT* pGeneratedCommandsInfo, VkCommandBuffer stateCommandBuffer) {
@@ -1312,6 +1336,18 @@ ELIXIR_SYSV VkResult elixir_vk_sysv_vkCreateDescriptorPool(VkDevice device, cons
   return ELIXIR_VK_HOST(vkCreateDescriptorPool)(device, pCreateInfo, nullptr, pDescriptorPool);
 }
 
+ELIXIR_SYSV VkResult elixir_vk_sysv_vkCreateDescriptorSetLayout(VkDevice device, const VkDescriptorSetLayoutCreateInfo* pCreateInfo, const VkAllocationCallbacks*, VkDescriptorSetLayout* pSetLayout) {
+  return ELIXIR_VK_HOST(vkCreateDescriptorSetLayout)(device, pCreateInfo, nullptr, pSetLayout);
+}
+
+ELIXIR_SYSV VkResult elixir_vk_sysv_vkCreateDescriptorUpdateTemplate(VkDevice device, const VkDescriptorUpdateTemplateCreateInfo* pCreateInfo, const VkAllocationCallbacks*, VkDescriptorUpdateTemplate* pDescriptorUpdateTemplate) {
+  return ELIXIR_VK_HOST(vkCreateDescriptorUpdateTemplate)(device, pCreateInfo, nullptr, pDescriptorUpdateTemplate);
+}
+
+ELIXIR_SYSV VkResult elixir_vk_sysv_vkCreateDescriptorUpdateTemplateKHR(VkDevice device, const VkDescriptorUpdateTemplateCreateInfo* pCreateInfo, const VkAllocationCallbacks*, VkDescriptorUpdateTemplate* pDescriptorUpdateTemplate) {
+  return ELIXIR_VK_HOST(vkCreateDescriptorUpdateTemplateKHR)(device, pCreateInfo, nullptr, pDescriptorUpdateTemplate);
+}
+
 ELIXIR_SYSV VkResult elixir_vk_sysv_vkCreateDisplayModeKHR(VkPhysicalDevice physicalDevice, VkDisplayKHR display, const VkDisplayModeCreateInfoKHR* pCreateInfo, const VkAllocationCallbacks*, VkDisplayModeKHR* pMode) {
   return ELIXIR_VK_HOST(vkCreateDisplayModeKHR)(physicalDevice, display, pCreateInfo, nullptr, pMode);
 }
@@ -1372,6 +1408,10 @@ ELIXIR_SYSV VkResult elixir_vk_sysv_vkCreatePipelineCache(VkDevice device, const
   return ELIXIR_VK_HOST(vkCreatePipelineCache)(device, pCreateInfo, nullptr, pPipelineCache);
 }
 
+ELIXIR_SYSV VkResult elixir_vk_sysv_vkCreatePipelineLayout(VkDevice device, const VkPipelineLayoutCreateInfo* pCreateInfo, const VkAllocationCallbacks*, VkPipelineLayout* pPipelineLayout) {
+  return ELIXIR_VK_HOST(vkCreatePipelineLayout)(device, pCreateInfo, nullptr, pPipelineLayout);
+}
+
 ELIXIR_SYSV VkResult elixir_vk_sysv_vkCreatePrivateDataSlot(VkDevice device, const VkPrivateDataSlotCreateInfo* pCreateInfo, const VkAllocationCallbacks*, VkPrivateDataSlot* pPrivateDataSlot) {
   return ELIXIR_VK_HOST(vkCreatePrivateDataSlot)(device, pCreateInfo, nullptr, pPrivateDataSlot);
 }
@@ -1392,6 +1432,18 @@ ELIXIR_SYSV VkResult elixir_vk_sysv_vkCreateRayTracingPipelinesNV(VkDevice devic
   return ELIXIR_VK_HOST(vkCreateRayTracingPipelinesNV)(device, pipelineCache, createInfoCount, pCreateInfos, nullptr, pPipelines);
 }
 
+ELIXIR_SYSV VkResult elixir_vk_sysv_vkCreateRenderPass(VkDevice device, const VkRenderPassCreateInfo* pCreateInfo, const VkAllocationCallbacks*, VkRenderPass* pRenderPass) {
+  return ELIXIR_VK_HOST(vkCreateRenderPass)(device, pCreateInfo, nullptr, pRenderPass);
+}
+
+ELIXIR_SYSV VkResult elixir_vk_sysv_vkCreateRenderPass2(VkDevice device, const VkRenderPassCreateInfo2* pCreateInfo, const VkAllocationCallbacks*, VkRenderPass* pRenderPass) {
+  return ELIXIR_VK_HOST(vkCreateRenderPass2)(device, pCreateInfo, nullptr, pRenderPass);
+}
+
+ELIXIR_SYSV VkResult elixir_vk_sysv_vkCreateRenderPass2KHR(VkDevice device, const VkRenderPassCreateInfo2* pCreateInfo, const VkAllocationCallbacks*, VkRenderPass* pRenderPass) {
+  return ELIXIR_VK_HOST(vkCreateRenderPass2KHR)(device, pCreateInfo, nullptr, pRenderPass);
+}
+
 ELIXIR_SYSV VkResult elixir_vk_sysv_vkCreateSampler(VkDevice device, const VkSamplerCreateInfo* pCreateInfo, const VkAllocationCallbacks*, VkSampler* pSampler) {
   return ELIXIR_VK_HOST(vkCreateSampler)(device, pCreateInfo, nullptr, pSampler);
 }
@@ -1410,6 +1462,10 @@ ELIXIR_SYSV VkResult elixir_vk_sysv_vkCreateSemaphore(VkDevice device, const VkS
 
 ELIXIR_SYSV VkResult elixir_vk_sysv_vkCreateShaderInstrumentationARM(VkDevice device, const VkShaderInstrumentationCreateInfoARM* pCreateInfo, const VkAllocationCallbacks*, VkShaderInstrumentationARM* pInstrumentation) {
   return ELIXIR_VK_HOST(vkCreateShaderInstrumentationARM)(device, pCreateInfo, nullptr, pInstrumentation);
+}
+
+ELIXIR_SYSV VkResult elixir_vk_sysv_vkCreateShaderModule(VkDevice device, const VkShaderModuleCreateInfo* pCreateInfo, const VkAllocationCallbacks*, VkShaderModule* pShaderModule) {
+  return ELIXIR_VK_HOST(vkCreateShaderModule)(device, pCreateInfo, nullptr, pShaderModule);
 }
 
 ELIXIR_SYSV VkResult elixir_vk_sysv_vkCreateShadersEXT(VkDevice device, uint32_t createInfoCount, const VkShaderCreateInfoEXT* pCreateInfos, const VkAllocationCallbacks*, VkShaderEXT* pShaders) {
@@ -1496,6 +1552,18 @@ ELIXIR_SYSV void elixir_vk_sysv_vkDestroyDescriptorPool(VkDevice device, VkDescr
   ELIXIR_VK_HOST(vkDestroyDescriptorPool)(device, descriptorPool, nullptr);
 }
 
+ELIXIR_SYSV void elixir_vk_sysv_vkDestroyDescriptorSetLayout(VkDevice device, VkDescriptorSetLayout descriptorSetLayout, const VkAllocationCallbacks*) {
+  ELIXIR_VK_HOST(vkDestroyDescriptorSetLayout)(device, descriptorSetLayout, nullptr);
+}
+
+ELIXIR_SYSV void elixir_vk_sysv_vkDestroyDescriptorUpdateTemplate(VkDevice device, VkDescriptorUpdateTemplate descriptorUpdateTemplate, const VkAllocationCallbacks*) {
+  ELIXIR_VK_HOST(vkDestroyDescriptorUpdateTemplate)(device, descriptorUpdateTemplate, nullptr);
+}
+
+ELIXIR_SYSV void elixir_vk_sysv_vkDestroyDescriptorUpdateTemplateKHR(VkDevice device, VkDescriptorUpdateTemplate descriptorUpdateTemplate, const VkAllocationCallbacks*) {
+  ELIXIR_VK_HOST(vkDestroyDescriptorUpdateTemplateKHR)(device, descriptorUpdateTemplate, nullptr);
+}
+
 ELIXIR_SYSV void elixir_vk_sysv_vkDestroyEvent(VkDevice device, VkEvent event, const VkAllocationCallbacks*) {
   ELIXIR_VK_HOST(vkDestroyEvent)(device, event, nullptr);
 }
@@ -1540,6 +1608,10 @@ ELIXIR_SYSV void elixir_vk_sysv_vkDestroyPipelineCache(VkDevice device, VkPipeli
   ELIXIR_VK_HOST(vkDestroyPipelineCache)(device, pipelineCache, nullptr);
 }
 
+ELIXIR_SYSV void elixir_vk_sysv_vkDestroyPipelineLayout(VkDevice device, VkPipelineLayout pipelineLayout, const VkAllocationCallbacks*) {
+  ELIXIR_VK_HOST(vkDestroyPipelineLayout)(device, pipelineLayout, nullptr);
+}
+
 ELIXIR_SYSV void elixir_vk_sysv_vkDestroyPrivateDataSlot(VkDevice device, VkPrivateDataSlot privateDataSlot, const VkAllocationCallbacks*) {
   ELIXIR_VK_HOST(vkDestroyPrivateDataSlot)(device, privateDataSlot, nullptr);
 }
@@ -1550,6 +1622,10 @@ ELIXIR_SYSV void elixir_vk_sysv_vkDestroyPrivateDataSlotEXT(VkDevice device, VkP
 
 ELIXIR_SYSV void elixir_vk_sysv_vkDestroyQueryPool(VkDevice device, VkQueryPool queryPool, const VkAllocationCallbacks*) {
   ELIXIR_VK_HOST(vkDestroyQueryPool)(device, queryPool, nullptr);
+}
+
+ELIXIR_SYSV void elixir_vk_sysv_vkDestroyRenderPass(VkDevice device, VkRenderPass renderPass, const VkAllocationCallbacks*) {
+  ELIXIR_VK_HOST(vkDestroyRenderPass)(device, renderPass, nullptr);
 }
 
 ELIXIR_SYSV void elixir_vk_sysv_vkDestroySampler(VkDevice device, VkSampler sampler, const VkAllocationCallbacks*) {
@@ -1576,6 +1652,10 @@ ELIXIR_SYSV void elixir_vk_sysv_vkDestroyShaderInstrumentationARM(VkDevice devic
   ELIXIR_VK_HOST(vkDestroyShaderInstrumentationARM)(device, instrumentation, nullptr);
 }
 
+ELIXIR_SYSV void elixir_vk_sysv_vkDestroyShaderModule(VkDevice device, VkShaderModule shaderModule, const VkAllocationCallbacks*) {
+  ELIXIR_VK_HOST(vkDestroyShaderModule)(device, shaderModule, nullptr);
+}
+
 ELIXIR_SYSV void elixir_vk_sysv_vkDestroyTensorARM(VkDevice device, VkTensorARM tensor, const VkAllocationCallbacks*) {
   ELIXIR_VK_HOST(vkDestroyTensorARM)(device, tensor, nullptr);
 }
@@ -1598,6 +1678,10 @@ ELIXIR_SYSV void elixir_vk_sysv_vkDestroyVideoSessionParametersKHR(VkDevice devi
 
 ELIXIR_SYSV VkResult elixir_vk_sysv_vkDisplayPowerControlEXT(VkDevice device, VkDisplayKHR display, const VkDisplayPowerInfoEXT* pDisplayPowerInfo) {
   return ELIXIR_VK_HOST(vkDisplayPowerControlEXT)(device, display, pDisplayPowerInfo);
+}
+
+ELIXIR_SYSV VkResult elixir_vk_sysv_vkEndCommandBuffer(VkCommandBuffer commandBuffer) {
+  return ELIXIR_VK_HOST(vkEndCommandBuffer)(commandBuffer);
 }
 
 ELIXIR_SYSV VkResult elixir_vk_sysv_vkEnumerateDeviceLayerProperties(VkPhysicalDevice physicalDevice, uint32_t* pPropertyCount, VkLayerProperties* pProperties) {
@@ -1806,6 +1890,14 @@ ELIXIR_SYSV uint64_t elixir_vk_sysv_vkGetDeviceMemoryOpaqueCaptureAddressKHR(VkD
 
 ELIXIR_SYSV void elixir_vk_sysv_vkGetDeviceMicromapCompatibilityEXT(VkDevice device, const VkMicromapVersionInfoEXT* pVersionInfo, VkAccelerationStructureCompatibilityKHR* pCompatibility) {
   ELIXIR_VK_HOST(vkGetDeviceMicromapCompatibilityEXT)(device, pVersionInfo, pCompatibility);
+}
+
+ELIXIR_SYSV void elixir_vk_sysv_vkGetDeviceQueue(VkDevice device, uint32_t queueFamilyIndex, uint32_t queueIndex, VkQueue* pQueue) {
+  ELIXIR_VK_HOST(vkGetDeviceQueue)(device, queueFamilyIndex, queueIndex, pQueue);
+}
+
+ELIXIR_SYSV void elixir_vk_sysv_vkGetDeviceQueue2(VkDevice device, const VkDeviceQueueInfo2* pQueueInfo, VkQueue* pQueue) {
+  ELIXIR_VK_HOST(vkGetDeviceQueue2)(device, pQueueInfo, pQueue);
 }
 
 ELIXIR_SYSV VkResult elixir_vk_sysv_vkGetDeviceSubpassShadingMaxWorkgroupSizeHUAWEI(VkDevice device, VkRenderPass renderpass, VkExtent2D* pMaxWorkgroupSize) {
@@ -2556,6 +2648,18 @@ ELIXIR_SYSV void elixir_vk_sysv_vkUnregisterCustomBorderColorEXT(VkDevice device
   ELIXIR_VK_HOST(vkUnregisterCustomBorderColorEXT)(device, index);
 }
 
+ELIXIR_SYSV void elixir_vk_sysv_vkUpdateDescriptorSetWithTemplate(VkDevice device, VkDescriptorSet descriptorSet, VkDescriptorUpdateTemplate descriptorUpdateTemplate, const void* pData) {
+  ELIXIR_VK_HOST(vkUpdateDescriptorSetWithTemplate)(device, descriptorSet, descriptorUpdateTemplate, pData);
+}
+
+ELIXIR_SYSV void elixir_vk_sysv_vkUpdateDescriptorSetWithTemplateKHR(VkDevice device, VkDescriptorSet descriptorSet, VkDescriptorUpdateTemplate descriptorUpdateTemplate, const void* pData) {
+  ELIXIR_VK_HOST(vkUpdateDescriptorSetWithTemplateKHR)(device, descriptorSet, descriptorUpdateTemplate, pData);
+}
+
+ELIXIR_SYSV void elixir_vk_sysv_vkUpdateDescriptorSets(VkDevice device, uint32_t descriptorWriteCount, const VkWriteDescriptorSet* pDescriptorWrites, uint32_t descriptorCopyCount, const VkCopyDescriptorSet* pDescriptorCopies) {
+  ELIXIR_VK_HOST(vkUpdateDescriptorSets)(device, descriptorWriteCount, pDescriptorWrites, descriptorCopyCount, pDescriptorCopies);
+}
+
 ELIXIR_SYSV void elixir_vk_sysv_vkUpdateIndirectExecutionSetPipelineEXT(VkDevice device, VkIndirectExecutionSetEXT indirectExecutionSet, uint32_t executionSetWriteCount, const VkWriteIndirectExecutionSetPipelineEXT* pExecutionSetWrites) {
   ELIXIR_VK_HOST(vkUpdateIndirectExecutionSetPipelineEXT)(device, indirectExecutionSet, executionSetWriteCount, pExecutionSetWrites);
 }
@@ -2660,7 +2764,7 @@ ELIXIR_VK_SIGNATURE(vkCmdBeginVideoCodingKHR, elixir_vk_sysv_vkCmdBeginVideoCodi
 ELIXIR_VK_SIGNATURE(vkCmdBindDescriptorBufferEmbeddedSamplers2EXT, elixir_vk_sysv_vkCmdBindDescriptorBufferEmbeddedSamplers2EXT)
 ELIXIR_VK_SIGNATURE(vkCmdBindDescriptorBufferEmbeddedSamplersEXT, elixir_vk_sysv_vkCmdBindDescriptorBufferEmbeddedSamplersEXT)
 ELIXIR_VK_SIGNATURE(vkCmdBindDescriptorBuffersEXT, elixir_vk_sysv_vkCmdBindDescriptorBuffersEXT)
-ELIXIR_VK_SIGNATURE(vkCmdBindDescriptorSets, elixir_vk_intercept_vkCmdBindDescriptorSets)
+ELIXIR_VK_SIGNATURE(vkCmdBindDescriptorSets, elixir_vk_sysv_vkCmdBindDescriptorSets)
 ELIXIR_VK_SIGNATURE(vkCmdBindDescriptorSets2, elixir_vk_sysv_vkCmdBindDescriptorSets2)
 ELIXIR_VK_SIGNATURE(vkCmdBindDescriptorSets2KHR, elixir_vk_sysv_vkCmdBindDescriptorSets2KHR)
 ELIXIR_VK_SIGNATURE(vkCmdBindIndexBuffer, elixir_vk_sysv_vkCmdBindIndexBuffer)
@@ -2745,10 +2849,10 @@ ELIXIR_VK_SIGNATURE(vkCmdDispatchGraphIndirectCountAMDX, elixir_vk_sysv_vkCmdDis
 ELIXIR_VK_SIGNATURE(vkCmdDispatchIndirect, elixir_vk_sysv_vkCmdDispatchIndirect)
 ELIXIR_VK_SIGNATURE(vkCmdDispatchIndirect2KHR, elixir_vk_sysv_vkCmdDispatchIndirect2KHR)
 ELIXIR_VK_SIGNATURE(vkCmdDispatchTileQCOM, elixir_vk_sysv_vkCmdDispatchTileQCOM)
-ELIXIR_VK_SIGNATURE(vkCmdDraw, elixir_vk_intercept_vkCmdDraw)
+ELIXIR_VK_SIGNATURE(vkCmdDraw, elixir_vk_sysv_vkCmdDraw)
 ELIXIR_VK_SIGNATURE(vkCmdDrawClusterHUAWEI, elixir_vk_sysv_vkCmdDrawClusterHUAWEI)
 ELIXIR_VK_SIGNATURE(vkCmdDrawClusterIndirectHUAWEI, elixir_vk_sysv_vkCmdDrawClusterIndirectHUAWEI)
-ELIXIR_VK_SIGNATURE(vkCmdDrawIndexed, elixir_vk_intercept_vkCmdDrawIndexed)
+ELIXIR_VK_SIGNATURE(vkCmdDrawIndexed, elixir_vk_sysv_vkCmdDrawIndexed)
 ELIXIR_VK_SIGNATURE(vkCmdDrawIndexedIndirect, elixir_vk_sysv_vkCmdDrawIndexedIndirect)
 ELIXIR_VK_SIGNATURE(vkCmdDrawIndexedIndirect2KHR, elixir_vk_sysv_vkCmdDrawIndexedIndirect2KHR)
 ELIXIR_VK_SIGNATURE(vkCmdDrawIndexedIndirectCount, elixir_vk_sysv_vkCmdDrawIndexedIndirectCount)
@@ -2803,9 +2907,9 @@ ELIXIR_VK_SIGNATURE(vkCmdNextSubpass, elixir_vk_sysv_vkCmdNextSubpass)
 ELIXIR_VK_SIGNATURE(vkCmdNextSubpass2, elixir_vk_sysv_vkCmdNextSubpass2)
 ELIXIR_VK_SIGNATURE(vkCmdNextSubpass2KHR, elixir_vk_sysv_vkCmdNextSubpass2KHR)
 ELIXIR_VK_SIGNATURE(vkCmdOpticalFlowExecuteNV, elixir_vk_sysv_vkCmdOpticalFlowExecuteNV)
-ELIXIR_VK_SIGNATURE(vkCmdPipelineBarrier, elixir_vk_intercept_vkCmdPipelineBarrier)
-ELIXIR_VK_SIGNATURE(vkCmdPipelineBarrier2, elixir_vk_intercept_vkCmdPipelineBarrier2)
-ELIXIR_VK_SIGNATURE(vkCmdPipelineBarrier2KHR, elixir_vk_intercept_vkCmdPipelineBarrier2KHR)
+ELIXIR_VK_SIGNATURE(vkCmdPipelineBarrier, elixir_vk_sysv_vkCmdPipelineBarrier)
+ELIXIR_VK_SIGNATURE(vkCmdPipelineBarrier2, elixir_vk_sysv_vkCmdPipelineBarrier2)
+ELIXIR_VK_SIGNATURE(vkCmdPipelineBarrier2KHR, elixir_vk_sysv_vkCmdPipelineBarrier2KHR)
 ELIXIR_VK_SIGNATURE(vkCmdPreprocessGeneratedCommandsEXT, elixir_vk_sysv_vkCmdPreprocessGeneratedCommandsEXT)
 ELIXIR_VK_SIGNATURE(vkCmdPreprocessGeneratedCommandsNV, elixir_vk_sysv_vkCmdPreprocessGeneratedCommandsNV)
 ELIXIR_VK_SIGNATURE(vkCmdPushConstants, elixir_vk_sysv_vkCmdPushConstants)
@@ -2987,9 +3091,9 @@ ELIXIR_VK_SIGNATURE(vkCreateDebugReportCallbackEXT, elixir_vk_intercept_vkCreate
 ELIXIR_VK_SIGNATURE(vkCreateDebugUtilsMessengerEXT, elixir_vk_intercept_vkCreateDebugUtilsMessengerEXT)
 ELIXIR_VK_SIGNATURE(vkCreateDeferredOperationKHR, elixir_vk_sysv_vkCreateDeferredOperationKHR)
 ELIXIR_VK_SIGNATURE(vkCreateDescriptorPool, elixir_vk_sysv_vkCreateDescriptorPool)
-ELIXIR_VK_SIGNATURE(vkCreateDescriptorSetLayout, elixir_vk_intercept_vkCreateDescriptorSetLayout)
-ELIXIR_VK_SIGNATURE(vkCreateDescriptorUpdateTemplate, elixir_vk_intercept_vkCreateDescriptorUpdateTemplate)
-ELIXIR_VK_SIGNATURE(vkCreateDescriptorUpdateTemplateKHR, elixir_vk_intercept_vkCreateDescriptorUpdateTemplateKHR)
+ELIXIR_VK_SIGNATURE(vkCreateDescriptorSetLayout, elixir_vk_sysv_vkCreateDescriptorSetLayout)
+ELIXIR_VK_SIGNATURE(vkCreateDescriptorUpdateTemplate, elixir_vk_sysv_vkCreateDescriptorUpdateTemplate)
+ELIXIR_VK_SIGNATURE(vkCreateDescriptorUpdateTemplateKHR, elixir_vk_sysv_vkCreateDescriptorUpdateTemplateKHR)
 ELIXIR_VK_SIGNATURE(vkCreateDevice, elixir_vk_intercept_vkCreateDevice)
 ELIXIR_VK_SIGNATURE(vkCreateDisplayModeKHR, elixir_vk_sysv_vkCreateDisplayModeKHR)
 ELIXIR_VK_SIGNATURE(vkCreateDisplayPlaneSurfaceKHR, elixir_vk_sysv_vkCreateDisplayPlaneSurfaceKHR)
@@ -3011,21 +3115,21 @@ ELIXIR_VK_SIGNATURE(vkCreateMicromapEXT, elixir_vk_sysv_vkCreateMicromapEXT)
 ELIXIR_VK_SIGNATURE(vkCreateOpticalFlowSessionNV, elixir_vk_sysv_vkCreateOpticalFlowSessionNV)
 ELIXIR_VK_SIGNATURE(vkCreatePipelineBinariesKHR, elixir_vk_sysv_vkCreatePipelineBinariesKHR)
 ELIXIR_VK_SIGNATURE(vkCreatePipelineCache, elixir_vk_sysv_vkCreatePipelineCache)
-ELIXIR_VK_SIGNATURE(vkCreatePipelineLayout, elixir_vk_intercept_vkCreatePipelineLayout)
+ELIXIR_VK_SIGNATURE(vkCreatePipelineLayout, elixir_vk_sysv_vkCreatePipelineLayout)
 ELIXIR_VK_SIGNATURE(vkCreatePrivateDataSlot, elixir_vk_sysv_vkCreatePrivateDataSlot)
 ELIXIR_VK_SIGNATURE(vkCreatePrivateDataSlotEXT, elixir_vk_sysv_vkCreatePrivateDataSlotEXT)
 ELIXIR_VK_SIGNATURE(vkCreateQueryPool, elixir_vk_sysv_vkCreateQueryPool)
 ELIXIR_VK_SIGNATURE(vkCreateRayTracingPipelinesKHR, elixir_vk_sysv_vkCreateRayTracingPipelinesKHR)
 ELIXIR_VK_SIGNATURE(vkCreateRayTracingPipelinesNV, elixir_vk_sysv_vkCreateRayTracingPipelinesNV)
-ELIXIR_VK_SIGNATURE(vkCreateRenderPass, elixir_vk_intercept_vkCreateRenderPass)
-ELIXIR_VK_SIGNATURE(vkCreateRenderPass2, elixir_vk_intercept_vkCreateRenderPass2)
-ELIXIR_VK_SIGNATURE(vkCreateRenderPass2KHR, elixir_vk_intercept_vkCreateRenderPass2KHR)
+ELIXIR_VK_SIGNATURE(vkCreateRenderPass, elixir_vk_sysv_vkCreateRenderPass)
+ELIXIR_VK_SIGNATURE(vkCreateRenderPass2, elixir_vk_sysv_vkCreateRenderPass2)
+ELIXIR_VK_SIGNATURE(vkCreateRenderPass2KHR, elixir_vk_sysv_vkCreateRenderPass2KHR)
 ELIXIR_VK_SIGNATURE(vkCreateSampler, elixir_vk_sysv_vkCreateSampler)
 ELIXIR_VK_SIGNATURE(vkCreateSamplerYcbcrConversion, elixir_vk_sysv_vkCreateSamplerYcbcrConversion)
 ELIXIR_VK_SIGNATURE(vkCreateSamplerYcbcrConversionKHR, elixir_vk_sysv_vkCreateSamplerYcbcrConversionKHR)
 ELIXIR_VK_SIGNATURE(vkCreateSemaphore, elixir_vk_sysv_vkCreateSemaphore)
 ELIXIR_VK_SIGNATURE(vkCreateShaderInstrumentationARM, elixir_vk_sysv_vkCreateShaderInstrumentationARM)
-ELIXIR_VK_SIGNATURE(vkCreateShaderModule, elixir_vk_intercept_vkCreateShaderModule)
+ELIXIR_VK_SIGNATURE(vkCreateShaderModule, elixir_vk_sysv_vkCreateShaderModule)
 ELIXIR_VK_SIGNATURE(vkCreateShadersEXT, elixir_vk_sysv_vkCreateShadersEXT)
 ELIXIR_VK_SIGNATURE(vkCreateSharedSwapchainsKHR, elixir_vk_sysv_vkCreateSharedSwapchainsKHR)
 ELIXIR_VK_SIGNATURE(vkCreateSwapchainKHR, elixir_vk_intercept_vkCreateSwapchainKHR)
@@ -3052,9 +3156,9 @@ ELIXIR_VK_SIGNATURE(vkDestroyDebugReportCallbackEXT, elixir_vk_intercept_vkDestr
 ELIXIR_VK_SIGNATURE(vkDestroyDebugUtilsMessengerEXT, elixir_vk_intercept_vkDestroyDebugUtilsMessengerEXT)
 ELIXIR_VK_SIGNATURE(vkDestroyDeferredOperationKHR, elixir_vk_sysv_vkDestroyDeferredOperationKHR)
 ELIXIR_VK_SIGNATURE(vkDestroyDescriptorPool, elixir_vk_sysv_vkDestroyDescriptorPool)
-ELIXIR_VK_SIGNATURE(vkDestroyDescriptorSetLayout, elixir_vk_intercept_vkDestroyDescriptorSetLayout)
-ELIXIR_VK_SIGNATURE(vkDestroyDescriptorUpdateTemplate, elixir_vk_intercept_vkDestroyDescriptorUpdateTemplate)
-ELIXIR_VK_SIGNATURE(vkDestroyDescriptorUpdateTemplateKHR, elixir_vk_intercept_vkDestroyDescriptorUpdateTemplateKHR)
+ELIXIR_VK_SIGNATURE(vkDestroyDescriptorSetLayout, elixir_vk_sysv_vkDestroyDescriptorSetLayout)
+ELIXIR_VK_SIGNATURE(vkDestroyDescriptorUpdateTemplate, elixir_vk_sysv_vkDestroyDescriptorUpdateTemplate)
+ELIXIR_VK_SIGNATURE(vkDestroyDescriptorUpdateTemplateKHR, elixir_vk_sysv_vkDestroyDescriptorUpdateTemplateKHR)
 ELIXIR_VK_SIGNATURE(vkDestroyDevice, elixir_vk_intercept_vkDestroyDevice)
 ELIXIR_VK_SIGNATURE(vkDestroyEvent, elixir_vk_sysv_vkDestroyEvent)
 ELIXIR_VK_SIGNATURE(vkDestroyExternalComputeQueueNV, elixir_vk_sysv_vkDestroyExternalComputeQueueNV)
@@ -3072,18 +3176,18 @@ ELIXIR_VK_SIGNATURE(vkDestroyOpticalFlowSessionNV, elixir_vk_sysv_vkDestroyOptic
 ELIXIR_VK_SIGNATURE(vkDestroyPipeline, elixir_vk_intercept_vkDestroyPipeline)
 ELIXIR_VK_SIGNATURE(vkDestroyPipelineBinaryKHR, elixir_vk_sysv_vkDestroyPipelineBinaryKHR)
 ELIXIR_VK_SIGNATURE(vkDestroyPipelineCache, elixir_vk_sysv_vkDestroyPipelineCache)
-ELIXIR_VK_SIGNATURE(vkDestroyPipelineLayout, elixir_vk_intercept_vkDestroyPipelineLayout)
+ELIXIR_VK_SIGNATURE(vkDestroyPipelineLayout, elixir_vk_sysv_vkDestroyPipelineLayout)
 ELIXIR_VK_SIGNATURE(vkDestroyPrivateDataSlot, elixir_vk_sysv_vkDestroyPrivateDataSlot)
 ELIXIR_VK_SIGNATURE(vkDestroyPrivateDataSlotEXT, elixir_vk_sysv_vkDestroyPrivateDataSlotEXT)
 ELIXIR_VK_SIGNATURE(vkDestroyQueryPool, elixir_vk_sysv_vkDestroyQueryPool)
-ELIXIR_VK_SIGNATURE(vkDestroyRenderPass, elixir_vk_intercept_vkDestroyRenderPass)
+ELIXIR_VK_SIGNATURE(vkDestroyRenderPass, elixir_vk_sysv_vkDestroyRenderPass)
 ELIXIR_VK_SIGNATURE(vkDestroySampler, elixir_vk_sysv_vkDestroySampler)
 ELIXIR_VK_SIGNATURE(vkDestroySamplerYcbcrConversion, elixir_vk_sysv_vkDestroySamplerYcbcrConversion)
 ELIXIR_VK_SIGNATURE(vkDestroySamplerYcbcrConversionKHR, elixir_vk_sysv_vkDestroySamplerYcbcrConversionKHR)
 ELIXIR_VK_SIGNATURE(vkDestroySemaphore, elixir_vk_sysv_vkDestroySemaphore)
 ELIXIR_VK_SIGNATURE(vkDestroyShaderEXT, elixir_vk_sysv_vkDestroyShaderEXT)
 ELIXIR_VK_SIGNATURE(vkDestroyShaderInstrumentationARM, elixir_vk_sysv_vkDestroyShaderInstrumentationARM)
-ELIXIR_VK_SIGNATURE(vkDestroyShaderModule, elixir_vk_intercept_vkDestroyShaderModule)
+ELIXIR_VK_SIGNATURE(vkDestroyShaderModule, elixir_vk_sysv_vkDestroyShaderModule)
 ELIXIR_VK_SIGNATURE(vkDestroySurfaceKHR, elixir_vk_intercept_vkDestroySurfaceKHR)
 ELIXIR_VK_SIGNATURE(vkDestroySwapchainKHR, elixir_vk_intercept_vkDestroySwapchainKHR)
 ELIXIR_VK_SIGNATURE(vkDestroyTensorARM, elixir_vk_sysv_vkDestroyTensorARM)
@@ -3093,7 +3197,7 @@ ELIXIR_VK_SIGNATURE(vkDestroyVideoSessionKHR, elixir_vk_sysv_vkDestroyVideoSessi
 ELIXIR_VK_SIGNATURE(vkDestroyVideoSessionParametersKHR, elixir_vk_sysv_vkDestroyVideoSessionParametersKHR)
 ELIXIR_VK_SIGNATURE(vkDeviceWaitIdle, elixir_vk_intercept_vkDeviceWaitIdle)
 ELIXIR_VK_SIGNATURE(vkDisplayPowerControlEXT, elixir_vk_sysv_vkDisplayPowerControlEXT)
-ELIXIR_VK_SIGNATURE(vkEndCommandBuffer, elixir_vk_intercept_vkEndCommandBuffer)
+ELIXIR_VK_SIGNATURE(vkEndCommandBuffer, elixir_vk_sysv_vkEndCommandBuffer)
 ELIXIR_VK_SIGNATURE(vkEnumerateDeviceExtensionProperties, elixir_vk_intercept_vkEnumerateDeviceExtensionProperties)
 ELIXIR_VK_SIGNATURE(vkEnumerateDeviceLayerProperties, elixir_vk_sysv_vkEnumerateDeviceLayerProperties)
 ELIXIR_VK_SIGNATURE(vkEnumerateInstanceExtensionProperties, elixir_vk_intercept_vkEnumerateInstanceExtensionProperties)
@@ -3163,8 +3267,8 @@ ELIXIR_VK_SIGNATURE(vkGetDeviceMemoryOpaqueCaptureAddress, elixir_vk_sysv_vkGetD
 ELIXIR_VK_SIGNATURE(vkGetDeviceMemoryOpaqueCaptureAddressKHR, elixir_vk_sysv_vkGetDeviceMemoryOpaqueCaptureAddressKHR)
 ELIXIR_VK_SIGNATURE(vkGetDeviceMicromapCompatibilityEXT, elixir_vk_sysv_vkGetDeviceMicromapCompatibilityEXT)
 ELIXIR_VK_SIGNATURE(vkGetDeviceProcAddr, elixir_vk_intercept_vkGetDeviceProcAddr)
-ELIXIR_VK_SIGNATURE(vkGetDeviceQueue, elixir_vk_intercept_vkGetDeviceQueue)
-ELIXIR_VK_SIGNATURE(vkGetDeviceQueue2, elixir_vk_intercept_vkGetDeviceQueue2)
+ELIXIR_VK_SIGNATURE(vkGetDeviceQueue, elixir_vk_sysv_vkGetDeviceQueue)
+ELIXIR_VK_SIGNATURE(vkGetDeviceQueue2, elixir_vk_sysv_vkGetDeviceQueue2)
 ELIXIR_VK_SIGNATURE(vkGetDeviceSubpassShadingMaxWorkgroupSizeHUAWEI, elixir_vk_sysv_vkGetDeviceSubpassShadingMaxWorkgroupSizeHUAWEI)
 ELIXIR_VK_SIGNATURE(vkGetDeviceTensorMemoryRequirementsARM, elixir_vk_sysv_vkGetDeviceTensorMemoryRequirementsARM)
 ELIXIR_VK_SIGNATURE(vkGetDisplayModeProperties2KHR, elixir_vk_sysv_vkGetDisplayModeProperties2KHR)
@@ -3383,9 +3487,9 @@ ELIXIR_VK_SIGNATURE(vkUnmapMemory, elixir_vk_intercept_vkUnmapMemory)
 ELIXIR_VK_SIGNATURE(vkUnmapMemory2, elixir_vk_intercept_vkUnmapMemory2)
 ELIXIR_VK_SIGNATURE(vkUnmapMemory2KHR, elixir_vk_intercept_vkUnmapMemory2KHR)
 ELIXIR_VK_SIGNATURE(vkUnregisterCustomBorderColorEXT, elixir_vk_sysv_vkUnregisterCustomBorderColorEXT)
-ELIXIR_VK_SIGNATURE(vkUpdateDescriptorSetWithTemplate, elixir_vk_intercept_vkUpdateDescriptorSetWithTemplate)
-ELIXIR_VK_SIGNATURE(vkUpdateDescriptorSetWithTemplateKHR, elixir_vk_intercept_vkUpdateDescriptorSetWithTemplateKHR)
-ELIXIR_VK_SIGNATURE(vkUpdateDescriptorSets, elixir_vk_intercept_vkUpdateDescriptorSets)
+ELIXIR_VK_SIGNATURE(vkUpdateDescriptorSetWithTemplate, elixir_vk_sysv_vkUpdateDescriptorSetWithTemplate)
+ELIXIR_VK_SIGNATURE(vkUpdateDescriptorSetWithTemplateKHR, elixir_vk_sysv_vkUpdateDescriptorSetWithTemplateKHR)
+ELIXIR_VK_SIGNATURE(vkUpdateDescriptorSets, elixir_vk_sysv_vkUpdateDescriptorSets)
 ELIXIR_VK_SIGNATURE(vkUpdateIndirectExecutionSetPipelineEXT, elixir_vk_sysv_vkUpdateIndirectExecutionSetPipelineEXT)
 ELIXIR_VK_SIGNATURE(vkUpdateIndirectExecutionSetShaderEXT, elixir_vk_sysv_vkUpdateIndirectExecutionSetShaderEXT)
 ELIXIR_VK_SIGNATURE(vkUpdateVideoSessionParametersKHR, elixir_vk_sysv_vkUpdateVideoSessionParametersKHR)
@@ -3450,7 +3554,7 @@ const CommandInfo kCommands[kCommandCount] = {
     {"vkCmdBindDescriptorBufferEmbeddedSamplers2EXT", ELIXIR_VK_PROC(elixir_vk_sysv_vkCmdBindDescriptorBufferEmbeddedSamplers2EXT), 0, "VK_KHR_maintenance6", CommandLevel::kDevice, 0},
     {"vkCmdBindDescriptorBufferEmbeddedSamplersEXT", ELIXIR_VK_PROC(elixir_vk_sysv_vkCmdBindDescriptorBufferEmbeddedSamplersEXT), 0, "VK_EXT_descriptor_buffer", CommandLevel::kDevice, 0},
     {"vkCmdBindDescriptorBuffersEXT", ELIXIR_VK_PROC(elixir_vk_sysv_vkCmdBindDescriptorBuffersEXT), 0, "VK_EXT_descriptor_buffer", CommandLevel::kDevice, 0},
-    {"vkCmdBindDescriptorSets", ELIXIR_VK_PROC(elixir_vk_intercept_vkCmdBindDescriptorSets), VK_API_VERSION_1_0, nullptr, CommandLevel::kDevice, kCommandCore | kCommandIntercepted | kCommandLibvulkanExport},
+    {"vkCmdBindDescriptorSets", ELIXIR_VK_PROC(elixir_vk_sysv_vkCmdBindDescriptorSets), VK_API_VERSION_1_0, nullptr, CommandLevel::kDevice, kCommandCore | kCommandLibvulkanExport},
     {"vkCmdBindDescriptorSets2", ELIXIR_VK_PROC(elixir_vk_sysv_vkCmdBindDescriptorSets2), VK_API_VERSION_1_4, nullptr, CommandLevel::kDevice, kCommandCore | kCommandLibvulkanExport},
     {"vkCmdBindDescriptorSets2KHR", ELIXIR_VK_PROC(elixir_vk_sysv_vkCmdBindDescriptorSets2KHR), 0, "VK_KHR_maintenance6", CommandLevel::kDevice, kCommandAlias},
     {"vkCmdBindIndexBuffer", ELIXIR_VK_PROC(elixir_vk_sysv_vkCmdBindIndexBuffer), VK_API_VERSION_1_0, nullptr, CommandLevel::kDevice, kCommandCore | kCommandLibvulkanExport},
@@ -3535,10 +3639,10 @@ const CommandInfo kCommands[kCommandCount] = {
     {"vkCmdDispatchIndirect", ELIXIR_VK_PROC(elixir_vk_sysv_vkCmdDispatchIndirect), VK_API_VERSION_1_0, nullptr, CommandLevel::kDevice, kCommandCore | kCommandLibvulkanExport},
     {"vkCmdDispatchIndirect2KHR", ELIXIR_VK_PROC(elixir_vk_sysv_vkCmdDispatchIndirect2KHR), 0, "VK_KHR_device_address_commands", CommandLevel::kDevice, 0},
     {"vkCmdDispatchTileQCOM", ELIXIR_VK_PROC(elixir_vk_sysv_vkCmdDispatchTileQCOM), 0, "VK_QCOM_tile_shading", CommandLevel::kDevice, 0},
-    {"vkCmdDraw", ELIXIR_VK_PROC(elixir_vk_intercept_vkCmdDraw), VK_API_VERSION_1_0, nullptr, CommandLevel::kDevice, kCommandCore | kCommandIntercepted | kCommandLibvulkanExport},
+    {"vkCmdDraw", ELIXIR_VK_PROC(elixir_vk_sysv_vkCmdDraw), VK_API_VERSION_1_0, nullptr, CommandLevel::kDevice, kCommandCore | kCommandLibvulkanExport},
     {"vkCmdDrawClusterHUAWEI", ELIXIR_VK_PROC(elixir_vk_sysv_vkCmdDrawClusterHUAWEI), 0, "VK_HUAWEI_cluster_culling_shader", CommandLevel::kDevice, 0},
     {"vkCmdDrawClusterIndirectHUAWEI", ELIXIR_VK_PROC(elixir_vk_sysv_vkCmdDrawClusterIndirectHUAWEI), 0, "VK_HUAWEI_cluster_culling_shader", CommandLevel::kDevice, 0},
-    {"vkCmdDrawIndexed", ELIXIR_VK_PROC(elixir_vk_intercept_vkCmdDrawIndexed), VK_API_VERSION_1_0, nullptr, CommandLevel::kDevice, kCommandCore | kCommandIntercepted | kCommandLibvulkanExport},
+    {"vkCmdDrawIndexed", ELIXIR_VK_PROC(elixir_vk_sysv_vkCmdDrawIndexed), VK_API_VERSION_1_0, nullptr, CommandLevel::kDevice, kCommandCore | kCommandLibvulkanExport},
     {"vkCmdDrawIndexedIndirect", ELIXIR_VK_PROC(elixir_vk_sysv_vkCmdDrawIndexedIndirect), VK_API_VERSION_1_0, nullptr, CommandLevel::kDevice, kCommandCore | kCommandLibvulkanExport},
     {"vkCmdDrawIndexedIndirect2KHR", ELIXIR_VK_PROC(elixir_vk_sysv_vkCmdDrawIndexedIndirect2KHR), 0, "VK_KHR_device_address_commands", CommandLevel::kDevice, 0},
     {"vkCmdDrawIndexedIndirectCount", ELIXIR_VK_PROC(elixir_vk_sysv_vkCmdDrawIndexedIndirectCount), VK_API_VERSION_1_2, nullptr, CommandLevel::kDevice, kCommandCore | kCommandLibvulkanExport},
@@ -3593,9 +3697,9 @@ const CommandInfo kCommands[kCommandCount] = {
     {"vkCmdNextSubpass2", ELIXIR_VK_PROC(elixir_vk_sysv_vkCmdNextSubpass2), VK_API_VERSION_1_2, nullptr, CommandLevel::kDevice, kCommandCore | kCommandLibvulkanExport},
     {"vkCmdNextSubpass2KHR", ELIXIR_VK_PROC(elixir_vk_sysv_vkCmdNextSubpass2KHR), 0, "VK_KHR_create_renderpass2", CommandLevel::kDevice, kCommandAlias},
     {"vkCmdOpticalFlowExecuteNV", ELIXIR_VK_PROC(elixir_vk_sysv_vkCmdOpticalFlowExecuteNV), 0, "VK_NV_optical_flow", CommandLevel::kDevice, 0},
-    {"vkCmdPipelineBarrier", ELIXIR_VK_PROC(elixir_vk_intercept_vkCmdPipelineBarrier), VK_API_VERSION_1_0, nullptr, CommandLevel::kDevice, kCommandCore | kCommandIntercepted | kCommandLibvulkanExport},
-    {"vkCmdPipelineBarrier2", ELIXIR_VK_PROC(elixir_vk_intercept_vkCmdPipelineBarrier2), VK_API_VERSION_1_3, nullptr, CommandLevel::kDevice, kCommandCore | kCommandIntercepted | kCommandLibvulkanExport},
-    {"vkCmdPipelineBarrier2KHR", ELIXIR_VK_PROC(elixir_vk_intercept_vkCmdPipelineBarrier2KHR), 0, "VK_KHR_synchronization2", CommandLevel::kDevice, kCommandIntercepted | kCommandAlias},
+    {"vkCmdPipelineBarrier", ELIXIR_VK_PROC(elixir_vk_sysv_vkCmdPipelineBarrier), VK_API_VERSION_1_0, nullptr, CommandLevel::kDevice, kCommandCore | kCommandLibvulkanExport},
+    {"vkCmdPipelineBarrier2", ELIXIR_VK_PROC(elixir_vk_sysv_vkCmdPipelineBarrier2), VK_API_VERSION_1_3, nullptr, CommandLevel::kDevice, kCommandCore | kCommandLibvulkanExport},
+    {"vkCmdPipelineBarrier2KHR", ELIXIR_VK_PROC(elixir_vk_sysv_vkCmdPipelineBarrier2KHR), 0, "VK_KHR_synchronization2", CommandLevel::kDevice, kCommandAlias},
     {"vkCmdPreprocessGeneratedCommandsEXT", ELIXIR_VK_PROC(elixir_vk_sysv_vkCmdPreprocessGeneratedCommandsEXT), 0, "VK_EXT_device_generated_commands", CommandLevel::kDevice, 0},
     {"vkCmdPreprocessGeneratedCommandsNV", ELIXIR_VK_PROC(elixir_vk_sysv_vkCmdPreprocessGeneratedCommandsNV), 0, "VK_NV_device_generated_commands", CommandLevel::kDevice, 0},
     {"vkCmdPushConstants", ELIXIR_VK_PROC(elixir_vk_sysv_vkCmdPushConstants), VK_API_VERSION_1_0, nullptr, CommandLevel::kDevice, kCommandCore | kCommandLibvulkanExport},
@@ -3777,9 +3881,9 @@ const CommandInfo kCommands[kCommandCount] = {
     {"vkCreateDebugUtilsMessengerEXT", ELIXIR_VK_PROC(elixir_vk_intercept_vkCreateDebugUtilsMessengerEXT), 0, "VK_EXT_debug_utils", CommandLevel::kInstance, kCommandIntercepted},
     {"vkCreateDeferredOperationKHR", ELIXIR_VK_PROC(elixir_vk_sysv_vkCreateDeferredOperationKHR), 0, "VK_KHR_deferred_host_operations", CommandLevel::kDevice, 0},
     {"vkCreateDescriptorPool", ELIXIR_VK_PROC(elixir_vk_sysv_vkCreateDescriptorPool), VK_API_VERSION_1_0, nullptr, CommandLevel::kDevice, kCommandCore | kCommandLibvulkanExport},
-    {"vkCreateDescriptorSetLayout", ELIXIR_VK_PROC(elixir_vk_intercept_vkCreateDescriptorSetLayout), VK_API_VERSION_1_0, nullptr, CommandLevel::kDevice, kCommandCore | kCommandIntercepted | kCommandLibvulkanExport},
-    {"vkCreateDescriptorUpdateTemplate", ELIXIR_VK_PROC(elixir_vk_intercept_vkCreateDescriptorUpdateTemplate), VK_API_VERSION_1_1, nullptr, CommandLevel::kDevice, kCommandCore | kCommandIntercepted | kCommandLibvulkanExport},
-    {"vkCreateDescriptorUpdateTemplateKHR", ELIXIR_VK_PROC(elixir_vk_intercept_vkCreateDescriptorUpdateTemplateKHR), 0, "VK_KHR_descriptor_update_template", CommandLevel::kDevice, kCommandIntercepted | kCommandAlias},
+    {"vkCreateDescriptorSetLayout", ELIXIR_VK_PROC(elixir_vk_sysv_vkCreateDescriptorSetLayout), VK_API_VERSION_1_0, nullptr, CommandLevel::kDevice, kCommandCore | kCommandLibvulkanExport},
+    {"vkCreateDescriptorUpdateTemplate", ELIXIR_VK_PROC(elixir_vk_sysv_vkCreateDescriptorUpdateTemplate), VK_API_VERSION_1_1, nullptr, CommandLevel::kDevice, kCommandCore | kCommandLibvulkanExport},
+    {"vkCreateDescriptorUpdateTemplateKHR", ELIXIR_VK_PROC(elixir_vk_sysv_vkCreateDescriptorUpdateTemplateKHR), 0, "VK_KHR_descriptor_update_template", CommandLevel::kDevice, kCommandAlias},
     {"vkCreateDevice", ELIXIR_VK_PROC(elixir_vk_intercept_vkCreateDevice), VK_API_VERSION_1_0, nullptr, CommandLevel::kInstance, kCommandCore | kCommandIntercepted | kCommandLibvulkanExport},
     {"vkCreateDisplayModeKHR", ELIXIR_VK_PROC(elixir_vk_sysv_vkCreateDisplayModeKHR), 0, "VK_KHR_display", CommandLevel::kInstance, 0},
     {"vkCreateDisplayPlaneSurfaceKHR", ELIXIR_VK_PROC(elixir_vk_sysv_vkCreateDisplayPlaneSurfaceKHR), 0, "VK_KHR_display", CommandLevel::kInstance, 0},
@@ -3801,21 +3905,21 @@ const CommandInfo kCommands[kCommandCount] = {
     {"vkCreateOpticalFlowSessionNV", ELIXIR_VK_PROC(elixir_vk_sysv_vkCreateOpticalFlowSessionNV), 0, "VK_NV_optical_flow", CommandLevel::kDevice, 0},
     {"vkCreatePipelineBinariesKHR", ELIXIR_VK_PROC(elixir_vk_sysv_vkCreatePipelineBinariesKHR), 0, "VK_KHR_pipeline_binary", CommandLevel::kDevice, 0},
     {"vkCreatePipelineCache", ELIXIR_VK_PROC(elixir_vk_sysv_vkCreatePipelineCache), VK_API_VERSION_1_0, nullptr, CommandLevel::kDevice, kCommandCore | kCommandLibvulkanExport},
-    {"vkCreatePipelineLayout", ELIXIR_VK_PROC(elixir_vk_intercept_vkCreatePipelineLayout), VK_API_VERSION_1_0, nullptr, CommandLevel::kDevice, kCommandCore | kCommandIntercepted | kCommandLibvulkanExport},
+    {"vkCreatePipelineLayout", ELIXIR_VK_PROC(elixir_vk_sysv_vkCreatePipelineLayout), VK_API_VERSION_1_0, nullptr, CommandLevel::kDevice, kCommandCore | kCommandLibvulkanExport},
     {"vkCreatePrivateDataSlot", ELIXIR_VK_PROC(elixir_vk_sysv_vkCreatePrivateDataSlot), VK_API_VERSION_1_3, nullptr, CommandLevel::kDevice, kCommandCore | kCommandLibvulkanExport},
     {"vkCreatePrivateDataSlotEXT", ELIXIR_VK_PROC(elixir_vk_sysv_vkCreatePrivateDataSlotEXT), 0, "VK_EXT_private_data", CommandLevel::kDevice, kCommandAlias},
     {"vkCreateQueryPool", ELIXIR_VK_PROC(elixir_vk_sysv_vkCreateQueryPool), VK_API_VERSION_1_0, nullptr, CommandLevel::kDevice, kCommandCore | kCommandLibvulkanExport},
     {"vkCreateRayTracingPipelinesKHR", ELIXIR_VK_PROC(elixir_vk_sysv_vkCreateRayTracingPipelinesKHR), 0, "VK_KHR_ray_tracing_pipeline", CommandLevel::kDevice, 0},
     {"vkCreateRayTracingPipelinesNV", ELIXIR_VK_PROC(elixir_vk_sysv_vkCreateRayTracingPipelinesNV), 0, "VK_NV_ray_tracing", CommandLevel::kDevice, 0},
-    {"vkCreateRenderPass", ELIXIR_VK_PROC(elixir_vk_intercept_vkCreateRenderPass), VK_API_VERSION_1_0, nullptr, CommandLevel::kDevice, kCommandCore | kCommandIntercepted | kCommandLibvulkanExport},
-    {"vkCreateRenderPass2", ELIXIR_VK_PROC(elixir_vk_intercept_vkCreateRenderPass2), VK_API_VERSION_1_2, nullptr, CommandLevel::kDevice, kCommandCore | kCommandIntercepted | kCommandLibvulkanExport},
-    {"vkCreateRenderPass2KHR", ELIXIR_VK_PROC(elixir_vk_intercept_vkCreateRenderPass2KHR), 0, "VK_KHR_create_renderpass2", CommandLevel::kDevice, kCommandIntercepted | kCommandAlias},
+    {"vkCreateRenderPass", ELIXIR_VK_PROC(elixir_vk_sysv_vkCreateRenderPass), VK_API_VERSION_1_0, nullptr, CommandLevel::kDevice, kCommandCore | kCommandLibvulkanExport},
+    {"vkCreateRenderPass2", ELIXIR_VK_PROC(elixir_vk_sysv_vkCreateRenderPass2), VK_API_VERSION_1_2, nullptr, CommandLevel::kDevice, kCommandCore | kCommandLibvulkanExport},
+    {"vkCreateRenderPass2KHR", ELIXIR_VK_PROC(elixir_vk_sysv_vkCreateRenderPass2KHR), 0, "VK_KHR_create_renderpass2", CommandLevel::kDevice, kCommandAlias},
     {"vkCreateSampler", ELIXIR_VK_PROC(elixir_vk_sysv_vkCreateSampler), VK_API_VERSION_1_0, nullptr, CommandLevel::kDevice, kCommandCore | kCommandLibvulkanExport},
     {"vkCreateSamplerYcbcrConversion", ELIXIR_VK_PROC(elixir_vk_sysv_vkCreateSamplerYcbcrConversion), VK_API_VERSION_1_1, nullptr, CommandLevel::kDevice, kCommandCore | kCommandLibvulkanExport},
     {"vkCreateSamplerYcbcrConversionKHR", ELIXIR_VK_PROC(elixir_vk_sysv_vkCreateSamplerYcbcrConversionKHR), 0, "VK_KHR_sampler_ycbcr_conversion", CommandLevel::kDevice, kCommandAlias},
     {"vkCreateSemaphore", ELIXIR_VK_PROC(elixir_vk_sysv_vkCreateSemaphore), VK_API_VERSION_1_0, nullptr, CommandLevel::kDevice, kCommandCore | kCommandLibvulkanExport},
     {"vkCreateShaderInstrumentationARM", ELIXIR_VK_PROC(elixir_vk_sysv_vkCreateShaderInstrumentationARM), 0, "VK_ARM_shader_instrumentation", CommandLevel::kDevice, 0},
-    {"vkCreateShaderModule", ELIXIR_VK_PROC(elixir_vk_intercept_vkCreateShaderModule), VK_API_VERSION_1_0, nullptr, CommandLevel::kDevice, kCommandCore | kCommandIntercepted | kCommandLibvulkanExport},
+    {"vkCreateShaderModule", ELIXIR_VK_PROC(elixir_vk_sysv_vkCreateShaderModule), VK_API_VERSION_1_0, nullptr, CommandLevel::kDevice, kCommandCore | kCommandLibvulkanExport},
     {"vkCreateShadersEXT", ELIXIR_VK_PROC(elixir_vk_sysv_vkCreateShadersEXT), 0, "VK_EXT_shader_object", CommandLevel::kDevice, 0},
     {"vkCreateSharedSwapchainsKHR", ELIXIR_VK_PROC(elixir_vk_sysv_vkCreateSharedSwapchainsKHR), 0, "VK_KHR_display_swapchain", CommandLevel::kDevice, 0},
     {"vkCreateSwapchainKHR", ELIXIR_VK_PROC(elixir_vk_intercept_vkCreateSwapchainKHR), 0, "VK_KHR_swapchain", CommandLevel::kDevice, kCommandIntercepted | kCommandLibvulkanExport},
@@ -3843,9 +3947,9 @@ const CommandInfo kCommands[kCommandCount] = {
     {"vkDestroyDebugUtilsMessengerEXT", ELIXIR_VK_PROC(elixir_vk_intercept_vkDestroyDebugUtilsMessengerEXT), 0, "VK_EXT_debug_utils", CommandLevel::kInstance, kCommandIntercepted},
     {"vkDestroyDeferredOperationKHR", ELIXIR_VK_PROC(elixir_vk_sysv_vkDestroyDeferredOperationKHR), 0, "VK_KHR_deferred_host_operations", CommandLevel::kDevice, 0},
     {"vkDestroyDescriptorPool", ELIXIR_VK_PROC(elixir_vk_sysv_vkDestroyDescriptorPool), VK_API_VERSION_1_0, nullptr, CommandLevel::kDevice, kCommandCore | kCommandLibvulkanExport},
-    {"vkDestroyDescriptorSetLayout", ELIXIR_VK_PROC(elixir_vk_intercept_vkDestroyDescriptorSetLayout), VK_API_VERSION_1_0, nullptr, CommandLevel::kDevice, kCommandCore | kCommandIntercepted | kCommandLibvulkanExport},
-    {"vkDestroyDescriptorUpdateTemplate", ELIXIR_VK_PROC(elixir_vk_intercept_vkDestroyDescriptorUpdateTemplate), VK_API_VERSION_1_1, nullptr, CommandLevel::kDevice, kCommandCore | kCommandIntercepted | kCommandLibvulkanExport},
-    {"vkDestroyDescriptorUpdateTemplateKHR", ELIXIR_VK_PROC(elixir_vk_intercept_vkDestroyDescriptorUpdateTemplateKHR), 0, "VK_KHR_descriptor_update_template", CommandLevel::kDevice, kCommandIntercepted | kCommandAlias},
+    {"vkDestroyDescriptorSetLayout", ELIXIR_VK_PROC(elixir_vk_sysv_vkDestroyDescriptorSetLayout), VK_API_VERSION_1_0, nullptr, CommandLevel::kDevice, kCommandCore | kCommandLibvulkanExport},
+    {"vkDestroyDescriptorUpdateTemplate", ELIXIR_VK_PROC(elixir_vk_sysv_vkDestroyDescriptorUpdateTemplate), VK_API_VERSION_1_1, nullptr, CommandLevel::kDevice, kCommandCore | kCommandLibvulkanExport},
+    {"vkDestroyDescriptorUpdateTemplateKHR", ELIXIR_VK_PROC(elixir_vk_sysv_vkDestroyDescriptorUpdateTemplateKHR), 0, "VK_KHR_descriptor_update_template", CommandLevel::kDevice, kCommandAlias},
     {"vkDestroyDevice", ELIXIR_VK_PROC(elixir_vk_intercept_vkDestroyDevice), VK_API_VERSION_1_0, nullptr, CommandLevel::kDevice, kCommandCore | kCommandIntercepted | kCommandLibvulkanExport},
     {"vkDestroyEvent", ELIXIR_VK_PROC(elixir_vk_sysv_vkDestroyEvent), VK_API_VERSION_1_0, nullptr, CommandLevel::kDevice, kCommandCore | kCommandLibvulkanExport},
     {"vkDestroyExternalComputeQueueNV", ELIXIR_VK_PROC(elixir_vk_sysv_vkDestroyExternalComputeQueueNV), 0, "VK_NV_external_compute_queue", CommandLevel::kDevice, 0},
@@ -3863,18 +3967,18 @@ const CommandInfo kCommands[kCommandCount] = {
     {"vkDestroyPipeline", ELIXIR_VK_PROC(elixir_vk_intercept_vkDestroyPipeline), VK_API_VERSION_1_0, nullptr, CommandLevel::kDevice, kCommandCore | kCommandIntercepted | kCommandLibvulkanExport},
     {"vkDestroyPipelineBinaryKHR", ELIXIR_VK_PROC(elixir_vk_sysv_vkDestroyPipelineBinaryKHR), 0, "VK_KHR_pipeline_binary", CommandLevel::kDevice, 0},
     {"vkDestroyPipelineCache", ELIXIR_VK_PROC(elixir_vk_sysv_vkDestroyPipelineCache), VK_API_VERSION_1_0, nullptr, CommandLevel::kDevice, kCommandCore | kCommandLibvulkanExport},
-    {"vkDestroyPipelineLayout", ELIXIR_VK_PROC(elixir_vk_intercept_vkDestroyPipelineLayout), VK_API_VERSION_1_0, nullptr, CommandLevel::kDevice, kCommandCore | kCommandIntercepted | kCommandLibvulkanExport},
+    {"vkDestroyPipelineLayout", ELIXIR_VK_PROC(elixir_vk_sysv_vkDestroyPipelineLayout), VK_API_VERSION_1_0, nullptr, CommandLevel::kDevice, kCommandCore | kCommandLibvulkanExport},
     {"vkDestroyPrivateDataSlot", ELIXIR_VK_PROC(elixir_vk_sysv_vkDestroyPrivateDataSlot), VK_API_VERSION_1_3, nullptr, CommandLevel::kDevice, kCommandCore | kCommandLibvulkanExport},
     {"vkDestroyPrivateDataSlotEXT", ELIXIR_VK_PROC(elixir_vk_sysv_vkDestroyPrivateDataSlotEXT), 0, "VK_EXT_private_data", CommandLevel::kDevice, kCommandAlias},
     {"vkDestroyQueryPool", ELIXIR_VK_PROC(elixir_vk_sysv_vkDestroyQueryPool), VK_API_VERSION_1_0, nullptr, CommandLevel::kDevice, kCommandCore | kCommandLibvulkanExport},
-    {"vkDestroyRenderPass", ELIXIR_VK_PROC(elixir_vk_intercept_vkDestroyRenderPass), VK_API_VERSION_1_0, nullptr, CommandLevel::kDevice, kCommandCore | kCommandIntercepted | kCommandLibvulkanExport},
+    {"vkDestroyRenderPass", ELIXIR_VK_PROC(elixir_vk_sysv_vkDestroyRenderPass), VK_API_VERSION_1_0, nullptr, CommandLevel::kDevice, kCommandCore | kCommandLibvulkanExport},
     {"vkDestroySampler", ELIXIR_VK_PROC(elixir_vk_sysv_vkDestroySampler), VK_API_VERSION_1_0, nullptr, CommandLevel::kDevice, kCommandCore | kCommandLibvulkanExport},
     {"vkDestroySamplerYcbcrConversion", ELIXIR_VK_PROC(elixir_vk_sysv_vkDestroySamplerYcbcrConversion), VK_API_VERSION_1_1, nullptr, CommandLevel::kDevice, kCommandCore | kCommandLibvulkanExport},
     {"vkDestroySamplerYcbcrConversionKHR", ELIXIR_VK_PROC(elixir_vk_sysv_vkDestroySamplerYcbcrConversionKHR), 0, "VK_KHR_sampler_ycbcr_conversion", CommandLevel::kDevice, kCommandAlias},
     {"vkDestroySemaphore", ELIXIR_VK_PROC(elixir_vk_sysv_vkDestroySemaphore), VK_API_VERSION_1_0, nullptr, CommandLevel::kDevice, kCommandCore | kCommandLibvulkanExport},
     {"vkDestroyShaderEXT", ELIXIR_VK_PROC(elixir_vk_sysv_vkDestroyShaderEXT), 0, "VK_EXT_shader_object", CommandLevel::kDevice, 0},
     {"vkDestroyShaderInstrumentationARM", ELIXIR_VK_PROC(elixir_vk_sysv_vkDestroyShaderInstrumentationARM), 0, "VK_ARM_shader_instrumentation", CommandLevel::kDevice, 0},
-    {"vkDestroyShaderModule", ELIXIR_VK_PROC(elixir_vk_intercept_vkDestroyShaderModule), VK_API_VERSION_1_0, nullptr, CommandLevel::kDevice, kCommandCore | kCommandIntercepted | kCommandLibvulkanExport},
+    {"vkDestroyShaderModule", ELIXIR_VK_PROC(elixir_vk_sysv_vkDestroyShaderModule), VK_API_VERSION_1_0, nullptr, CommandLevel::kDevice, kCommandCore | kCommandLibvulkanExport},
     {"vkDestroySurfaceKHR", ELIXIR_VK_PROC(elixir_vk_intercept_vkDestroySurfaceKHR), 0, "VK_KHR_surface", CommandLevel::kInstance, kCommandIntercepted | kCommandLibvulkanExport},
     {"vkDestroySwapchainKHR", ELIXIR_VK_PROC(elixir_vk_intercept_vkDestroySwapchainKHR), 0, "VK_KHR_swapchain", CommandLevel::kDevice, kCommandIntercepted | kCommandLibvulkanExport},
     {"vkDestroyTensorARM", ELIXIR_VK_PROC(elixir_vk_sysv_vkDestroyTensorARM), 0, "VK_ARM_tensors", CommandLevel::kDevice, 0},
@@ -3884,7 +3988,7 @@ const CommandInfo kCommands[kCommandCount] = {
     {"vkDestroyVideoSessionParametersKHR", ELIXIR_VK_PROC(elixir_vk_sysv_vkDestroyVideoSessionParametersKHR), 0, "VK_KHR_video_queue", CommandLevel::kDevice, 0},
     {"vkDeviceWaitIdle", ELIXIR_VK_PROC(elixir_vk_intercept_vkDeviceWaitIdle), VK_API_VERSION_1_0, nullptr, CommandLevel::kDevice, kCommandCore | kCommandIntercepted | kCommandLibvulkanExport},
     {"vkDisplayPowerControlEXT", ELIXIR_VK_PROC(elixir_vk_sysv_vkDisplayPowerControlEXT), 0, "VK_EXT_display_control", CommandLevel::kDevice, 0},
-    {"vkEndCommandBuffer", ELIXIR_VK_PROC(elixir_vk_intercept_vkEndCommandBuffer), VK_API_VERSION_1_0, nullptr, CommandLevel::kDevice, kCommandCore | kCommandIntercepted | kCommandLibvulkanExport},
+    {"vkEndCommandBuffer", ELIXIR_VK_PROC(elixir_vk_sysv_vkEndCommandBuffer), VK_API_VERSION_1_0, nullptr, CommandLevel::kDevice, kCommandCore | kCommandLibvulkanExport},
     {"vkEnumerateDeviceExtensionProperties", ELIXIR_VK_PROC(elixir_vk_intercept_vkEnumerateDeviceExtensionProperties), VK_API_VERSION_1_0, nullptr, CommandLevel::kInstance, kCommandCore | kCommandIntercepted | kCommandLibvulkanExport},
     {"vkEnumerateDeviceLayerProperties", ELIXIR_VK_PROC(elixir_vk_sysv_vkEnumerateDeviceLayerProperties), VK_API_VERSION_1_0, nullptr, CommandLevel::kInstance, kCommandCore | kCommandLibvulkanExport},
     {"vkEnumerateInstanceExtensionProperties", ELIXIR_VK_PROC(elixir_vk_intercept_vkEnumerateInstanceExtensionProperties), VK_API_VERSION_1_0, nullptr, CommandLevel::kGlobal, kCommandCore | kCommandIntercepted | kCommandLibvulkanExport},
@@ -3955,8 +4059,8 @@ const CommandInfo kCommands[kCommandCount] = {
     {"vkGetDeviceMemoryOpaqueCaptureAddressKHR", ELIXIR_VK_PROC(elixir_vk_sysv_vkGetDeviceMemoryOpaqueCaptureAddressKHR), 0, "VK_KHR_buffer_device_address", CommandLevel::kDevice, kCommandAlias},
     {"vkGetDeviceMicromapCompatibilityEXT", ELIXIR_VK_PROC(elixir_vk_sysv_vkGetDeviceMicromapCompatibilityEXT), 0, "VK_EXT_opacity_micromap", CommandLevel::kDevice, 0},
     {"vkGetDeviceProcAddr", ELIXIR_VK_PROC(elixir_vk_intercept_vkGetDeviceProcAddr), VK_API_VERSION_1_0, nullptr, CommandLevel::kDevice, kCommandCore | kCommandIntercepted | kCommandLibvulkanExport},
-    {"vkGetDeviceQueue", ELIXIR_VK_PROC(elixir_vk_intercept_vkGetDeviceQueue), VK_API_VERSION_1_0, nullptr, CommandLevel::kDevice, kCommandCore | kCommandIntercepted | kCommandLibvulkanExport},
-    {"vkGetDeviceQueue2", ELIXIR_VK_PROC(elixir_vk_intercept_vkGetDeviceQueue2), VK_API_VERSION_1_1, nullptr, CommandLevel::kDevice, kCommandCore | kCommandIntercepted | kCommandLibvulkanExport},
+    {"vkGetDeviceQueue", ELIXIR_VK_PROC(elixir_vk_sysv_vkGetDeviceQueue), VK_API_VERSION_1_0, nullptr, CommandLevel::kDevice, kCommandCore | kCommandLibvulkanExport},
+    {"vkGetDeviceQueue2", ELIXIR_VK_PROC(elixir_vk_sysv_vkGetDeviceQueue2), VK_API_VERSION_1_1, nullptr, CommandLevel::kDevice, kCommandCore | kCommandLibvulkanExport},
     {"vkGetDeviceSubpassShadingMaxWorkgroupSizeHUAWEI", ELIXIR_VK_PROC(elixir_vk_sysv_vkGetDeviceSubpassShadingMaxWorkgroupSizeHUAWEI), 0, "VK_HUAWEI_subpass_shading", CommandLevel::kDevice, 0},
     {"vkGetDeviceTensorMemoryRequirementsARM", ELIXIR_VK_PROC(elixir_vk_sysv_vkGetDeviceTensorMemoryRequirementsARM), 0, "VK_ARM_tensors", CommandLevel::kDevice, 0},
     {"vkGetDisplayModeProperties2KHR", ELIXIR_VK_PROC(elixir_vk_sysv_vkGetDisplayModeProperties2KHR), 0, "VK_KHR_get_display_properties2", CommandLevel::kInstance, 0},
@@ -4186,9 +4290,9 @@ const CommandInfo kCommands[kCommandCount] = {
     {"vkUnmapMemory2", ELIXIR_VK_PROC(elixir_vk_intercept_vkUnmapMemory2), VK_API_VERSION_1_4, nullptr, CommandLevel::kDevice, kCommandCore | kCommandIntercepted | kCommandLibvulkanExport},
     {"vkUnmapMemory2KHR", ELIXIR_VK_PROC(elixir_vk_intercept_vkUnmapMemory2KHR), 0, "VK_KHR_map_memory2", CommandLevel::kDevice, kCommandIntercepted | kCommandAlias},
     {"vkUnregisterCustomBorderColorEXT", ELIXIR_VK_PROC(elixir_vk_sysv_vkUnregisterCustomBorderColorEXT), 0, "VK_EXT_descriptor_heap", CommandLevel::kDevice, 0},
-    {"vkUpdateDescriptorSetWithTemplate", ELIXIR_VK_PROC(elixir_vk_intercept_vkUpdateDescriptorSetWithTemplate), VK_API_VERSION_1_1, nullptr, CommandLevel::kDevice, kCommandCore | kCommandIntercepted | kCommandLibvulkanExport},
-    {"vkUpdateDescriptorSetWithTemplateKHR", ELIXIR_VK_PROC(elixir_vk_intercept_vkUpdateDescriptorSetWithTemplateKHR), 0, "VK_KHR_descriptor_update_template", CommandLevel::kDevice, kCommandIntercepted | kCommandAlias},
-    {"vkUpdateDescriptorSets", ELIXIR_VK_PROC(elixir_vk_intercept_vkUpdateDescriptorSets), VK_API_VERSION_1_0, nullptr, CommandLevel::kDevice, kCommandCore | kCommandIntercepted | kCommandLibvulkanExport},
+    {"vkUpdateDescriptorSetWithTemplate", ELIXIR_VK_PROC(elixir_vk_sysv_vkUpdateDescriptorSetWithTemplate), VK_API_VERSION_1_1, nullptr, CommandLevel::kDevice, kCommandCore | kCommandLibvulkanExport},
+    {"vkUpdateDescriptorSetWithTemplateKHR", ELIXIR_VK_PROC(elixir_vk_sysv_vkUpdateDescriptorSetWithTemplateKHR), 0, "VK_KHR_descriptor_update_template", CommandLevel::kDevice, kCommandAlias},
+    {"vkUpdateDescriptorSets", ELIXIR_VK_PROC(elixir_vk_sysv_vkUpdateDescriptorSets), VK_API_VERSION_1_0, nullptr, CommandLevel::kDevice, kCommandCore | kCommandLibvulkanExport},
     {"vkUpdateIndirectExecutionSetPipelineEXT", ELIXIR_VK_PROC(elixir_vk_sysv_vkUpdateIndirectExecutionSetPipelineEXT), 0, "VK_EXT_device_generated_commands", CommandLevel::kDevice, 0},
     {"vkUpdateIndirectExecutionSetShaderEXT", ELIXIR_VK_PROC(elixir_vk_sysv_vkUpdateIndirectExecutionSetShaderEXT), 0, "VK_EXT_device_generated_commands", CommandLevel::kDevice, 0},
     {"vkUpdateVideoSessionParametersKHR", ELIXIR_VK_PROC(elixir_vk_sysv_vkUpdateVideoSessionParametersKHR), 0, "VK_KHR_video_queue", CommandLevel::kDevice, 0},
