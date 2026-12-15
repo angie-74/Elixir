@@ -1,6 +1,7 @@
 // Copyright 2026 Elixir Project Authors
 // Licensed under the Apache License, Version 2.0
 
+#include "graphics/renderer_choice.h"
 #include "core/config.h"
 
 #include <cmath>
@@ -13,7 +14,7 @@ namespace elixir::launcher {
 
 namespace {
 
-constexpr const char* kPresentModeNames[] = {"fifo", "mailbox", "immediate"};
+constexpr const char* kPresentModeNames[] = {"fifo", "mailbox", "immediate", "auto", "vsync", "adaptive", "uncapped"};
 
 bool IsValidResolutionScale(double scale) {
   return scale >= kResolutionScaleMin && scale <= kResolutionScaleMax;
@@ -142,6 +143,9 @@ Json ConfigToJson(const LauncherConfig& config) {
   Json& graphics = root.Set("graphics", Json::MakeObject());
   graphics.Set("renderer", config.graphics.renderer);
   graphics.Set("present_mode", ToString(config.graphics.present_mode));
+  graphics.Set("shader_cache", config.graphics.shader_cache);
+  graphics.Set("texture_decoder", config.graphics.texture_decoder);
+  graphics.Set("max_frame_latency", config.graphics.max_frame_latency);
   graphics.Set("resolution_scale", ResolutionScaleOrDefault(config.graphics.resolution_scale));
   graphics.Set("stretch", StretchOrDefault(config.graphics.stretch));
   const bool card_chosen = IsGraphicsCardId(config.graphics.gpu_id);
@@ -244,10 +248,19 @@ LauncherConfig ConfigFromJson(const Json& json, std::vector<std::string>* warnin
   if (const Json* graphics = reader.Section("graphics")) {
     std::string renderer = config.graphics.renderer;
     reader.String(graphics, "graphics", "renderer", &renderer);
-    if (renderer != "vulkan") {
+    if (graphics::ValidRenderer(renderer)) {
+      config.graphics.renderer = renderer;
+    } else {
       reader.Warn("graphics.renderer \"" + renderer + "\" is not supported; using vulkan");
     }
     reader.EnumValue(graphics, "graphics", "present_mode", kPresentModeNames, &config.graphics.present_mode);
+    reader.Bool(graphics, "graphics", "shader_cache", &config.graphics.shader_cache);
+    reader.String(graphics, "graphics", "texture_decoder", &config.graphics.texture_decoder);
+    auto& decoder = config.graphics.texture_decoder;
+    if (decoder != "cpu" && decoder != "gpu" && decoder != "compressed") decoder = "auto";
+    reader.String(graphics, "graphics", "max_frame_latency", &config.graphics.max_frame_latency);
+    auto& latency = config.graphics.max_frame_latency;
+    if (latency.size() != 1 || latency[0] < '0' || latency[0] > '3') latency = "0";
     if (const Json* scale = graphics->Find("resolution_scale")) {
       const double value = scale->AsDouble(-1.0);
       if (!IsValidResolutionScale(value)) {

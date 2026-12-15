@@ -24,12 +24,21 @@ enum class PresentModePolicy {
   kFifo,
   kMailbox,
   kImmediate,
+  kAdaptive,
 };
 
 PresentModePolicy ResolvePresentModePolicy(std::string_view vsync_value,
                                            std::string_view frame_rate_value,
                                            std::string_view present_mode = "auto");
 PresentModePolicy CachedPresentModePolicy();
+unsigned MaxFrameLatency();
+
+bool EnablePresentWaitForSurface(VkPhysicalDevice physical, VkSurfaceKHR surface,
+                                 PFN_vkGetPhysicalDeviceSurfaceCapabilities2KHR query);
+void RegisterPresentWait(VkDevice device, VkSwapchainKHR chain, PFN_vkWaitForPresent2KHR wait);
+void ForgetPresentWait(VkDevice device, VkSwapchainKHR chain);
+VkResult PresentWithLatency(PFN_vkQueuePresentKHR present, VkQueue queue, const VkPresentInfoKHR* info,
+                            unsigned latency);
 
 std::optional<VkPresentModeKHR> ExplicitPresentMode(PresentModePolicy policy);
 

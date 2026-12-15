@@ -20,6 +20,7 @@ struct Etc2EmulatedFormat {
   EtcFormat etc_format = EtcFormat::kEtc2Rgb8;
 };
 
+VkFormat EtcBcFormat(VkFormat format);
 bool LookupEmulatedEtc2Format(VkFormat format, Etc2EmulatedFormat* out);
 
 VkFormatFeatureFlags EmulatedEtc2FormatFeatures(VkFormatFeatureFlags host_features);
@@ -41,6 +42,7 @@ struct Etc2Statistics {
   std::uint64_t images = 0;
   std::uint64_t recorded_uploads = 0;
   std::uint64_t decoded_uploads = 0;
+  std::uint64_t gpu_uploads = 0;
   std::uint64_t compressed_bytes = 0;
   std::uint64_t failures = 0;
   std::uint64_t dropped_readbacks = 0;
@@ -67,11 +69,12 @@ class VulkanEtc2Emulation final {
 
   void RegisterDevice(VkDevice device, VkPhysicalDevice physical_device, bool emulated,
                       const VkPhysicalDeviceMemoryProperties& memory,
-                      PFN_vkGetDeviceProcAddr get_device_proc_addr);
+                      PFN_vkGetDeviceProcAddr get_device_proc_addr, const VkDeviceCreateInfo* creation = nullptr);
   void DestroyDevice(VkDevice device);
 
   bool Active() const;
   bool Emulates(VkDevice device);
+  bool UsesBc(VkDevice device);
   bool IsEmulatedImage(VkImage image);
 
   bool HostImageCreateInfo(VkDevice device, const VkImageCreateInfo& info, VkImageCreateInfo* host,
@@ -111,6 +114,8 @@ class VulkanEtc2Emulation final {
   void PrepareSubmit(const VkCommandBuffer* command_buffers, std::uint32_t count);
   void PrepareSubmissions(const VkSubmitInfo* submits, std::uint32_t count);
   void PrepareSubmissions(const VkSubmitInfo2* submits, std::uint32_t count);
+  void PrepareSubmissions(VkQueue queue, const VkSubmitInfo* submits, std::uint32_t count);
+  void PrepareSubmissions(VkQueue queue, const VkSubmitInfo2* submits, std::uint32_t count);
   void ReleaseCommandBuffer(VkCommandBuffer command_buffer);
 
   Etc2Statistics Statistics() const;

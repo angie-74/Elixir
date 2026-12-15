@@ -1364,7 +1364,7 @@ void GameWindow::MaybeRequestResizeReadiness() {
 }
 
 void GameWindow::MaybeRecoverVulkanSurface() {
-  if (!surface_.active()) {
+  if (minimized_ || !surface_.active()) {
     return;
   }
   mwindow::VulkanSurfaceRecoveryRequest request;

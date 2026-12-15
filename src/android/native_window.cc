@@ -511,6 +511,19 @@ void ResetSurfaceRenderScales() {
   }
 }
 
+HWND ResolveEglWindow(void* handle) noexcept {
+  auto* window = static_cast<ANativeWindow*>(handle);
+  {
+    Registry& registry = GetRegistry();
+    std::lock_guard<std::mutex> lock(registry.mutex);
+    if (registry.live.find(window) == registry.live.end() || !TryAcquire(window)) return nullptr;
+  }
+  NativeWindowInfo info{};
+  GetNativeWindowInfo(window, &info);
+  Release(window);
+  return !info.abandoned && IsWindow(info.hwnd) ? info.hwnd : nullptr;
+}
+
 bool GetNativeWindowInfo(ANativeWindow* window, NativeWindowInfo* info) {
   if (window == nullptr || info == nullptr) return false;
   std::lock_guard<std::mutex> lock(window->mutex);

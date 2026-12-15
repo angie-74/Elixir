@@ -18,7 +18,9 @@ add_library(elixir_android STATIC
   "${ELIXIR_ANDROID_SRC}/sensors.cc"
   "${ELIXIR_ANDROID_SRC}/system.cc"
   "${ELIXIR_ANDROID_SRC}/egl.cc"
+  "${ELIXIR_ANDROID_SRC}/egl_cache.cc"
   "${ELIXIR_ANDROID_SRC}/gles.cc"
+  "${ELIXIR_ANDROID_SRC}/gl_programs.cc"
   "${ELIXIR_ANDROID_SRC}/mediandk.cc"
   "${ELIXIR_ANDROID_SRC}/media_decoder.cc"
   "${CMAKE_SOURCE_DIR}/src/libc_shim/vulkan_etc1_sky_transcoder.cc"
@@ -27,7 +29,7 @@ elixir_target(elixir_android)
 target_include_directories(elixir_android PRIVATE "${CMAKE_SOURCE_DIR}/include")
 target_link_libraries(elixir_android PUBLIC
   elixir_bionic elixir_linker elixir_platform_windows zlibstatic
-  user32 gdi32 dxgi dwmapi advapi32 mfplat mfuuid wmcodecdspuuid ole32 delayimp)
+  user32 gdi32 bcrypt dxgi dwmapi advapi32 mfplat mfuuid wmcodecdspuuid ole32 delayimp)
 target_link_options(elixir_android INTERFACE "/DELAYLOAD:mfplat.dll")
 if(TARGET elixir_vulkan)
   target_link_libraries(elixir_android PUBLIC elixir_vulkan)
@@ -35,7 +37,10 @@ if(TARGET elixir_vulkan)
 endif()
 
 if(BUILD_TESTING)
-  add_executable(elixir_android_test "${CMAKE_SOURCE_DIR}/tests/windows/android/android_test.cc")
+  add_executable(elixir_android_test "${CMAKE_SOURCE_DIR}/tests/windows/android/android_test.cc"
+    "${CMAKE_SOURCE_DIR}/tests/windows/android/egl_cache_test.cc"
+    "${CMAKE_SOURCE_DIR}/tests/windows/android/gl_programs_test.cc"
+    "${CMAKE_SOURCE_DIR}/tests/windows/android/egl_driver_test.cc")
   elixir_target(elixir_android_test)
   target_link_libraries(elixir_android_test PRIVATE elixir_android GTest::gtest)
   target_compile_definitions(elixir_android_test PRIVATE

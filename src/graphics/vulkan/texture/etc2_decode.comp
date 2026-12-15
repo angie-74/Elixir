@@ -1,0 +1,112 @@
+#version 450
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(std430, set = 0, binding = 0) readonly buffer Blocks {
+  uint words[];
+} blocks;
+
+layout(std430, set = 0, binding = 1) writeonly buffer Texels {
+  uint words[];
+} texels;
+
+layout(push_constant) uniform Job {
+  uint format;
+  uint width;
+  uint height;
+  uint blocks_wide;
+  uint blocks_high;
+  uint source_word;
+  uint source_row_words;
+  uint source_layer_words;
+  uint target_word;
+  uint target_row_words;
+  uint target_layer_words;
+} job;
+
+#include "etc2_blocks.glsl"
+
+void main() {
+  const uint bx = gl_GlobalInvocationID.x;
+  const uint by = gl_GlobalInvocationID.y;
+  const uint layer = gl_GlobalInvocationID.z;
+  if (bx >= job.blocks_wide || by >= job.blocks_high) {
+    return;
+  }
+  const bool wide = job.format == kRgba8 || job.format == kRg11 || job.format == kRg11Signed;
+  const uint block_words = wide ? 4u : 2u;
+  const uint source = job.source_word + layer * job.source_layer_words +
+                      by * job.source_row_words + bx * block_words;
+  uint first[8];
+  uint second[8];
+  Bytes(blocks.words[source], blocks.words[source + 1u], first);
+  if (wide) {
+    Bytes(blocks.words[source + 2u], blocks.words[source + 3u], second);
+  }
+  const uint target = job.target_word + layer * job.target_layer_words;
+
+  if (job.format == kRgb8 || job.format == kRgb8A1 || job.format == kRgba8) {
+    uint rgba[16];
+    if (job.format == kRgba8) {
+      DecodeRgb(second, false, rgba);
+    } else {
+      DecodeRgb(first, job.format == kRgb8A1, rgba);
+    }
+    for (uint y = 0u; y < 4u; ++y) {
+      const uint py = by * 4u + y;
+      if (py >= job.height) {
+        break;
+      }
+      for (uint x = 0u; x < 4u; ++x) {
+        const uint px = bx * 4u + x;
+        if (px >= job.width) {
+          break;
+        }
+        const int texel = int(x * 4u + y);
+        uint value = rgba[texel];
+        if (job.format == kRgba8) {
+          const int alpha = clamp(int(first[0]) + EacModifier(first, texel) * int(first[1] >> 4), 0, 255);
+          value = (value & 0x00ffffffu) | (uint(alpha) << 24);
+        }
+        texels.words[target + py * job.target_row_words + px] = value;
+      }
+    }
+    return;
+  }
+
+  const bool is_signed = job.format == kR11Signed || job.format == kRg11Signed;
+  if (job.format == kR11 || job.format == kR11Signed) {
+    for (uint y = 0u; y < 4u; ++y) {
+      const uint py = by * 4u + y;
+      if (py >= job.height) {
+        break;
+      }
+      for (uint pair = 0u; pair < 2u; ++pair) {
+        const uint px = bx * 4u + pair * 2u;
+        if (px >= job.width) {
+          break;
+        }
+        const uint low = DecodeR11(first, int(pair * 8u + y), is_signed);
+        const uint high = DecodeR11(first, int(pair * 8u + 4u + y), is_signed);
+        texels.words[target + py * job.target_row_words + px / 2u] = low | (high << 16);
+      }
+    }
+    return;
+  }
+
+  for (uint y = 0u; y < 4u; ++y) {
+    const uint py = by * 4u + y;
+    if (py >= job.height) {
+      break;
+    }
+    for (uint x = 0u; x < 4u; ++x) {
+      const uint px = bx * 4u + x;
+      if (px >= job.width) {
+        break;
+      }
+      const int texel = int(x * 4u + y);
+      texels.words[target + py * job.target_row_words + px] =
+          DecodeR11(first, texel, is_signed) | (DecodeR11(second, texel, is_signed) << 16);
+    }
+  }
+}

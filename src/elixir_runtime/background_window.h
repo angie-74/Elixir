@@ -35,6 +35,7 @@ void StartBackgroundWatch(const BackgroundOptions& options, BackgroundMute mute,
 void StopBackgroundWatch();
 bool WindowInBackground();
 std::uint64_t BackgroundFramesPaced();
+void SetWindowMinimized(bool minimized);
 void PaceBackgroundFrame();
 
 }

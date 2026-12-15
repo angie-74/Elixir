@@ -46,6 +46,7 @@
 
 #if defined(ELIXIR_RUNTIME_HAS_ANDROID)
 #include "android/android.h"
+#include "android/egl_driver.h"
 #endif
 #if defined(ELIXIR_RUNTIME_HAS_AUDIO_JNI)
 #include "audio/wasapi_audio.h"
@@ -158,16 +159,20 @@ void OnVulkanPresent(VkResult result) {
     PaceBackgroundFrame();
   } else if (result == VK_ERROR_OUT_OF_DATE_KHR) {
     mocktail::window::NoteVulkanSurfaceOutOfDate();
+    PaceBackgroundFrame();
   }
 }
 #endif
 
 std::uint64_t PresentedFrames() {
+  std::uint64_t count = 0;
 #if defined(ELIXIR_RUNTIME_HAS_VULKAN)
-  return vulkan::PresentedFrameCount();
-#else
-  return 0;
+  count += vulkan::PresentedFrameCount();
 #endif
+#if defined(ELIXIR_RUNTIME_HAS_ANDROID)
+  count += android::EglFrames();
+#endif
+  return count;
 }
 
 std::string ReferenceReport() {
@@ -334,6 +339,9 @@ bool GameSession::Open(const GameSessionOptions& options, std::string* error) {
 #endif
 #if defined(ELIXIR_RUNTIME_HAS_VULKAN)
   vulkan::SetPresentHook(&OnVulkanPresent);
+#if defined(ELIXIR_RUNTIME_HAS_ANDROID)
+  android::SetEglPresentHook([](bool lost) { OnVulkanPresent(lost ? VK_ERROR_OUT_OF_DATE_KHR : VK_SUCCESS); });
+#endif
 #endif
   opened_ms_ = GetTickCount64();
   Log("game window " + std::to_string(snapshot.pixel_width) + "x" + std::to_string(snapshot.pixel_height) +
@@ -425,6 +433,8 @@ void GameSession::PumpOnce() {
 void GameSession::HandleEvents() {
   window::HostWindowEvent event;
   while (window_->PollHostEvent(&event)) {
+    if (event.type == window::HostWindowEventType::kMinimized) SetWindowMinimized(true);
+    if (event.type == window::HostWindowEventType::kRestored) SetWindowMinimized(false);
     if (event.type == window::HostWindowEventType::kResized) {
 #if defined(ELIXIR_RUNTIME_HAS_ANDROID)
       android::ResizeNativeWindow(static_cast<ANativeWindow*>(native_window_), static_cast<int>(event.pixel_width),
@@ -552,9 +562,13 @@ bool GameSession::presented() const { return window_ != nullptr && window_->HasP
 std::uint64_t GameSession::frames() const { return PresentedFrames(); }
 
 void GameSession::Close(void* surface) {
+  SetWindowMinimized(false);
   StopInput();
 #if defined(ELIXIR_RUNTIME_HAS_VULKAN)
   vulkan::SetPresentHook(nullptr);
+#if defined(ELIXIR_RUNTIME_HAS_ANDROID)
+  android::SetEglPresentHook(nullptr);
+#endif
 #endif
 #if defined(ELIXIR_RUNTIME_HAS_ANDROID)
   if (surface != nullptr) android::AssociateSurface(surface, nullptr);

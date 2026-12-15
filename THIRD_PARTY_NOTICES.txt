@@ -12,6 +12,27 @@ Mocktail
 - Some Mocktail files carry the note "Includes changes by vii from
   CoderDayton/nightcap"; those notices are preserved in the files.
 
+Blox7
+-----
+
+The Vulkan ETC2/EAC compute shaders in src/graphics/vulkan/texture and their
+compiled SPIR-V in src/graphics/vulkan/generated/etc2_gpu.inc come from
+[Zephkek/Blox7](https://github.com/Zephkek/Blox7/tree/90cebba546a6f594a07a78e8b187071313b10fa7/src/graphics/shaders).
+The CPU fallback in src/graphics/vulkan/etc2_gpu.cc adapts the block encoders from
+[src/graphics/etc2_bc_encoder.cc](https://github.com/Zephkek/Blox7/blob/90cebba546a6f594a07a78e8b187071313b10fa7/src/graphics/etc2_bc_encoder.cc).
+Elixir integrates these encoders with its own upload, resource management and shader generation code.
+
+Blox7 and Studio7
+Copyright 2026 Zeph
+https://github.com/Zephkek/Blox7
+Licensed under the Apache License, Version 2.0.
+
+Blox7's Android runtime is based on Mocktail (https://github.com/komaruworld/mocktail),
+Copyright 2026 komaruworld, also under the Apache License, Version 2.0. Most of
+Mocktail's files were changed for Blox7.
+
+Third-party code in Blox7 and Studio7 keeps its own copyright and license.
+
 AssetStudio Texture2DDecoderNative (ETC1 block decoder)
 -------------------------------------------------------
 

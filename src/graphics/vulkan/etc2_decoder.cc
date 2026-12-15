@@ -666,6 +666,7 @@ struct DecodeBand {
 
 struct DecodeBandQueue {
   std::vector<DecodeBand> bands;
+  EtcBlockEncoder encoder = nullptr;
   std::atomic<std::size_t> next{0};
   std::mutex mutex;
   std::condition_variable completed;
@@ -679,6 +680,10 @@ struct DecodeBandQueue {
       }
       const DecodeBand& band = bands[index];
       const EtcDecodeJob& job = *band.job;
+      if (encoder) {
+        encoder(job, band.first_block_row, band.block_row_count);
+        continue;
+      }
       DecodeEtcImageBlockRows(job.format, job.source, job.source_bytes, job.width, job.height,
                               band.first_block_row, band.block_row_count, job.destination,
                               job.destination_bytes);
@@ -773,6 +778,23 @@ unsigned DecodeWorkerCount() {
   static const unsigned count =
       std::min(kEtcMaximumDecodeThreads, std::max(1U, std::thread::hardware_concurrency() / 2));
   return count;
+}
+
+void EncodeEtcRows(EtcDecodeJob& job, EtcBlockEncoder encoder) {
+  const auto columns = Blocks(job.width);
+  const auto rows = Blocks(job.height);
+  const auto workers = DecodeWorkerCount();
+  if (workers == 1 || rows < 2 || std::uint64_t{columns} * rows < 512) {
+    encoder(job, 0, rows);
+    return;
+  }
+  DecodeBandQueue queue;
+  queue.encoder = encoder;
+  const auto rows_per_band = std::max<std::uint32_t>(1, rows / (workers * 4));
+  for (std::uint32_t first = 0; first < rows; first += rows_per_band) {
+    queue.bands.push_back({&job, first, std::min(rows - first, rows_per_band)});
+  }
+  Pool().Run(&queue, std::min(workers, rows) - 1);
 }
 
 void DecodeEtcJobs(EtcDecodeJob* jobs, std::size_t count, unsigned worker_count) {

@@ -27,7 +27,7 @@ RuntimeSettings ResolveRuntimeSettings(const LaunchOptions& options);
 
 int BuildRuntimeFlagsDocument(const RuntimeSettings& settings, std::string* json, std::string* error,
                               UserFlags* user = nullptr, elixir::fflags::Resolution* resolution = nullptr,
-                              std::string* gpu_report = nullptr);
+                              std::string* gpu_report = nullptr, bool* vulkan_ready = nullptr);
 
 int RunElixirRuntime(const std::vector<std::string>& arguments);
 

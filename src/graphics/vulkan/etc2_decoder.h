@@ -52,9 +52,12 @@ struct EtcDecodeJob {
   bool ok = false;
 };
 
-inline constexpr std::uint64_t kEtcParallelMinimumBlocks = 131072;
+inline constexpr std::uint64_t kEtcParallelMinimumBlocks = 32768;
 inline constexpr unsigned kEtcMaximumDecodeThreads = 4;
 
+using EtcBlockEncoder = void (*)(const EtcDecodeJob&, std::uint32_t, std::uint32_t);
+
+void EncodeEtcRows(EtcDecodeJob& job, EtcBlockEncoder encoder);
 void DecodeEtcJobs(EtcDecodeJob* jobs, std::size_t count, unsigned worker_count);
 
 unsigned DecodeWorkerCount();

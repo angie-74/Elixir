@@ -33,7 +33,8 @@ struct VulkanGraphicsCard {
 std::vector<std::string> GraphicsCardsVulkanDoesNotList(const std::vector<WindowsGraphicsCard>& windows,
                                                         const std::vector<VulkanGraphicsCard>& vulkan);
 
-std::optional<VulkanGpuMemory> DetectVulkanGpuMemory(std::vector<std::string>* not_listed = nullptr);
+std::optional<VulkanGpuMemory> DetectVulkanGpuMemory(std::vector<std::string>* not_listed = nullptr,
+                                                     bool* ready = nullptr);
 
 }
 

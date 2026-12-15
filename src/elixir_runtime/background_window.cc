@@ -6,6 +6,8 @@
 
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
+#include <mutex>
 
 namespace elixir::runtime {
 namespace {
@@ -14,6 +16,9 @@ constexpr DWORD kWatchMilliseconds = 200;
 
 std::atomic<int> g_fps{0};
 std::atomic<bool> g_background{false};
+std::atomic<bool> g_minimized{false};
+std::condition_variable g_restored;
+std::mutex g_minimize_mutex;
 std::atomic<std::uint64_t> g_paced{0};
 BackgroundOptions g_options;
 BackgroundMute g_mute = nullptr;
@@ -113,21 +118,37 @@ bool WindowInBackground() { return g_background.load(std::memory_order_relaxed);
 
 std::uint64_t BackgroundFramesPaced() { return g_paced.load(std::memory_order_relaxed); }
 
+void SetWindowMinimized(bool minimized) {
+  {
+    std::lock_guard<std::mutex> lock(g_minimize_mutex);
+    g_minimized.store(minimized, std::memory_order_release);
+  }
+  if (!minimized) g_restored.notify_all();
+}
+
 void PaceBackgroundFrame() {
   thread_local FramePacer pacer;
-  thread_local bool pacing = false;
-  const int fps = g_fps.load(std::memory_order_relaxed);
-  if (fps <= 0 || !g_background.load(std::memory_order_relaxed)) {
-    if (pacing) {
-      pacer.Reset();
-      pacing = false;
-    }
-    return;
+  thread_local int previous_fps = 0;
+  const bool minimized = g_minimized.load(std::memory_order_acquire);
+  const int limit = g_fps.load(std::memory_order_relaxed);
+  const int fps = minimized ? (limit > 0 && limit < kBackgroundFpsDefault ? limit : kBackgroundFpsDefault)
+                            : g_background.load(std::memory_order_relaxed) ? limit : 0;
+  if (previous_fps != fps) {
+    pacer.Reset();
+    previous_fps = fps;
   }
-  pacing = true;
+  if (fps <= 0) return;
   g_paced.fetch_add(1, std::memory_order_relaxed);
   const std::int64_t wait = pacer.Delay(NowMicroseconds(), 1000000 / fps);
-  if (wait >= 1000) Sleep(static_cast<DWORD>(wait / 1000));
+  if (wait < 1000) return;
+  if (minimized) {
+    std::unique_lock<std::mutex> lock(g_minimize_mutex);
+    g_restored.wait_for(lock, std::chrono::microseconds(wait), [] {
+      return !g_minimized.load(std::memory_order_acquire);
+    });
+  } else {
+    Sleep(static_cast<DWORD>(wait / 1000));
+  }
 }
 
 }

@@ -60,6 +60,8 @@
 #if defined(ELIXIR_RUNTIME_HAS_VULKAN)
 #include "elixir_runtime/gpu_memory.h"
 #include "graphics/vulkan/device_order.h"
+#include "graphics/vulkan/etc2_gpu.h"
+#include "graphics/vulkan/pipeline_cache.h"
 #include "graphics/vulkan/extension_policy.h"
 #include "graphics/vulkan/present_scaling.h"
 #include "graphics/vulkan/window_size_pass.h"
@@ -67,6 +69,9 @@
 
 #if defined(ELIXIR_RUNTIME_HAS_ANDROID)
 #include "android/android.h"
+#include "android/egl_cache.h"
+#include "android/egl_driver.h"
+#include "graphics/renderer_choice.h"
 #endif
 
 #if defined(ELIXIR_RUNTIME_HAS_WINDOW)
@@ -386,7 +391,7 @@ RuntimeSettings ResolveRuntimeSettings(const LaunchOptions& options) {
 
 int BuildRuntimeFlagsDocument(const RuntimeSettings& settings, std::string* json, std::string* error,
                               UserFlags* user_out, elixir::fflags::Resolution* resolution_out,
-                              std::string* gpu_report) {
+                              std::string* gpu_report, bool* vulkan_ready) {
   const mr::RuntimeConfig& config = settings.config.config;
   RuntimeFlagInputs inputs;
   inputs.frame_rate = mr::FrameRatePolicy{};
@@ -396,7 +401,7 @@ int BuildRuntimeFlagsDocument(const RuntimeSettings& settings, std::string* json
   std::vector<std::string> cards_not_listed;
 #if defined(ELIXIR_RUNTIME_HAS_VULKAN)
   if (!config.headless()) {
-    if (const auto gpu = DetectVulkanGpuMemory(&cards_not_listed)) {
+    if (const auto gpu = DetectVulkanGpuMemory(&cards_not_listed, vulkan_ready)) {
       inputs.gpu_adapter_name = gpu->adapter_name;
       inputs.gpu_memory_bytes = gpu->bytes;
       inputs.gpu_memory_source = gpu->source == VulkanGpuMemorySource::kDedicatedVideoMemory
@@ -507,6 +512,18 @@ int RunElixirRuntime(const std::vector<std::string>& arguments) {
   for (const std::string& warning : config.warnings) Log("config warning: " + warning);
   if (run_mode) mr::LogProcessDiagnostics(mr::ProcessDiagnosticStage::kStartup);
 
+  const auto graphics_cache = paths.cache_root() / L"graphics" / ELIXIR_VERSION;
+#if defined(ELIXIR_RUNTIME_HAS_ANDROID)
+  android::ConfigureEglCache(config.launcher.shader_cache ? graphics_cache / L"egl" : std::filesystem::path{});
+#endif
+#if defined(ELIXIR_RUNTIME_HAS_VULKAN)
+  vulkan::ConfigurePipelineCache(config.launcher.shader_cache ? graphics_cache / L"pipelines" : std::filesystem::path{});
+  const auto& decoder = config.launcher.texture_decoder;
+  vulkan::SetEtcGpuMode(decoder == "compressed" && graphics::DevelopmentRenderers() ? vulkan::EtcGpuMode::kCompressed :
+                         decoder == "gpu" ? vulkan::EtcGpuMode::kGpu : decoder == "cpu" ? vulkan::EtcGpuMode::kCpu : vulkan::EtcGpuMode::kAuto);
+  if (!std::getenv("ELIXIR_MAX_FRAME_LATENCY")) _putenv_s("ELIXIR_MAX_FRAME_LATENCY", config.launcher.max_frame_latency.c_str());
+  Log("graphics: texture decoder " + decoder + ", pipeline cache " + (config.launcher.shader_cache ? "enabled" : "disabled"));
+#endif
   const bool timer_1ms = options.timer_resolution_1ms.value_or(config.launcher.timer_resolution_1ms);
   SetMmcssEnabled(options.mmcss.value_or(config.launcher.mmcss));
   std::optional<TimerResolutionScope> timer;
@@ -687,7 +704,8 @@ int RunElixirRuntime(const std::vector<std::string>& arguments) {
     UserFlags user;
     elixir::fflags::Resolution resolution;
     std::string gpu_report;
-    if (BuildRuntimeFlagsDocument(settings, &json, &error, &user, &resolution, &gpu_report) != kExitOk) {
+    bool vulkan_ready = false;
+    if (BuildRuntimeFlagsDocument(settings, &json, &error, &user, &resolution, &gpu_report, &vulkan_ready) != kExitOk) {
       return shutdown(Fail(kExitConfiguration, "runtime Fast Flags: " + error));
     }
     if (!user.error.empty()) {
@@ -708,6 +726,20 @@ int RunElixirRuntime(const std::vector<std::string>& arguments) {
       Log("fast flag " + report.name + " not applied: " + elixir::fflags::FlagStatusName(report.status) +
           (report.detail.empty() ? std::string() : " (" + report.detail + ")"));
     }
+    const auto& renderer = options.renderer.empty() ? config.launcher.renderer : options.renderer;
+#if defined(ELIXIR_RUNTIME_HAS_ANDROID)
+    const bool explicit_gles = graphics::IsGlesRenderer(renderer) && graphics::DevelopmentRenderers();
+    if (explicit_gles || (renderer == "auto" && !vulkan_ready && !config.config.headless())) {
+      if (explicit_gles) _putenv_s("ELIXIR_GLES_BACKEND", renderer.c_str());
+      if (const char* backend = android::SelectedEglDriver()) {
+        resolution.effective.Set("FFlagDebugGraphicsPreferVulkan", "False");
+        resolution.effective.Set("FFlagDebugGraphicsPreferOpenGL", "True");
+        Log(std::string("requesting OpenGL ES from the guest via ") + backend + "; guest support required");
+      } else {
+        Log("no compatible EGL provider found, retaining the guest renderer");
+      }
+    }
+#endif
     effective_flags_json = elixir::fflags::SerializeFlagsJson(resolution.effective);
   }
   std::string fast_flags_json;
@@ -818,8 +850,12 @@ int RunElixirRuntime(const std::vector<std::string>& arguments) {
     if (!options.present_mode.empty()) {
       _putenv_s("ELIXIR_PRESENT_MODE", options.present_mode.c_str());
     } else if (unset("ELIXIR_PRESENT_MODE") && unset("ELIXIR_VSYNC")) {
-      _putenv_s("ELIXIR_VSYNC", "on");
-      present_policy_is_default = true;
+      if (config.launcher.present_mode == "fifo") {
+        _putenv_s("ELIXIR_VSYNC", "on");
+        present_policy_is_default = true;
+      } else {
+        _putenv_s("ELIXIR_PRESENT_MODE", config.launcher.present_mode.c_str());
+      }
     }
   }
   const RenderScale render_scale = Normalized(

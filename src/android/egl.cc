@@ -1,189 +1,315 @@
-// Copyright 2026 Elixir Project Authors
-// Licensed under the Apache License, Version 2.0
-//
-// Ported from Mocktail stubs/libegl_stub.cc (Apache-2.0, Copyright 2026
-// Mocktail Project Authors). Modified by Elixir.
-#include <cstdint>
-#include <cstring>
+#include "android/gles_dispatch.h"
+#include "android/egl_cache.h"
+#include "android/egl_driver.h"
+#include "android/gl_programs.h"
 
-#include "android/android_internal.h"
-#include "bionic/runtime.h"
+#include <cstdlib>
+#include <filesystem>
+#include <mutex>
+#include <string>
+#include <string_view>
+#include <unordered_set>
 
 namespace {
+using namespace elixir::android;
+using namespace elixir::android::gles;
 
-using EGLBoolean = std::uint32_t;
-using EGLint = std::int32_t;
-using EGLenum = std::uint32_t;
-using EGLDisplay = void*;
-using EGLConfig = void*;
-using EGLContext = void*;
-using EGLSurface = void*;
+constexpr int kNone = 0x3038;
+constexpr int kExtensions = 0x3055;
+constexpr int kSuccess = 0x3000;
+constexpr int kContextLost = 0x300e;
+thread_local int last_error = kSuccess;
+std::atomic<EglPresentHook> present_hook{};
+std::atomic<std::uint64_t> egl_frames{};
 
-constexpr EGLBoolean kEglTrue = 1;
-constexpr EGLBoolean kEglFalse = 0;
-constexpr EGLint kEglSuccess = 0x3000;
-constexpr EGLint kEglNotInitialized = 0x3001;
-constexpr EGLint kEglBadAttribute = 0x3004;
-constexpr EGLint kEglBadDisplay = 0x3008;
-constexpr EGLenum kEglOpenGlesApi = 0x30a0;
-constexpr EGLint kEglReadSurface = 0x305A;
-
-thread_local EGLint t_last_error = kEglSuccess;
-thread_local EGLContext t_current_context = nullptr;
-thread_local EGLSurface t_current_draw = nullptr;
-thread_local EGLSurface t_current_read = nullptr;
-
-constexpr EGLDisplay kActiveDisplay = nullptr;
-
-void SetError(EGLint error) { t_last_error = error; }
-
-}
-
-ELIXIR_ANDROID_FN(EGLDisplay, eglGetDisplay)(void* native_display) noexcept {
-  SetError(kEglNotInitialized);
-  return kActiveDisplay;
-}
-
-ELIXIR_ANDROID_FN(EGLBoolean, eglInitialize)(EGLDisplay display, EGLint* major, EGLint* minor) noexcept {
-  SetError(kEglBadDisplay);
-  return kEglFalse;
-}
-
-ELIXIR_ANDROID_FN(EGLBoolean, eglBindAPI)(EGLenum api) noexcept {
-  if (api != kEglOpenGlesApi) {
-    SetError(kEglBadAttribute);
-    return kEglFalse;
+bool Extension(const char* list, std::string_view name) {
+  if (!list) return false;
+  std::string_view rest(list);
+  while (!rest.empty()) {
+    const auto space = rest.find(' ');
+    if (rest.substr(0, space) == name) return true;
+    if (space == rest.npos) break;
+    rest.remove_prefix(space + 1);
   }
-  SetError(kEglSuccess);
-  return kEglTrue;
+  return false;
 }
 
-ELIXIR_ANDROID_FN(EGLBoolean, eglChooseConfig)(EGLDisplay display, const EGLint* attributes, EGLConfig* configs,
-                                               EGLint config_size, EGLint* num_config) noexcept {
-  SetError(kEglBadDisplay);
-  return kEglFalse;
+struct Driver {
+  HMODULE egl = nullptr;
+  HMODULE gl = nullptr;
+  using GetProc = void* (*)(const char*);
+  GetProc lookup = nullptr;
+  void* display = nullptr;
+  const char* backend = "none";
+  std::mutex mutex;
+  bool initialized = false;
+
+  void* Proc(const char* name) const {
+    const auto module = name[0] == 'e' ? egl : gl;
+    if (!module) return nullptr;
+    if (const auto direct = GetProcAddress(module, name)) return reinterpret_cast<void*>(direct);
+    return lookup ? lookup(name) : nullptr;
+  }
+
+  template <typename T>
+  T Fn(const char* name) const { return reinterpret_cast<T>(Proc(name)); }
+
+  int Error() const {
+    const auto get = Fn<int (*)()>("eglGetError");
+    return get ? get() : kSuccess;
+  }
+
+  bool Select(void* candidate, const char* label) {
+    const auto initialize = Fn<unsigned (*)(void*, int*, int*)>("eglInitialize");
+    const auto terminate = Fn<unsigned (*)(void*)>("eglTerminate");
+    const auto choose = Fn<unsigned (*)(void*, const int*, void**, int, int*)>("eglChooseConfig");
+    const auto create = Fn<void* (*)(void*, void*, void*, const int*)>("eglCreateContext");
+    const auto destroy = Fn<unsigned (*)(void*, void*)>("eglDestroyContext");
+    if (!candidate || !initialize || !terminate || !choose || !create || !destroy ||
+        !initialize(candidate, nullptr, nullptr)) {
+      Log(kLogWarn, "EGL %s initialization failed (0x%x)", label, Error());
+      return false;
+    }
+    int count = 0;
+    void* config = nullptr;
+    const int attrs[] = {0x3033, 4, 0x3040, 0x40, kNone};
+    const int ctx[] = {0x3098, 3, kNone};
+    void* probe = choose(candidate, attrs, &config, 1, &count) && count ? create(candidate, config, nullptr, ctx) : nullptr;
+    if (!probe) Log(kLogWarn, "EGL %s cannot create an ES 3 window context (0x%x)", label, Error());
+    if (probe) destroy(candidate, probe);
+    terminate(candidate);
+    if (!probe) return false;
+    display = candidate;
+    backend = label;
+    Log(kLogInfo, "EGL selected %s", backend);
+    return true;
+  }
+
+  bool Load(const wchar_t* directory, std::string_view mode) {
+    if (!directory || !*directory) return false;
+    const std::filesystem::path dir(directory);
+    if (!dir.is_absolute() || dir.native().rfind(L"\\\\", 0) == 0) return false;
+    constexpr auto flags = LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32;
+    gl = LoadLibraryExW((dir / L"libGLESv2.dll").c_str(), nullptr, flags);
+    if (gl) egl = LoadLibraryExW((dir / L"libEGL.dll").c_str(), nullptr, flags);
+    if (egl) lookup = reinterpret_cast<GetProc>(GetProcAddress(egl, "eglGetProcAddress"));
+    if (egl && gl && lookup && Proc("eglQueryString") && Proc("glGetString")) {
+      if (mode == "native") {
+        const auto get = Fn<void* (*)(void*)>("eglGetDisplay");
+        if (get && Select(get(nullptr), "native")) return true;
+      } else if (auto get = Fn<void* (*)(unsigned, void*, const int*)>("eglGetPlatformDisplayEXT")) {
+        const auto query = Fn<const char* (*)(void*, int)>("eglQueryString");
+        const bool fast = Extension(query(nullptr, kExtensions), "EGL_ANGLE_experimental_present_path");
+        for (const auto label : {"angle-d3d11", "angle-vulkan", "warp"}) {
+          if (mode != "auto" && mode != label) continue;
+          const bool vk = std::string_view(label) == "angle-vulkan";
+          const bool warp = std::string_view(label) == "warp";
+          int attrs[] = {0x3203, vk ? 0x3450 : 0x3208, 0x3209, warp ? 0x320b : 0x320a, kNone, 0x33a9, kNone};
+          if (fast && !vk && !warp) {
+            attrs[4] = 0x33a4;
+            if (Select(get(0x3202, nullptr, attrs), label)) return true;
+            attrs[4] = kNone;
+          }
+          if (Select(get(0x3202, nullptr, attrs), label)) return true;
+        }
+      }
+    }
+    Log(kLogWarn, "EGL driver unavailable, mode=%s, Win32 error=%lu", mode.data(), GetLastError());
+    if (egl) FreeLibrary(egl);
+    if (gl) FreeLibrary(gl);
+    egl = gl = nullptr;
+    lookup = nullptr;
+    return false;
+  }
+
+  Driver() {
+    const char* option = std::getenv("ELIXIR_GLES_BACKEND");
+    const std::string_view mode = option && *option ? option : "auto";
+    if ((mode == "auto" || mode == "native") && Load(_wgetenv(L"ELIXIR_GLES_DIR"), "native")) return;
+    if (mode == "auto" || mode == "angle-d3d11" || mode == "angle-vulkan" || mode == "warp") {
+      Load(_wgetenv(L"ELIXIR_ANGLE_DIR"), mode);
+    }
+  }
+};
+
+Driver& Host() {
+  static auto* driver = new Driver;
+  return *driver;
 }
 
-ELIXIR_ANDROID_FN(EGLBoolean, eglGetConfigAttrib)(EGLDisplay display, EGLConfig config, EGLint attribute,
-                                                  EGLint* value) noexcept {
-  SetError(kEglBadDisplay);
-  return kEglFalse;
+unsigned Result(unsigned value) {
+  if (!value) {
+    last_error = Host().Error();
+    if (last_error == kContextLost) Log(kLogWarn, "EGL %s context lost, guest must recreate resources", Host().backend);
+    if (last_error == kSuccess) last_error = 0x3001;
+  }
+  return value;
 }
 
-ELIXIR_ANDROID_FN(EGLSurface, eglCreateWindowSurface)(EGLDisplay display, EGLConfig config, void* native_window,
-                                                      const EGLint* attributes) noexcept {
-  SetError(kEglBadDisplay);
-  return nullptr;
+ELIXIR_ANDROID_FN(void*, eglGetDisplay)(void* native) noexcept {
+  if (native) { last_error = 0x300c; return nullptr; }
+  if (!Host().display) last_error = 0x3001;
+  return Host().display;
 }
 
-ELIXIR_ANDROID_FN(EGLSurface, eglCreatePbufferSurface)(EGLDisplay display, EGLConfig config,
-                                                       const EGLint* attributes) noexcept {
-  SetError(kEglBadDisplay);
-  return nullptr;
-}
-
-ELIXIR_ANDROID_FN(EGLContext, eglCreateContext)(EGLDisplay display, EGLConfig config, EGLContext share,
-                                                const EGLint* attributes) noexcept {
-  SetError(kEglBadDisplay);
-  return nullptr;
-}
-
-ELIXIR_ANDROID_FN(EGLBoolean, eglMakeCurrent)(EGLDisplay display, EGLSurface draw, EGLSurface read,
-                                              EGLContext context) noexcept {
-  SetError(kEglBadDisplay);
-  return kEglFalse;
-}
-
-ELIXIR_ANDROID_FN(EGLContext, eglGetCurrentContext)() noexcept { return t_current_context; }
-
-ELIXIR_ANDROID_FN(EGLSurface, eglGetCurrentSurface)(EGLint read_draw) noexcept {
-  return read_draw == kEglReadSurface ? t_current_read : t_current_draw;
-}
-
-ELIXIR_ANDROID_FN(EGLDisplay, eglGetCurrentDisplay)() noexcept {
-  return t_current_context != nullptr ? kActiveDisplay : nullptr;
-}
-
-ELIXIR_ANDROID_FN(EGLBoolean, eglSwapBuffers)(EGLDisplay display, EGLSurface surface) noexcept {
-  SetError(kEglBadDisplay);
-  return kEglFalse;
-}
-
-ELIXIR_ANDROID_FN(EGLBoolean, eglSwapInterval)(EGLDisplay display, EGLint interval) noexcept {
-  SetError(kEglBadDisplay);
-  return kEglFalse;
-}
-
-ELIXIR_ANDROID_FN(EGLBoolean, eglQuerySurface)(EGLDisplay display, EGLSurface surface, EGLint attribute,
-                                               EGLint* value) noexcept {
-  SetError(kEglBadDisplay);
-  return kEglFalse;
-}
-
-ELIXIR_ANDROID_FN(const char*, eglQueryString)(EGLDisplay display, EGLint name) noexcept {
-  SetError(kEglBadDisplay);
-  return nullptr;
-}
-
-ELIXIR_ANDROID_FN(EGLBoolean, eglDestroyContext)(EGLDisplay display, EGLContext context) noexcept {
-  SetError(kEglBadDisplay);
-  return kEglFalse;
-}
-
-ELIXIR_ANDROID_FN(EGLBoolean, eglDestroySurface)(EGLDisplay display, EGLSurface surface) noexcept {
-  SetError(kEglBadDisplay);
-  return kEglFalse;
-}
-
-ELIXIR_ANDROID_FN(EGLBoolean, eglTerminate)(EGLDisplay display) noexcept {
-  SetError(kEglBadDisplay);
-  return kEglFalse;
-}
-
-ELIXIR_ANDROID_FN(EGLint, eglGetError)() noexcept {
-  const EGLint error = t_last_error;
-  t_last_error = kEglSuccess;
-  return error;
+ELIXIR_ANDROID_FN(int, eglGetError)() noexcept {
+  const int host = Host().Error();
+  return last_error != kSuccess ? std::exchange(last_error, kSuccess) : host;
 }
 
 ELIXIR_ANDROID_FN(void*, eglGetProcAddress)(const char* name) noexcept {
-  if (name == nullptr) return nullptr;
-  if (std::strcmp(name, "eglGetProcAddress") == 0) return reinterpret_cast<void*>(&elixir_android_eglGetProcAddress);
-  return elixir::android::FindGlesEntryPoint(name);
+  return !name ? nullptr : name[0] == 'e' ? FindEglEntryPoint(name) : FindGlesEntryPoint(name);
+}
+
+ELIXIR_ANDROID_FN(unsigned, eglInitialize)(void* display, int* major, int* minor) noexcept {
+  auto& driver = Host();
+  if (!display || display != driver.display) { last_error = 0x3008; return 0; }
+  std::lock_guard lock(driver.mutex);
+  auto init = driver.Fn<unsigned (*)(void*, int*, int*)>("eglInitialize");
+  if (!Result(init(display, major, minor))) return 0;
+  if (!driver.initialized) {
+    const auto query = driver.Fn<const char* (*)(void*, int)>("eglQueryString");
+    const char* version = query(display, 0x3054);
+    const auto extensions = query(display, kExtensions);
+    auto setter = Extension(extensions, "EGL_ANDROID_blob_cache") ? driver.Proc("eglSetBlobCacheFuncsANDROID") : nullptr;
+    InstallEglCache(display, driver.backend, version ? version : "", setter);
+    Log(kLogInfo, "EGL %s initialized, version=%s, blob cache=%d", driver.backend, version ? version : "?", setter != nullptr);
+    driver.initialized = true;
+  }
+  return 1;
+}
+
+ELIXIR_ANDROID_FN(unsigned, eglTerminate)(void* display) noexcept {
+  auto& driver = Host();
+  if (!display || display != driver.display) { last_error = 0x3008; return 0; }
+  std::lock_guard lock(driver.mutex);
+  if (!Result(driver.Fn<unsigned (*)(void*)>("eglTerminate")(display))) return 0;
+  ClearProgramContexts();
+  if (driver.initialized) ReleaseEglCache(display);
+  driver.initialized = false;
+  return 1;
+}
+
+ELIXIR_ANDROID_FN(unsigned, eglMakeCurrent)(void* display, void* draw, void* read, void* context) noexcept {
+  static const auto bind = Host().Fn<unsigned (*)(void*, void*, void*, void*)>("eglMakeCurrent");
+  if (!Result(bind && bind(display, draw, read, context))) {
+    Log(kLogWarn, "EGL %s failed to bind a context (0x%x)", Host().backend, last_error);
+    return 0;
+  }
+  if (context) {
+    static std::once_flag logged;
+    std::call_once(logged, [] {
+      const auto query = Host().Fn<const char* (*)(unsigned)>("glGetString");
+      const char* gpu = query ? query(0x1f01) : nullptr;
+      const char* version = query ? query(0x1f02) : nullptr;
+      Log(kLogInfo, "renderer=%s stage=context gpu=%s driver=%s", Host().backend, gpu ? gpu : "?", version ? version : "?");
+    });
+  }
+  return 1;
+}
+
+ELIXIR_ANDROID_FN(void*, eglCreateContext)(void* display, void* config, void* share, const int* attrs) noexcept {
+  const auto create = Host().Fn<void* (*)(void*, void*, void*, const int*)>("eglCreateContext");
+  if (!create) { last_error = 0x3008; return nullptr; }
+  auto context = create(display, config, share, attrs);
+  if (context) RegisterProgramContext(context, share);
+  return context;
+}
+
+ELIXIR_ANDROID_FN(unsigned, eglDestroyContext)(void* display, void* context) noexcept {
+  const auto destroy = Host().Fn<unsigned (*)(void*, void*)>("eglDestroyContext");
+  if (!Result(destroy && destroy(display, context))) return 0;
+  ForgetProgramContext(context);
+  return 1;
+}
+
+ELIXIR_ANDROID_FN(void*, eglCreateWindowSurface)(void* display, void* config, void* window, const int* attrs) noexcept {
+  const auto hwnd = ResolveEglWindow(window);
+  if (!hwnd) { last_error = 0x300b; return nullptr; }
+  const auto create = Host().Fn<void* (*)(void*, void*, HWND, const int*)>("eglCreateWindowSurface");
+  if (!create) { last_error = 0x3008; return nullptr; }
+  return create(display, config, hwnd, attrs);
+}
+
+ELIXIR_ANDROID_FN(unsigned, eglSwapBuffers)(void* display, void* surface) noexcept {
+  static const auto swap = Host().Fn<unsigned (*)(void*, void*)>("eglSwapBuffers");
+  const auto ok = Result(swap && swap(display, surface));
+  if (ok) egl_frames.fetch_add(1, std::memory_order_relaxed);
+  if (const auto hook = present_hook.load(std::memory_order_acquire)) {
+    if (ok || last_error == kContextLost || last_error == 0x300d || last_error == 0x300b) hook(!ok);
+  }
+  return ok;
+}
+
+ELIXIR_ANDROID_FN(unsigned, eglSwapInterval)(void* display, int interval) noexcept {
+  const auto set = Host().Fn<unsigned (*)(void*, int)>("eglSwapInterval");
+  const char* mode = std::getenv("ELIXIR_PRESENT_MODE");
+  if (mode && (std::strcmp(mode, "uncapped") == 0 || std::strcmp(mode, "immediate") == 0)) interval = 0;
+  if (mode && (std::strcmp(mode, "vsync") == 0 || std::strcmp(mode, "fifo") == 0)) interval = 1;
+  return Result(set && set(display, interval));
+}
+
+ELIXIR_ANDROID_FN(const char*, eglQueryString)(void* display, int what) noexcept {
+  const auto query = Host().Fn<const char* (*)(void*, int)>("eglQueryString");
+  if (!query) { last_error = 0x3008; return nullptr; }
+  const char* answer = query(display, what);
+  if (!answer || what != kExtensions) return answer;
+  static std::mutex mutex;
+  static std::unordered_set<std::string> results;
+  std::string filtered;
+  for (const auto allowed : {"EGL_KHR_create_context", "EGL_KHR_surfaceless_context", "EGL_KHR_gl_colorspace",
+      "EGL_KHR_image_base", "EGL_KHR_gl_texture_2D_image", "EGL_KHR_gl_texture_cubemap_image", "EGL_KHR_gl_renderbuffer_image",
+      "EGL_KHR_fence_sync", "EGL_KHR_reusable_sync", "EGL_KHR_wait_sync", "EGL_KHR_partial_update",
+      "EGL_EXT_buffer_age", "EGL_KHR_swap_buffers_with_damage", "EGL_EXT_swap_buffers_with_damage",
+      "EGL_EXT_create_context_robustness", "EGL_ANDROID_presentation_time", "EGL_KHR_no_config_context"}) {
+    if (Extension(answer, allowed)) {
+      if (!filtered.empty()) filtered += ' ';
+      filtered += allowed;
+    }
+  }
+  std::lock_guard lock(mutex);
+  return results.emplace(std::move(filtered)).first->c_str();
+}
+
+#define MANUAL(name)
+#define ENTRY(name, core, ...) struct Id_##name { static constexpr auto value = #name; };
+#include "android/egl_entries.inc"
+#undef ENTRY
+#undef MANUAL
+
+const Entry entries[] = {
+#define MANUAL(name) {#name, true, reinterpret_cast<void*>(&elixir_android_##name)},
+#define ENTRY(name, core, ...) {#name, core, reinterpret_cast<void*>(&Forward<Id_##name, __VA_ARGS__>::Call)},
+#include "android/egl_entries.inc"
+#undef ENTRY
+#undef MANUAL
+};
 }
 
 namespace elixir::android {
-namespace {
-
-struct EglEntry {
-  const char* name;
-  void* address;
-};
-
-#define ELIXIR_EGL(name) EglEntry{#name, reinterpret_cast<void*>(&elixir_android_##name)}
-const EglEntry kEglEntries[] = {
-    ELIXIR_EGL(eglBindAPI),          ELIXIR_EGL(eglChooseConfig),       ELIXIR_EGL(eglCreateContext),
-    ELIXIR_EGL(eglCreatePbufferSurface), ELIXIR_EGL(eglCreateWindowSurface), ELIXIR_EGL(eglDestroyContext),
-    ELIXIR_EGL(eglDestroySurface),   ELIXIR_EGL(eglGetConfigAttrib),    ELIXIR_EGL(eglGetCurrentContext),
-    ELIXIR_EGL(eglGetCurrentDisplay), ELIXIR_EGL(eglGetCurrentSurface), ELIXIR_EGL(eglGetDisplay),
-    ELIXIR_EGL(eglGetError),         ELIXIR_EGL(eglInitialize),         ELIXIR_EGL(eglMakeCurrent),
-    ELIXIR_EGL(eglQueryString),      ELIXIR_EGL(eglQuerySurface),       ELIXIR_EGL(eglSwapBuffers),
-    ELIXIR_EGL(eglSwapInterval),     ELIXIR_EGL(eglTerminate),
-};
-#undef ELIXIR_EGL
-
-}
 
 void* FindEglEntryPoint(const char* name) noexcept {
-  for (const EglEntry& entry : kEglEntries) {
-    if (std::strcmp(entry.name, name) == 0) return entry.address;
-  }
-  return nullptr;
+  return gles::Lookup(entries, name);
 }
 
 void RegisterEglExports(bionic::ExportTable& table) {
-  for (const EglEntry& entry : kEglEntries) table.Add(kLibEgl, entry.name, entry.address);
-  table.Add(kLibEgl, "eglGetProcAddress", reinterpret_cast<void*>(&elixir_android_eglGetProcAddress));
+  for (const auto& entry : entries) {
+    if (!entry.core) continue;
+    table.Add(kLibEgl, entry.name, entry.thunk);
+  }
+}
 }
 
+namespace elixir::android {
+void SetEglPresentHook(EglPresentHook hook) { present_hook.store(hook, std::memory_order_release); }
+std::uint64_t EglFrames() { return egl_frames.load(std::memory_order_relaxed); }
+const char* SelectedEglDriver() { return Host().display ? Host().backend : nullptr; }
+}
+
+namespace elixir::android::gles {
+void* Resolve(const char* name) noexcept { return Host().Proc(name); }
+
+void Missing(const char* name) noexcept {
+  if (name[0] == 'e') last_error = 0x3008;
+}
 }

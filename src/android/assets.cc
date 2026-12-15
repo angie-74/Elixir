@@ -8,15 +8,17 @@
 #include <zlib.h>
 
 #include <algorithm>
-#include <array>
 #include <atomic>
 #include <cstdio>
 #include <cstring>
+#include <iterator>
+#include <list>
 #include <memory>
 #include <mutex>
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include "android/android_internal.h"
@@ -125,10 +127,9 @@ class ZipIndex {
 
   std::shared_ptr<const std::vector<std::uint8_t>> Inflate(const ZipEntry& entry) {
     const bool cacheable = entry.uncompressed_size <= 256 * 1024;
-    auto& slot = inflated_[entry.crc32 % inflated_.size()];
     if (cacheable) {
       std::lock_guard<std::mutex> lock(inflate_mutex_);
-      if (slot.entry == &entry) return slot.bytes;
+      if (auto bytes = CachedLocked(entry)) return bytes;
     }
     auto out = std::make_shared<std::vector<std::uint8_t>>(entry.uncompressed_size);
     z_stream stream{};
@@ -143,9 +144,21 @@ class ZipIndex {
     inflateEnd(&stream);
     if (!complete || crc32(0L, out->data(), static_cast<uInt>(out->size())) != entry.crc32) return nullptr;
     if (cacheable) {
+      std::list<Inflated> pending;
+      pending.push_back({&entry, out});
       std::lock_guard<std::mutex> lock(inflate_mutex_);
-      if (slot.entry == &entry) return slot.bytes;
-      slot = {&entry, out};
+      if (auto bytes = CachedLocked(entry)) return bytes;
+      constexpr std::size_t kMaxBytes = 8 * 1024 * 1024;
+      constexpr std::size_t kMaxEntries = 128;
+      while (inflated_.size() >= kMaxEntries || inflated_bytes_ + out->size() > kMaxBytes) {
+        const auto oldest = std::prev(inflated_.end());
+        inflated_bytes_ -= oldest->bytes->size();
+        lookup_.erase(oldest->entry);
+        pending.splice(pending.end(), inflated_, oldest);
+      }
+      lookup_.emplace(&entry, pending.begin());
+      inflated_.splice(inflated_.begin(), pending, pending.begin());
+      inflated_bytes_ += out->size();
     }
     return out;
   }
@@ -281,9 +294,19 @@ class ZipIndex {
     const ZipEntry* entry = nullptr;
     std::shared_ptr<const std::vector<std::uint8_t>> bytes;
   };
+  std::shared_ptr<const std::vector<std::uint8_t>> CachedLocked(const ZipEntry& entry) {
+    const auto found = lookup_.find(&entry);
+    if (found == lookup_.end()) return {};
+    inflated_.splice(inflated_.begin(), inflated_, found->second);
+    return found->second->bytes;
+  }
   std::mutex inflate_mutex_;
-  std::array<Inflated, 32> inflated_;
+  std::size_t inflated_bytes_ = 0;
+  std::list<Inflated> inflated_;
+  std::unordered_map<const ZipEntry*, std::list<Inflated>::iterator> lookup_;
 };
+
+constexpr std::size_t kMaxCachedAssetPaths = 1024 * 5;
 
 struct Sources {
   std::vector<std::string> directories;
@@ -291,6 +314,8 @@ struct Sources {
   bool transcode = true;
   std::string overlay_directory;
   bool (*overlay_filter)(std::string_view name) = nullptr;
+  mutable std::mutex lookup_mutex;
+  mutable std::unordered_map<std::string, std::pair<std::wstring, std::string>> resolved;
 };
 
 struct SourceState {
@@ -349,16 +374,6 @@ bool RegularFileExists(const std::wstring& path) {
   return attributes != INVALID_FILE_ATTRIBUTES &&
          (attributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) == 0;
 }
-
-struct LookupCache {
-  std::mutex mutex;
-  std::unordered_map<std::string, std::pair<std::wstring, std::string>> resolved;
-};
-LookupCache& GetLookupCache() {
-  static LookupCache* cache = new LookupCache();
-  return *cache;
-}
-constexpr std::size_t kMaxCachedAssetPaths = 1024 * 5;
 
 }
 }
@@ -430,11 +445,15 @@ AAsset* OpenAsset(const char* filename) {
   const std::string_view requested = StripAssetUriPrefix(filename);
   if (HasUnsafePathSegment(requested)) return nullptr;
   const std::shared_ptr<const Sources> sources = CurrentSources();
-  const std::vector<std::string> candidates = Candidates(requested);
+  std::vector<std::string> candidates;
+  const auto paths = [&]() -> const std::vector<std::string>& {
+    if (candidates.empty()) candidates = Candidates(requested);
+    return candidates;
+  };
   auto asset = std::make_unique<AAsset>();
 
   if (!sources->overlay_directory.empty() && sources->overlay_filter != nullptr) {
-    for (const std::string& candidate : candidates) {
+    for (const std::string& candidate : paths()) {
       if (!sources->overlay_filter(candidate)) continue;
       const std::wstring path = Widen(sources->overlay_directory + "/" + candidate);
       if (path.empty() || !RegularFileExists(path)) continue;
@@ -452,33 +471,33 @@ AAsset* OpenAsset(const char* filename) {
     }
   }
 
-  LookupCache& cache = GetLookupCache();
   for (const std::string& directory : sources->directories) {
     if (asset->file != nullptr) break;
-    const std::string cache_key = directory + '\0' + std::string(requested);
+    std::string cache_key;
+    cache_key.reserve(directory.size() + 1 + requested.size());
+    cache_key.append(directory).push_back('\0');
+    cache_key.append(requested);
     std::wstring resolved;
     std::string relative;
     {
-      std::lock_guard<std::mutex> lock(cache.mutex);
-      const auto it = cache.resolved.find(cache_key);
-      if (it != cache.resolved.end()) {
-        if (RegularFileExists(it->second.first)) {
-          resolved = it->second.first;
-          relative = it->second.second;
-        } else {
-          cache.resolved.erase(it);
-        }
+      std::lock_guard<std::mutex> lock(sources->lookup_mutex);
+      const auto it = sources->resolved.find(cache_key);
+      if (it != sources->resolved.end()) {
+        resolved = it->second.first;
+        relative = it->second.second;
       }
     }
+    if (!resolved.empty() && !RegularFileExists(resolved)) resolved.clear();
     if (resolved.empty()) {
-      for (const std::string& candidate : candidates) {
+      for (const std::string& candidate : paths()) {
         const std::wstring path = Widen(directory + "/" + candidate);
         if (!path.empty() && RegularFileExists(path)) {
           resolved = path;
           relative = candidate;
-          std::lock_guard<std::mutex> lock(cache.mutex);
-          if (cache.resolved.size() >= kMaxCachedAssetPaths) cache.resolved.clear();
-          cache.resolved.insert_or_assign(cache_key, std::make_pair(path, candidate));
+          std::lock_guard<std::mutex> lock(sources->lookup_mutex);
+          auto& cache = sources->resolved;
+          if (cache.size() >= kMaxCachedAssetPaths && cache.find(cache_key) == cache.end()) cache.erase(cache.begin());
+          cache.insert_or_assign(std::move(cache_key), std::make_pair(path, candidate));
           break;
         }
       }
@@ -497,7 +516,7 @@ AAsset* OpenAsset(const char* filename) {
   }
   if (asset->file == nullptr) {
     for (const std::shared_ptr<ZipIndex>& archive : sources->archives) {
-      for (const std::string& candidate : candidates) {
+      for (const std::string& candidate : paths()) {
         const ZipEntry* entry = archive->Find("assets/" + candidate);
         if (entry == nullptr) continue;
         asset->archive = archive;
@@ -576,11 +595,6 @@ bool SetAssetSources(const AssetSources& sources, std::string* error) {
         return false;
       }
       next->archives.push_back(std::move(index));
-    }
-    {
-      LookupCache& cache = GetLookupCache();
-      std::lock_guard<std::mutex> lock(cache.mutex);
-      cache.resolved.clear();
     }
     std::shared_ptr<const Sources> previous;
     {

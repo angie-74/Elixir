@@ -11,7 +11,8 @@ if(NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
 endif()
 
 enable_language(C)
-if(NOT EXISTS "${CMAKE_SOURCE_DIR}/tests")
+option(ELIXIR_GRAPHICS_CHECKS "Build the standalone Win32 renderer checks" OFF)
+if(NOT EXISTS "${CMAKE_SOURCE_DIR}/tests/windows/CMakeLists.txt")
   set(BUILD_TESTING OFF CACHE BOOL "Build the tests" FORCE)
 endif()
 if(DEFINED BUILD_TESTING AND NOT BUILD_TESTING)
@@ -117,7 +118,7 @@ elixir_target(elixir_bionic_runtime)
 target_link_libraries(elixir_bionic_runtime PUBLIC elixir_platform_windows ws2_32 synchronization)
 
 include(CTest)
-if(BUILD_TESTING)
+if(BUILD_TESTING OR ELIXIR_GRAPHICS_CHECKS)
   include(FetchContent)
   FetchContent_Declare(
     googletest
@@ -129,6 +130,8 @@ if(BUILD_TESTING)
   set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
   FetchContent_MakeAvailable(googletest)
   include(GoogleTest)
+endif()
+if(BUILD_TESTING)
   add_subdirectory(tests/windows)
 endif()
 
@@ -219,3 +222,18 @@ include(${CMAKE_SOURCE_DIR}/cmake/ElixirWindowInput.cmake)
 include(${CMAKE_SOURCE_DIR}/cmake/ElixirWebView.cmake)
 include(${CMAKE_SOURCE_DIR}/cmake/ElixirAudio.cmake)
 include(${CMAKE_SOURCE_DIR}/cmake/ElixirAndroid.cmake)
+
+if(ELIXIR_GRAPHICS_CHECKS AND NOT BUILD_TESTING)
+  enable_testing()
+  add_executable(elixir_graphics_checks
+    tests/windows/android/egl_driver_test.cc
+    tests/windows/android/egl_cache_test.cc
+    tests/windows/android/gl_programs_test.cc
+    tests/windows/vulkan/vulkan_pipeline_cache_test.cc
+    tests/windows/vulkan/vulkan_etc2_decoder_test.cc
+    tests/windows/vulkan/vulkan_etc2_emulation_test.cc
+    tests/windows/vulkan/vulkan_extension_policy_test.cc)
+  elixir_target(elixir_graphics_checks)
+  target_link_libraries(elixir_graphics_checks PRIVATE elixir_android elixir_vulkan GTest::gtest_main)
+  add_test(NAME graphics_checks COMMAND elixir_graphics_checks)
+endif()

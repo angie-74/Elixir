@@ -19,6 +19,8 @@
 #include "graphics/vulkan/card_listing.h"
 #include "graphics/vulkan/device_order.h"
 #include "graphics/vulkan/etc2_emulation.h"
+#include "graphics/vulkan/etc2_gpu.h"
+#include "graphics/vulkan/pipeline_cache.h"
 #include "graphics/vulkan/extension_policy.h"
 #include "graphics/vulkan/generated/vk_sysv_thunks.h"
 #include "graphics/vulkan/present_policy.h"
@@ -164,6 +166,7 @@ struct DeviceRecord {
   CallbackList memory_report_callbacks;
   bool exclusive_fullscreen_control = false;
   bool present_scaling = false;
+  PFN_vkWaitForPresent2KHR present_wait = nullptr;
 };
 
 struct CallbackObject {
@@ -535,7 +538,8 @@ void GetFormatProperties2(Host host, VkPhysicalDevice physical_device, VkFormat 
   }
 }
 
-const void* MapViewFormatList(const void* head, std::vector<VkFormat>* view_formats, ChainCopy* chain) {
+const void* MapViewFormatList(const void* head, std::vector<VkFormat>* view_formats, ChainCopy* chain,
+                              bool compressed = false) {
   const auto* list = static_cast<const VkImageFormatListCreateInfo*>(
       FindInChain(head, VK_STRUCTURE_TYPE_IMAGE_FORMAT_LIST_CREATE_INFO));
   if (list == nullptr || list->pViewFormats == nullptr) return head;
@@ -544,7 +548,7 @@ const void* MapViewFormatList(const void* head, std::vector<VkFormat>* view_form
     Etc2EmulatedFormat mapped;
     VkFormat format = list->pViewFormats[i];
     if (LookupEmulatedEtc2Format(format, &mapped)) {
-      format = mapped.host_format;
+      format = compressed ? EtcBcFormat(format) : mapped.host_format;
       any = true;
     }
     if (std::find(view_formats->begin(), view_formats->end(), format) == view_formats->end()) {
@@ -607,9 +611,9 @@ struct EmulatedImageInfo {
   std::vector<VkFormat> view_formats;
 };
 
-void PrepareEmulatedImageInfo(const VkImageCreateInfo& guest, EmulatedImageInfo* out) {
+void PrepareEmulatedImageInfo(const VkImageCreateInfo& guest, EmulatedImageInfo* out, bool compressed) {
   out->create_info = guest;
-  out->create_info.pNext = MapViewFormatList(guest.pNext, &out->view_formats, &out->chain);
+  out->create_info.pNext = MapViewFormatList(guest.pNext, &out->view_formats, &out->chain, compressed);
 }
 
 bool HostQueryImageInfo(VkDevice device, const VkImageCreateInfo* guest, EmulatedImageInfo* prepared,
@@ -619,13 +623,13 @@ bool HostQueryImageInfo(VkDevice device, const VkImageCreateInfo* guest, Emulate
       !etc2->Emulates(device)) {
     return false;
   }
-  PrepareEmulatedImageInfo(*guest, prepared);
+  PrepareEmulatedImageInfo(*guest, prepared, etc2->UsesBc(device));
   return etc2->HostImageCreateInfo(device, prepared->create_info, host);
 }
 
 template <typename Submit>
-void PrepareEtc2Submit(std::uint32_t submit_count, const Submit* submits) {
-  if (auto* etc2 = ActiveEtc2()) etc2->PrepareSubmissions(submits, submit_count);
+void PrepareEtc2Submit(VkQueue queue, std::uint32_t submit_count, const Submit* submits) {
+  if (auto* etc2 = ActiveEtc2()) etc2->PrepareSubmissions(queue, submits, submit_count);
 }
 
 }
@@ -917,6 +921,16 @@ ELIXIR_SYSV VkResult elixir_vk_intercept_vkCreateInstance(const VkInstanceCreate
     Log("vkCreateInstance: dropping hidden extension %s", name.c_str());
   }
 
+  if (plan.android_surface && vk::MaxFrameLatency()) {
+    for (const char* name : {VK_KHR_GET_SURFACE_CAPABILITIES_2_EXTENSION_NAME,
+                             VK_KHR_GET_PHYSICAL_DEVICE_PROPERTIES_2_EXTENSION_NAME}) {
+      if (std::find(plan.host_extensions.begin(), plan.host_extensions.end(), name) == plan.host_extensions.end() &&
+          std::any_of(available.begin(), available.end(), [name](const auto& ext) {
+            return std::strcmp(ext.extensionName, name) == 0;
+          })) plan.host_extensions.emplace_back(name);
+    }
+  }
+
   auto record = std::make_unique<vk::InstanceRecord>();
   record->host_extensions = plan.host_extensions;
   record->android_surface = plan.android_surface;
@@ -959,6 +973,7 @@ ELIXIR_SYSV VkResult elixir_vk_intercept_vkCreateInstance(const VkInstanceCreate
   host_info.enabledExtensionCount = static_cast<uint32_t>(names.size());
   host_info.ppEnabledExtensionNames = names.empty() ? nullptr : names.data();
   result = create(&host_info, nullptr, pInstance);
+  if (result != VK_SUCCESS) Log("renderer=vulkan stage=instance result=%d", int(result));
   if (result != VK_SUCCESS) return result;
 
   State& state = GetState();
@@ -1103,6 +1118,9 @@ ELIXIR_SYSV VkResult elixir_vk_intercept_vkCreateDevice(VkPhysicalDevice physica
   auto record = std::make_unique<vk::DeviceRecord>();
   record->physical_device = physicalDevice;
   const char* maintenance = nullptr;
+  bool add_wait = false;
+  VkPhysicalDevicePresentId2FeaturesKHR ids{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_ID_2_FEATURES_KHR};
+  VkPhysicalDevicePresentWait2FeaturesKHR waits{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_WAIT_2_FEATURES_KHR};
   {
     constexpr char kExclusive[] = "VK_EXT_full_screen_exclusive";
     bool instance_ready = false;
@@ -1139,6 +1157,25 @@ ELIXIR_SYSV VkResult elixir_vk_intercept_vkCreateDevice(VkPhysicalDevice physica
         }
         record->exclusive_fullscreen_control = true;
       }
+      if (enumerated == VK_SUCCESS && vk::MaxFrameLatency() &&
+          !vk::FindInChain(pCreateInfo->pNext, ids.sType) && !vk::FindInChain(pCreateInfo->pNext, waits.sType) &&
+          !vk::FindInChain(pCreateInfo->pNext, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_ID_FEATURES_KHR)) {
+        const auto available = [&](const char* name) {
+          return std::find(extensions.begin(), extensions.end(), name) == extensions.end() &&
+                 std::any_of(host_extensions.begin(), host_extensions.end(), [name](const auto& e) {
+                   return std::strcmp(e.extensionName, name) == 0;
+                 });
+        };
+        auto query = ELIXIR_VK_HOST(vkGetPhysicalDeviceFeatures2KHR);
+        if (!query) query = ELIXIR_VK_HOST(vkGetPhysicalDeviceFeatures2);
+        if (query && available(VK_KHR_PRESENT_ID_2_EXTENSION_NAME) && available(VK_KHR_PRESENT_WAIT_2_EXTENSION_NAME)) {
+          VkPhysicalDeviceFeatures2 features{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
+          features.pNext = &ids;
+          ids.pNext = &waits;
+          query(physicalDevice, &features);
+          add_wait = ids.presentId2 && waits.presentWait2;
+        }
+      }
       if (enumerated == VK_SUCCESS && vk::PresentStretchWanted()) {
         maintenance = vk::SwapchainMaintenanceExtension(instance_extensions, host_extensions);
       }
@@ -1159,10 +1196,18 @@ ELIXIR_SYSV VkResult elixir_vk_intercept_vkCreateDevice(VkPhysicalDevice physica
     }
   }
   const bool etc2_emulated = vk::Etc2EmulatedPhysicalDevice(physicalDevice);
+  bool enable_bc = false;
+  if (etc2_emulated && vk::GetEtcGpuMode() == vk::EtcGpuMode::kCompressed) {
+    if (auto query = ELIXIR_VK_HOST(vkGetPhysicalDeviceFeatures)) {
+      VkPhysicalDeviceFeatures supported{};
+      query(physicalDevice, &supported);
+      enable_bc = supported.textureCompressionBC == VK_TRUE;
+    }
+  }
   const auto* guest_features2 = static_cast<const VkPhysicalDeviceFeatures2*>(
       vk::FindInChain(pCreateInfo->pNext, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2));
   const bool clear_features2 =
-      etc2_emulated && guest_features2 != nullptr && guest_features2->features.textureCompressionETC2 != VK_FALSE;
+      etc2_emulated && guest_features2 != nullptr && (enable_bc || guest_features2->features.textureCompressionETC2 != VK_FALSE);
   ChainCopy chain;
   VkResult result = CopyChain(
       pCreateInfo->pNext,
@@ -1172,7 +1217,9 @@ ELIXIR_SYSV VkResult elixir_vk_intercept_vkCreateDevice(VkPhysicalDevice physica
       },
       [&](VkBaseOutStructure* node) {
         if (node->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2) {
-          reinterpret_cast<VkPhysicalDeviceFeatures2*>(node)->features.textureCompressionETC2 = VK_FALSE;
+          auto& features = reinterpret_cast<VkPhysicalDeviceFeatures2*>(node)->features;
+          features.textureCompressionETC2 = VK_FALSE;
+          if (enable_bc) features.textureCompressionBC = VK_TRUE;
           return true;
         }
         auto* info = reinterpret_cast<VkDeviceDeviceMemoryReportCreateInfoEXT*>(node);
@@ -1185,14 +1232,19 @@ ELIXIR_SYSV VkResult elixir_vk_intercept_vkCreateDevice(VkPhysicalDevice physica
       &chain);
   if (result != VK_SUCCESS) return result;
 
+  if (add_wait) {
+    extensions.emplace_back(VK_KHR_PRESENT_ID_2_EXTENSION_NAME);
+    extensions.emplace_back(VK_KHR_PRESENT_WAIT_2_EXTENSION_NAME);
+  }
   std::vector<const char*> names = vk::Pointers(extensions);
   VkDeviceCreateInfo host_info = *pCreateInfo;
   host_info.pNext = chain.head;
   host_info.enabledExtensionCount = static_cast<uint32_t>(names.size());
   host_info.ppEnabledExtensionNames = names.empty() ? nullptr : names.data();
   VkPhysicalDeviceFeatures host_features{};
-  if (etc2_emulated && pCreateInfo->pEnabledFeatures != nullptr) {
-    host_features = *pCreateInfo->pEnabledFeatures;
+  if (etc2_emulated && !guest_features2 && (enable_bc || pCreateInfo->pEnabledFeatures)) {
+    if (pCreateInfo->pEnabledFeatures) host_features = *pCreateInfo->pEnabledFeatures;
+    if (enable_bc) host_features.textureCompressionBC = VK_TRUE;
     host_features.textureCompressionETC2 = VK_FALSE;
     host_info.pEnabledFeatures = &host_features;
   }
@@ -1202,7 +1254,18 @@ ELIXIR_SYSV VkResult elixir_vk_intercept_vkCreateDevice(VkPhysicalDevice physica
     maintenance_features.swapchainMaintenance1 = VK_TRUE;
     host_info.pNext = &maintenance_features;
   }
+  if (add_wait) {
+    waits.pNext = const_cast<void*>(host_info.pNext);
+    host_info.pNext = &ids;
+  }
   result = create(physicalDevice, &host_info, nullptr, pDevice);
+  if (result != VK_SUCCESS && add_wait) {
+    add_wait = false;
+    host_info.pNext = waits.pNext;
+    host_info.enabledExtensionCount -= 2;
+    extensions.resize(extensions.size() - 2);
+    result = create(physicalDevice, &host_info, nullptr, pDevice);
+  }
   if (result != VK_SUCCESS && maintenance_added) {
     Log("vkCreateDevice: the driver refused %s (%d); creating the device without it", maintenance,
         static_cast<int>(result));
@@ -1213,6 +1276,12 @@ ELIXIR_SYSV VkResult elixir_vk_intercept_vkCreateDevice(VkPhysicalDevice physica
     host_info.enabledExtensionCount = static_cast<uint32_t>(names.size());
     host_info.ppEnabledExtensionNames = names.empty() ? nullptr : names.data();
     result = create(physicalDevice, &host_info, nullptr, pDevice);
+  }
+  if (auto properties = ELIXIR_VK_HOST(vkGetPhysicalDeviceProperties)) {
+    VkPhysicalDeviceProperties adapter{};
+    properties(physicalDevice, &adapter);
+    Log("renderer=vulkan stage=device gpu=%04x:%04x driver=%08x result=%d", adapter.vendorID, adapter.deviceID,
+        adapter.driverVersion, int(result));
   }
   if (result != VK_SUCCESS) return result;
   record->present_scaling = record->present_scaling || maintenance_added;
@@ -1235,7 +1304,11 @@ ELIXIR_SYSV VkResult elixir_vk_intercept_vkCreateDevice(VkPhysicalDevice physica
     std::lock_guard<std::mutex> lock(state.mutex);
     device_proc_addr = reinterpret_cast<PFN_vkGetDeviceProcAddr>(state.trampolines[gen::kCmd_vkGetDeviceProcAddr]);
   }
-  vk::Etc2Emulation().RegisterDevice(*pDevice, physicalDevice, etc2_emulated, memory_properties, device_proc_addr);
+  if (add_wait && device_proc_addr) {
+    record->present_wait = reinterpret_cast<PFN_vkWaitForPresent2KHR>(device_proc_addr(*pDevice, "vkWaitForPresent2KHR"));
+  }
+  vk::RegisterPipelineCache(*pDevice, physicalDevice, device_proc_addr);
+  vk::Etc2Emulation().RegisterDevice(*pDevice, physicalDevice, etc2_emulated, memory_properties, device_proc_addr, &host_info);
 
   State& state = GetState();
   std::lock_guard<std::mutex> lock(state.mutex);
@@ -1267,6 +1340,7 @@ ELIXIR_SYSV void elixir_vk_intercept_vkDestroyDevice(VkDevice device,
     vk::RespecializeLocked(state);
   }
   vk::Etc2Emulation().DestroyDevice(device);
+  vk::ForgetPipelineCache(device);
   if (destroy != nullptr) destroy(device, nullptr);
 }
 
@@ -1412,6 +1486,7 @@ ELIXIR_SYSV VkResult elixir_vk_intercept_vkCreateSwapchainKHR(VkDevice device,
   bool surface_maintenance = false;
   bool exclusive_fullscreen_control = false;
   bool present_scaling = false;
+  PFN_vkWaitForPresent2KHR present_wait = nullptr;
   {
     State& state = GetState();
     std::lock_guard<std::mutex> lock(state.mutex);
@@ -1420,6 +1495,7 @@ ELIXIR_SYSV VkResult elixir_vk_intercept_vkCreateSwapchainKHR(VkDevice device,
       physical_device = device_record->second->physical_device;
       exclusive_fullscreen_control = device_record->second->exclusive_fullscreen_control;
       present_scaling = device_record->second->present_scaling;
+      present_wait = device_record->second->present_wait;
       const auto instance_record = state.instances.find(device_record->second->instance);
       surface_maintenance =
           instance_record != state.instances.end() && instance_record->second->surface_maintenance;
@@ -1440,6 +1516,15 @@ ELIXIR_SYSV VkResult elixir_vk_intercept_vkCreateSwapchainKHR(VkDevice device,
       host_info = *pCreateInfo;
     }
   }
+  if (present_wait) {
+    if (vk::EnablePresentWaitForSurface(physical_device, host_info.surface,
+                                        ELIXIR_VK_HOST(vkGetPhysicalDeviceSurfaceCapabilities2KHR))) {
+      host_info.flags |= VK_SWAPCHAIN_CREATE_PRESENT_ID_2_BIT_KHR | VK_SWAPCHAIN_CREATE_PRESENT_WAIT_2_BIT_KHR;
+    } else {
+      present_wait = nullptr;
+    }
+  }
+  if (host_info.oldSwapchain) vk::ForgetPresentWait(device, host_info.oldSwapchain);
   VkSwapchainPresentScalingCreateInfoKHR scaling{};
   VkExtent2D window_extent{};
   bool stretched = false;
@@ -1507,6 +1592,19 @@ ELIXIR_SYSV VkResult elixir_vk_intercept_vkCreateSwapchainKHR(VkDevice device,
       created = create(device, &host_info, nullptr, pSwapchain);
     }
   }
+  if (created != VK_SUCCESS && present_wait && !pCreateInfo->oldSwapchain) {
+    present_wait = nullptr;
+    host_info.flags = pCreateInfo->flags;
+    created = create(device, &host_info, nullptr, pSwapchain);
+  }
+  if (created == VK_SUCCESS && pSwapchain && vk::MaxFrameLatency()) {
+    if (present_wait) {
+      vk::RegisterPresentWait(device, *pSwapchain, present_wait);
+      Log("presentation: targeting %u outstanding frames using VK_KHR_present_wait2", vk::MaxFrameLatency());
+    } else {
+      Log("presentation: driver pacing used; present wait unavailable");
+    }
+  }
   if (created == VK_SUCCESS && enlarged && pSwapchain != nullptr) {
     vk::RememberWindowSizeSwapchain(*pSwapchain, host_info.surface, vk::WindowSizeScale{guest_extent, window_extent});
   }
@@ -1556,7 +1654,8 @@ ELIXIR_SYSV VkResult elixir_vk_intercept_vkQueuePresentKHR(VkQueue queue,
   VkResult result = VK_SUCCESS;
   {
     const vk::CallTimer timer(vk::kTimedPresent);
-    result = present(queue, pPresentInfo);
+    const unsigned latency = vk::MaxFrameLatency();
+    result = latency ? vk::PresentWithLatency(present, queue, pPresentInfo, latency) : present(queue, pPresentInfo);
   }
   if (vk::WindowSizePassActive() && pPresentInfo != nullptr && pPresentInfo->pSwapchains != nullptr) {
     for (uint32_t i = 0; i < pPresentInfo->swapchainCount; ++i) vk::NoteWindowSizePresent(pPresentInfo->pSwapchains[i]);
@@ -1702,6 +1801,14 @@ ELIXIR_SYSV VkResult elixir_vk_intercept_vkGetPhysicalDeviceImageFormatPropertie
   return vk::GetImageFormatProperties2(host, physicalDevice, pImageFormatInfo, pImageFormatProperties);
 }
 
+ELIXIR_SYSV VkResult elixir_vk_intercept_vkCreateComputePipelines(
+    VkDevice device, VkPipelineCache cache, uint32_t count, const VkComputePipelineCreateInfo* infos,
+    const VkAllocationCallbacks*, VkPipeline* pipelines) {
+  const auto create = ELIXIR_VK_HOST(vkCreateComputePipelines);
+  if (!create) return VK_ERROR_INITIALIZATION_FAILED;
+  return vk::CreateComputePipelinesCached(create, device, cache, count, infos, pipelines);
+}
+
 ELIXIR_SYSV VkResult elixir_vk_intercept_vkCreateImage(VkDevice device, const VkImageCreateInfo* pCreateInfo,
                                                        const VkAllocationCallbacks* ,
                                                        VkImage* pImage) {
@@ -1709,7 +1816,7 @@ ELIXIR_SYSV VkResult elixir_vk_intercept_vkCreateImage(VkDevice device, const Vk
   if (etc2 != nullptr && pCreateInfo != nullptr && vk::LookupEmulatedEtc2Format(pCreateInfo->format, nullptr) &&
       etc2->Emulates(device)) {
     vk::EmulatedImageInfo info;
-    vk::PrepareEmulatedImageInfo(*pCreateInfo, &info);
+    vk::PrepareEmulatedImageInfo(*pCreateInfo, &info, etc2->UsesBc(device));
     return etc2->CreateImage(device, &info.create_info, nullptr, pImage);
   }
   return ELIXIR_VK_HOST(vkCreateImage)(device, pCreateInfo, nullptr, pImage);
@@ -1983,7 +2090,7 @@ ELIXIR_SYSV VkResult elixir_vk_intercept_vkResetCommandBuffer(VkCommandBuffer co
 
 ELIXIR_SYSV VkResult elixir_vk_intercept_vkQueueSubmit(VkQueue queue, uint32_t submitCount,
                                                        const VkSubmitInfo* pSubmits, VkFence fence) {
-  vk::PrepareEtc2Submit(submitCount, pSubmits);
+  vk::PrepareEtc2Submit(queue, submitCount, pSubmits);
   const elixir::platform::GuestThreadResume resume;
   const vk::CallTimer timer(vk::kTimedSubmit);
   return ELIXIR_VK_HOST(vkQueueSubmit)(queue, submitCount, pSubmits, fence);
@@ -2010,7 +2117,7 @@ ELIXIR_SYSV VkResult elixir_vk_intercept_vkDeviceWaitIdle(VkDevice device) {
 
 ELIXIR_SYSV VkResult elixir_vk_intercept_vkQueueSubmit2(VkQueue queue, uint32_t submitCount,
                                                         const VkSubmitInfo2* pSubmits, VkFence fence) {
-  vk::PrepareEtc2Submit(submitCount, pSubmits);
+  vk::PrepareEtc2Submit(queue, submitCount, pSubmits);
   const elixir::platform::GuestThreadResume resume;
   const vk::CallTimer timer(vk::kTimedSubmit);
   return ELIXIR_VK_HOST(vkQueueSubmit2)(queue, submitCount, pSubmits, fence);
@@ -2018,7 +2125,7 @@ ELIXIR_SYSV VkResult elixir_vk_intercept_vkQueueSubmit2(VkQueue queue, uint32_t 
 
 ELIXIR_SYSV VkResult elixir_vk_intercept_vkQueueSubmit2KHR(VkQueue queue, uint32_t submitCount,
                                                            const VkSubmitInfo2* pSubmits, VkFence fence) {
-  vk::PrepareEtc2Submit(submitCount, pSubmits);
+  vk::PrepareEtc2Submit(queue, submitCount, pSubmits);
   const elixir::platform::GuestThreadResume resume;
   const vk::CallTimer timer(vk::kTimedSubmit);
   return ELIXIR_VK_HOST(vkQueueSubmit2KHR)(queue, submitCount, pSubmits, fence);

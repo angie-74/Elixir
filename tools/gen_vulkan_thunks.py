@@ -109,6 +109,7 @@ INTERCEPTED = [
     'vkCmdCopyImageToBuffer2',
     'vkCmdCopyImageToBuffer2KHR',
     'vkCreateGraphicsPipelines',
+    'vkCreateComputePipelines',
     'vkDestroyPipeline',
     'vkCmdBindPipeline',
     'vkDestroyImageView',

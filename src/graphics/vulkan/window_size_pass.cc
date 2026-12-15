@@ -14,6 +14,8 @@
 #include <vector>
 
 #include "graphics/vulkan/generated/vk_sysv_thunks.h"
+#include "graphics/vulkan/pipeline_cache.h"
+#include "graphics/vulkan/present_policy.h"
 #include "graphics/vulkan/present_scaling.h"
 
 namespace elixir::vulkan {
@@ -585,6 +587,7 @@ ELIXIR_SYSV VkResult elixir_vk_intercept_vkGetSwapchainImagesKHR(VkDevice device
 ELIXIR_SYSV void elixir_vk_intercept_vkDestroySwapchainKHR(VkDevice device, VkSwapchainKHR swapchain,
                                                            const VkAllocationCallbacks*) {
   if (vk::WindowSizePassActive()) vk::ForgetWindowSizeSwapchain(swapchain);
+  if (vk::MaxFrameLatency()) vk::ForgetPresentWait(device, swapchain);
   ELIXIR_VK_HOST(vkDestroySwapchainKHR)(device, swapchain, nullptr);
 }
 
@@ -593,8 +596,8 @@ ELIXIR_SYSV VkResult elixir_vk_intercept_vkCreateGraphicsPipelines(VkDevice devi
                                                                    const VkGraphicsPipelineCreateInfo* pCreateInfos,
                                                                    const VkAllocationCallbacks*,
                                                                    VkPipeline* pPipelines) {
-  const VkResult result = ELIXIR_VK_HOST(vkCreateGraphicsPipelines)(device, pipelineCache, createInfoCount,
-                                                                     pCreateInfos, nullptr, pPipelines);
+  const VkResult result = vk::CreateGraphicsPipelinesCached(ELIXIR_VK_HOST(vkCreateGraphicsPipelines), device,
+                                                            pipelineCache, createInfoCount, pCreateInfos, pPipelines);
   if (result == VK_SUCCESS && vk::PresentStretchWanted()) {
     vk::NoteWindowSizePipelines(createInfoCount, pCreateInfos, pPipelines);
   }

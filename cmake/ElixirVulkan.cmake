@@ -11,6 +11,8 @@ add_library(elixir_vulkan STATIC
   "${ELIXIR_VULKAN_SRC}/present_policy.cc"
   "${ELIXIR_VULKAN_SRC}/present_scaling.cc"
   "${ELIXIR_VULKAN_SRC}/etc2_emulation.cc"
+  "${ELIXIR_VULKAN_SRC}/etc2_gpu.cc"
+  "${ELIXIR_VULKAN_SRC}/pipeline_cache.cc"
   "${ELIXIR_VULKAN_SRC}/texture_override.cc"
   "${ELIXIR_VULKAN_SRC}/window_size_pass.cc"
 )
@@ -39,6 +41,7 @@ if(BUILD_TESTING)
 
   elixir_gtest(elixir_vulkan_unit_test
     "${ELIXIR_VULKAN_TESTS}/vulkan_thunk_table_test.cc"
+    "${ELIXIR_VULKAN_TESTS}/vulkan_pipeline_cache_test.cc"
     "${ELIXIR_VULKAN_TESTS}/vulkan_extension_policy_test.cc"
     "${ELIXIR_VULKAN_TESTS}/vulkan_present_scaling_test.cc"
     "${ELIXIR_VULKAN_TESTS}/vulkan_window_size_pass_test.cc")

@@ -22,6 +22,7 @@
 #include <vector>
 
 #include "graphics/vulkan/texture_override.h"
+#include "graphics/vulkan/etc2_gpu.h"
 
 #if defined(__x86_64__) || defined(_M_X64)
 #include <immintrin.h>
@@ -31,6 +32,22 @@
 namespace elixir::vulkan {
 
 std::uint32_t g_etc2_emulated_devices = 0;
+
+VkFormat EtcBcFormat(VkFormat format) {
+  switch (format) {
+    case VK_FORMAT_ETC2_R8G8B8_UNORM_BLOCK:
+    case VK_FORMAT_ETC2_R8G8B8A1_UNORM_BLOCK:
+    case VK_FORMAT_ETC2_R8G8B8A8_UNORM_BLOCK: return VK_FORMAT_BC7_UNORM_BLOCK;
+    case VK_FORMAT_ETC2_R8G8B8_SRGB_BLOCK:
+    case VK_FORMAT_ETC2_R8G8B8A1_SRGB_BLOCK:
+    case VK_FORMAT_ETC2_R8G8B8A8_SRGB_BLOCK: return VK_FORMAT_BC7_SRGB_BLOCK;
+    case VK_FORMAT_EAC_R11_UNORM_BLOCK: return VK_FORMAT_BC4_UNORM_BLOCK;
+    case VK_FORMAT_EAC_R11_SNORM_BLOCK: return VK_FORMAT_BC4_SNORM_BLOCK;
+    case VK_FORMAT_EAC_R11G11_UNORM_BLOCK: return VK_FORMAT_BC5_UNORM_BLOCK;
+    case VK_FORMAT_EAC_R11G11_SNORM_BLOCK: return VK_FORMAT_BC5_SNORM_BLOCK;
+    default: return VK_FORMAT_UNDEFINED;
+  }
+}
 
 bool LookupEmulatedEtc2Format(VkFormat format, Etc2EmulatedFormat* out) {
   Etc2EmulatedFormat mapped;
@@ -160,6 +177,7 @@ bool ShouldLog(std::atomic<unsigned>* counter, unsigned limit) {
 struct HostDevice {
   VkDevice device = VK_NULL_HANDLE;
   bool emulated = false;
+  std::unique_ptr<EtcGpuDecoder> gpu;
   VkPhysicalDeviceMemoryProperties memory{};
   PFN_vkCreateImage create_image = nullptr;
   PFN_vkDestroyImage destroy_image = nullptr;
@@ -224,11 +242,13 @@ struct Staging {
   bool host_cached = false;
   VkDeviceSize capacity = 0;
   std::uint8_t* mapped = nullptr;
+  bool storage = false;
 };
 
 constexpr VkDeviceSize kIdleStagingLimitBytes = VkDeviceSize{64} << 20;
 constexpr std::size_t kIdleStagingLimitCount = 32;
 constexpr std::uint64_t kIdleStagingMilliseconds = 30000;
+constexpr std::uint64_t kStagingTrimIntervalMs = 16;
 constexpr VkDeviceSize kStagingAlignment = 16;
 
 std::uint64_t SteadyMilliseconds() {
@@ -258,10 +278,12 @@ struct PendingUpload {
   std::uint32_t source_height = 0;
   std::uint32_t target_width = 0;
   std::uint32_t target_height = 0;
+  bool transcode = false;
   bool full_mip = false;
   VkDeviceSize target_bytes = 0;
   std::uint8_t* target = nullptr;
   bool target_cached = false;
+  VkBuffer gpu_target = VK_NULL_HANDLE;
 };
 
 struct CommandRecord {
@@ -286,6 +308,7 @@ struct Counters {
   std::atomic<std::uint64_t> images{0};
   std::atomic<std::uint64_t> recorded_uploads{0};
   std::atomic<std::uint64_t> decoded_uploads{0};
+  std::atomic<std::uint64_t> gpu_uploads{0};
   std::atomic<std::uint64_t> compressed_bytes{0};
   std::atomic<std::uint64_t> failures{0};
   std::atomic<std::uint64_t> dropped_readbacks{0};
@@ -309,7 +332,7 @@ void LogFailure(const char* message) {
   }
 }
 
-bool CreateStaging(const HostDevice& dev, VkDeviceSize size, Staging* staging, std::uint8_t** mapped) {
+bool CreateStaging(const HostDevice& dev, VkDeviceSize size, Staging* staging, bool storage) {
   if (dev.create_buffer == nullptr || dev.allocate_memory == nullptr ||
       dev.get_buffer_memory_requirements == nullptr || dev.bind_buffer_memory == nullptr ||
       dev.map_memory == nullptr || dev.destroy_buffer == nullptr || dev.free_memory == nullptr || size == 0) {
@@ -318,7 +341,7 @@ bool CreateStaging(const HostDevice& dev, VkDeviceSize size, Staging* staging, s
   VkBufferCreateInfo buffer_info{};
   buffer_info.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
   buffer_info.size = size;
-  buffer_info.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
+  buffer_info.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT | (storage ? VK_BUFFER_USAGE_STORAGE_BUFFER_BIT : 0);
   buffer_info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
   VkBuffer buffer = VK_NULL_HANDLE;
   if (dev.create_buffer(dev.device, &buffer_info, nullptr, &buffer) != VK_SUCCESS) {
@@ -362,8 +385,7 @@ bool CreateStaging(const HostDevice& dev, VkDeviceSize size, Staging* staging, s
   }
   *staging = {dev.device, buffer, memory,
               (dev.memory.memoryTypes[type].propertyFlags & VK_MEMORY_PROPERTY_HOST_CACHED_BIT) != 0, size,
-              static_cast<std::uint8_t*>(data)};
-  *mapped = static_cast<std::uint8_t*>(data);
+              static_cast<std::uint8_t*>(data), storage};
   return true;
 }
 
@@ -430,8 +452,10 @@ struct UploadPlan {
 
   void RecordLocked(CommandRecord& record, const Staging& staging, VkDeviceSize base) {
     const auto bind = [&](PendingUpload& upload) {
-      upload.target = staging.mapped + base + upload.target_offset;
+      upload.target_offset += base;
+      upload.target = staging.mapped + upload.target_offset;
       upload.target_cached = staging.host_cached;
+      if (staging.storage) upload.gpu_target = staging.buffer;
     };
     if (uploads.empty()) {
       single_region.bufferOffset += base;
@@ -501,7 +525,10 @@ bool PlanRegions(const ImageRecord& record, VkDevice device, VkBuffer source, Vk
     upload.source_height = upload.height;
     upload.target_width = upload.width;
     upload.target_height = upload.height;
-    upload.target_bytes = upload.decoded;
+    upload.transcode = record.format.host_format >= VK_FORMAT_BC4_UNORM_BLOCK &&
+                       record.format.host_format <= VK_FORMAT_BC7_SRGB_BLOCK;
+    upload.target_bytes = upload.transcode ? (upload.compressed / block_bytes) * BcBlockBytes(upload.format)
+                                         : upload.decoded;
     Region copy = region;
     copy.bufferOffset = *total;
     copy.bufferRowLength = 0;
@@ -562,8 +589,8 @@ struct VulkanEtc2Emulation::State {
   std::unordered_map<VkCommandBuffer, PoolBinding> pools;
   std::atomic<bool> has_commands{false};
   template <typename Submit>
-  void PrepareBatch(const Submit* submits, std::uint32_t count);
-  void DecodeUploads(const std::vector<PendingUpload>& uploads);
+  void PrepareBatch(const Submit* submits, std::uint32_t count, VkQueue queue = VK_NULL_HANDLE);
+  void DecodeUploads(const std::vector<PendingUpload>& uploads, VkQueue queue);
   TextureOverrides overrides = TextureOverrides::FromEnvironment();
   const std::uint32_t upscale = SmallTextureUpscale(std::getenv("ELIXIR_SMALL_TEXTURE_UPSCALE"));
 
@@ -758,19 +785,17 @@ struct VulkanEtc2Emulation::State {
   std::vector<IdleStaging> idle_staging;
   VkDeviceSize idle_staging_bytes = 0;
   std::atomic<std::uint64_t> staging_age{0};
+  std::uint64_t last_trim = 0;
 
   std::uint64_t StagingNow() const { return SteadyMilliseconds() + staging_age.load(std::memory_order_relaxed); }
 
-  void TakeExpiredLocked(std::uint64_t now, std::vector<Staging>* expired) {
-    for (auto it = idle_staging.begin(); it != idle_staging.end();) {
-      if (now - it->since >= kIdleStagingMilliseconds) {
-        expired->push_back(it->staging);
-        idle_staging_bytes -= it->staging.capacity;
-        it = idle_staging.erase(it);
-      } else {
-        ++it;
-      }
-    }
+  void TrimOldestLocked(std::uint64_t now, std::vector<Staging>* expired) {
+    if (idle_staging.empty() || now - idle_staging.front().since < kIdleStagingMilliseconds ||
+        now - last_trim < kStagingTrimIntervalMs) return;
+    expired->push_back(idle_staging.front().staging);
+    idle_staging_bytes -= idle_staging.front().staging.capacity;
+    idle_staging.erase(idle_staging.begin());
+    last_trim = now;
   }
 
   bool AcquireStaging(const HostDevice& dev, VkDeviceSize size, Staging* staging) {
@@ -778,12 +803,12 @@ struct VulkanEtc2Emulation::State {
     bool reused = false;
     {
       std::lock_guard<std::mutex> lock(staging_mutex);
-      TakeExpiredLocked(StagingNow(), &expired);
       std::size_t best = idle_staging.size();
       for (std::size_t index = 0; index < idle_staging.size(); ++index) {
         const Staging& candidate = idle_staging[index].staging;
         if (candidate.device != dev.device || candidate.capacity < size || candidate.capacity / 2 > size) continue;
         if (best == idle_staging.size() || candidate.capacity < idle_staging[best].staging.capacity) best = index;
+        if (candidate.capacity == size) break;
       }
       if (best != idle_staging.size()) {
         *staging = idle_staging[best].staging;
@@ -791,14 +816,14 @@ struct VulkanEtc2Emulation::State {
         idle_staging.erase(idle_staging.begin() + static_cast<std::ptrdiff_t>(best));
         reused = true;
       }
+      TrimOldestLocked(StagingNow(), &expired);
     }
     DestroyAll(expired);
     if (reused) {
       Stats().staging_reused.fetch_add(1, std::memory_order_relaxed);
       return true;
     }
-    std::uint8_t* mapped = nullptr;
-    if (!CreateStaging(dev, size, staging, &mapped)) return false;
+    if (!(dev.gpu && CreateStaging(dev, size, staging, true)) && !CreateStaging(dev, size, staging, false)) return false;
     Stats().staging_made.fetch_add(1, std::memory_order_relaxed);
     return true;
   }
@@ -809,7 +834,7 @@ struct VulkanEtc2Emulation::State {
     {
       std::lock_guard<std::mutex> lock(staging_mutex);
       const std::uint64_t now = StagingNow();
-      TakeExpiredLocked(now, &doomed);
+      TrimOldestLocked(now, &doomed);
       for (const Staging& staging : released) {
         if (staging.mapped == nullptr || staging.capacity > kIdleStagingLimitBytes) {
           doomed.push_back(staging);
@@ -880,8 +905,7 @@ void VulkanEtc2Emulation::ForgetPhysicalDevices(const VkPhysicalDevice* physical
 
 void VulkanEtc2Emulation::RegisterDevice(VkDevice device, VkPhysicalDevice physical_device, bool emulated,
                                          const VkPhysicalDeviceMemoryProperties& memory,
-                                         PFN_vkGetDeviceProcAddr get_device_proc_addr) {
-  static_cast<void>(physical_device);
+                                         PFN_vkGetDeviceProcAddr get_device_proc_addr, const VkDeviceCreateInfo* creation) {
   if (device == VK_NULL_HANDLE || get_device_proc_addr == nullptr) {
     return;
   }
@@ -914,9 +938,12 @@ void VulkanEtc2Emulation::RegisterDevice(VkDevice device, VkPhysicalDevice physi
   dev->get_buffer_memory_requirements =
       DeviceProc<PFN_vkGetBufferMemoryRequirements>(get, device, "vkGetBufferMemoryRequirements");
   if (emulated) {
+    if (creation && !state_->overrides.enabled() && state_->upscale == 1) {
+      dev->gpu = EtcGpuDecoder::Create(device, physical_device, memory, get, *creation);
+    }
     Stats().emulated_devices.fetch_add(1, std::memory_order_relaxed);
-    std::fprintf(stderr,
-                 "[vulkan] ETC2/EAC emulation enabled: compressed uploads decode to RGBA8/R16 host images\n");
+    std::fprintf(stderr, "[vulkan] ETC2/EAC emulation enabled: %s host images\n",
+                 dev->gpu && dev->gpu->Compressed() ? "BC7/BC4/BC5" : "RGBA8/R16");
   }
   std::lock_guard<std::shared_mutex> lock(state_->devices_mutex);
   for (auto it = state_->devices.begin(); it != state_->devices.end();) {
@@ -942,6 +969,7 @@ void VulkanEtc2Emulation::DestroyDevice(VkDevice device) {
   const std::vector<Staging> idle = state_->TakeIdleStaging(device);
   doomed.insert(doomed.end(), idle.begin(), idle.end());
   if (const HostDevice* dev = state_->Find(device); dev != nullptr) {
+    if (dev->gpu) dev->gpu->Drain();
     for (const Staging& staging : doomed) {
       DestroyStaging(*dev, staging);
     }
@@ -966,6 +994,11 @@ bool VulkanEtc2Emulation::Emulates(VkDevice device) {
   return dev != nullptr && dev->emulated;
 }
 
+bool VulkanEtc2Emulation::UsesBc(VkDevice device) {
+  const HostDevice* dev = state_->Find(device);
+  return dev && dev->gpu && dev->gpu->Compressed();
+}
+
 bool VulkanEtc2Emulation::IsEmulatedImage(VkImage image) {
   std::lock_guard<std::mutex> lock(state_->mutex);
   return state_->images.count(image) != 0;
@@ -978,7 +1011,7 @@ bool VulkanEtc2Emulation::HostImageCreateInfo(VkDevice device, const VkImageCrea
     return false;
   }
   *host = info;
-  host->format = format.host_format;
+  host->format = UsesBc(device) ? EtcBcFormat(info.format) : format.host_format;
   host->flags &= ~static_cast<VkImageCreateFlags>(VK_IMAGE_CREATE_BLOCK_TEXEL_VIEW_COMPATIBLE_BIT);
   std::uint32_t scale = 1;
   if (state_->upscale > 1 && IsColorFormat(format.etc_format) && info.imageType == VK_IMAGE_TYPE_2D &&
@@ -1005,6 +1038,7 @@ VkResult VulkanEtc2Emulation::CreateImage(VkDevice device, const VkImageCreateIn
   VkImageCreateInfo host_info{};
   std::uint32_t scale = 1;
   HostImageCreateInfo(device, *create_info, &host_info, &scale);
+  format.host_format = host_info.format;
   const VkResult result = dev->create_image(device, &host_info, allocator, image);
   if (result == VK_SUCCESS && image != nullptr) {
     {
@@ -1045,7 +1079,7 @@ VkResult VulkanEtc2Emulation::CreateImageView(VkDevice device, const VkImageView
     return dev->create_image_view(device, create_info, allocator, view);
   }
   VkImageViewCreateInfo host_info = *create_info;
-  host_info.format = format.host_format;
+  host_info.format = dev->gpu && dev->gpu->Compressed() ? EtcBcFormat(create_info->format) : format.host_format;
   return dev->create_image_view(device, &host_info, allocator, view);
 }
 
@@ -1358,8 +1392,16 @@ void VulkanEtc2Emulation::PrepareSubmissions(const VkSubmitInfo2* submits, std::
   state_->PrepareBatch(submits, count);
 }
 
+void VulkanEtc2Emulation::PrepareSubmissions(VkQueue queue, const VkSubmitInfo* submits, std::uint32_t count) {
+  state_->PrepareBatch(submits, count, queue);
+}
+
+void VulkanEtc2Emulation::PrepareSubmissions(VkQueue queue, const VkSubmitInfo2* submits, std::uint32_t count) {
+  state_->PrepareBatch(submits, count, queue);
+}
+
 template <typename Submit>
-void VulkanEtc2Emulation::State::PrepareBatch(const Submit* submits, std::uint32_t count) {
+void VulkanEtc2Emulation::State::PrepareBatch(const Submit* submits, std::uint32_t count, VkQueue queue) {
   if (!submits || !count || !has_commands.load(std::memory_order_acquire)) return;
   std::vector<PendingUpload> uploads;
   {
@@ -1393,10 +1435,10 @@ void VulkanEtc2Emulation::State::PrepareBatch(const Submit* submits, std::uint32
       }
     }
   }
-  if (!uploads.empty()) DecodeUploads(uploads);
+  if (!uploads.empty()) DecodeUploads(uploads, queue);
 }
 
-void VulkanEtc2Emulation::State::DecodeUploads(const std::vector<PendingUpload>& uploads) {
+void VulkanEtc2Emulation::State::DecodeUploads(const std::vector<PendingUpload>& uploads, VkQueue queue) {
   struct TemporaryMapping {
     const HostDevice* dev = nullptr;
     std::uint8_t* data = nullptr;
@@ -1446,7 +1488,7 @@ void VulkanEtc2Emulation::State::DecodeUploads(const std::vector<PendingUpload>&
       LogFailure("upload source lies outside the mapped range");
       continue;
     }
-    const bool direct = upload.target_cached && upload.scale == 1 && !overrides.enabled();
+    const bool direct = upload.transcode || (upload.target_cached && upload.scale == 1 && !overrides.enabled());
     const VkDeviceSize decoded = direct ? 0 : upload.decoded;
     copies.push_back({&upload, source, decoded});
     layers += upload.layers;
@@ -1460,19 +1502,11 @@ void VulkanEtc2Emulation::State::DecodeUploads(const std::vector<PendingUpload>&
   if (scratch_source.size() < compressed_total) {
     scratch_source.resize(compressed_total);
   }
-  if (scratch_decoded.size() < decoded_total) {
-    scratch_decoded.resize(decoded_total);
-  }
-  std::vector<EtcDecodeJob> jobs;
-  jobs.reserve(layers);
   VkDeviceSize compressed_offset = 0;
-  VkDeviceSize decoded_offset = 0;
   for (const Copy& copy : copies) {
     const PendingUpload& upload = *copy.upload;
     std::uint8_t* source = scratch_source.data() + compressed_offset;
-    std::uint8_t* decoded = copy.decoded == 0 ? upload.target : scratch_decoded.data() + decoded_offset;
     const VkDeviceSize compressed_layer = upload.compressed / upload.layers;
-    const VkDeviceSize decoded_layer = upload.decoded / upload.layers;
     if (upload.source_span == upload.compressed) {
       CopyFromMapped(source, copy.source, upload.compressed);
     } else {
@@ -1486,19 +1520,7 @@ void VulkanEtc2Emulation::State::DecodeUploads(const std::vector<PendingUpload>&
         }
       }
     }
-    for (std::uint32_t layer = 0; layer < upload.layers; ++layer) {
-      EtcDecodeJob job;
-      job.format = upload.format;
-      job.source = source + layer * compressed_layer;
-      job.source_bytes = compressed_layer;
-      job.width = upload.width;
-      job.height = upload.height;
-      job.destination = decoded + layer * decoded_layer;
-      job.destination_bytes = decoded_layer;
-      jobs.push_back(job);
-    }
     compressed_offset += upload.compressed;
-    decoded_offset += copy.decoded;
     if (ShouldLog(&g_decode_logs, 4)) {
       std::fprintf(stderr, "[vulkan] ETC2 upload decoded %ux%u layers=%u\n", upload.width, upload.height,
                    upload.layers);
@@ -1512,11 +1534,66 @@ void VulkanEtc2Emulation::State::DecodeUploads(const std::vector<PendingUpload>&
     }
   }
   memory_lock.unlock();
+  Counters& counters = Stats();
+  counters.decoded_uploads.fetch_add(copies.size(), std::memory_order_relaxed);
+  counters.compressed_bytes.fetch_add(compressed_total, std::memory_order_relaxed);
+  if (queue && copies.front().upload->gpu_target) {
+    const auto* dev = Find(copies.front().upload->device);
+    if (dev && dev->gpu) {
+      std::vector<EtcGpuJob> compute;
+      compute.reserve(copies.size());
+      VkDeviceSize offset = 0;
+      VkDeviceSize written = 0;
+      for (const auto& copy : copies) {
+        const auto& u = *copy.upload;
+        if (u.device != dev->device || !u.gpu_target) break;
+        compute.push_back({u.format, u.width, u.height, u.layers, offset, u.gpu_target, u.target_offset, u.target_bytes});
+        offset += u.compressed;
+        written += u.target_bytes;
+      }
+      if (compute.size() == copies.size() &&
+          dev->gpu->Submit(queue, scratch_source.data(), compressed_total, compute.data(), compute.size())) {
+        counters.gpu_uploads.fetch_add(copies.size(), std::memory_order_relaxed);
+        counters.decoded_bytes.fetch_add(written, std::memory_order_relaxed);
+        return;
+      }
+    }
+  }
   const auto decode_start = std::chrono::steady_clock::now();
-  DecodeEtcJobs(jobs.data(), jobs.size(), DecodeWorkerCount());
+  std::uint64_t decoded_bytes = 0;
+  if (scratch_decoded.size() < decoded_total) scratch_decoded.resize(decoded_total);
+  std::vector<EtcDecodeJob> jobs;
+  jobs.reserve(layers);
+  compressed_offset = 0;
+  VkDeviceSize decoded_offset = 0;
+  for (const auto& copy : copies) {
+    const PendingUpload& upload = *copy.upload;
+    auto* decoded = copy.decoded == 0 ? upload.target : scratch_decoded.data() + decoded_offset;
+    const VkDeviceSize compressed_layer = upload.compressed / upload.layers;
+    if (upload.transcode) {
+      const auto bc_layer = upload.target_bytes / upload.layers;
+      for (std::uint32_t layer = 0; layer < upload.layers; ++layer) {
+        if (EncodeEtcImageToBc(upload.format, scratch_source.data() + compressed_offset + layer * compressed_layer,
+                               compressed_layer, upload.width, upload.height, decoded + layer * bc_layer, bc_layer)) {
+          decoded_bytes += bc_layer;
+        } else {
+          LogFailure("could not transcode an upload layer");
+        }
+      }
+      compressed_offset += upload.compressed;
+      continue;
+    }
+    const VkDeviceSize decoded_layer = upload.decoded / upload.layers;
+    for (std::uint32_t layer = 0; layer < upload.layers; ++layer) {
+      jobs.push_back({upload.format, scratch_source.data() + compressed_offset + layer * compressed_layer,
+                      compressed_layer, upload.width, upload.height, decoded + layer * decoded_layer, decoded_layer});
+    }
+    compressed_offset += upload.compressed;
+    decoded_offset += copy.decoded;
+  }
+  if (!jobs.empty()) DecodeEtcJobs(jobs.data(), jobs.size(), DecodeWorkerCount());
   const auto decode_microseconds = static_cast<std::uint64_t>(
       std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - decode_start).count());
-  std::uint64_t decoded_bytes = 0;
   for (const EtcDecodeJob& job : jobs) {
     if (!job.ok) {
       LogFailure("could not decode an upload layer");
@@ -1524,9 +1601,6 @@ void VulkanEtc2Emulation::State::DecodeUploads(const std::vector<PendingUpload>&
       decoded_bytes += job.destination_bytes;
     }
   }
-  Counters& counters = Stats();
-  counters.decoded_uploads.fetch_add(copies.size(), std::memory_order_relaxed);
-  counters.compressed_bytes.fetch_add(compressed_total, std::memory_order_relaxed);
   counters.decoded_bytes.fetch_add(decoded_bytes, std::memory_order_relaxed);
   counters.decode_microseconds.fetch_add(decode_microseconds, std::memory_order_relaxed);
   std::uint64_t longest = counters.longest_decode_microseconds.load(std::memory_order_relaxed);
@@ -1572,6 +1646,7 @@ Etc2Statistics VulkanEtc2Emulation::Statistics() const {
   result.images = counters.images.load(std::memory_order_relaxed);
   result.recorded_uploads = counters.recorded_uploads.load(std::memory_order_relaxed);
   result.decoded_uploads = counters.decoded_uploads.load(std::memory_order_relaxed);
+  result.gpu_uploads = counters.gpu_uploads.load(std::memory_order_relaxed);
   result.compressed_bytes = counters.compressed_bytes.load(std::memory_order_relaxed);
   result.failures = counters.failures.load(std::memory_order_relaxed);
   result.dropped_readbacks = counters.dropped_readbacks.load(std::memory_order_relaxed);
@@ -1590,6 +1665,7 @@ Etc2Statistics VulkanEtc2Emulation::Statistics() const {
 
 std::string Etc2DecodeReport() {
   static std::atomic<std::uint64_t> seen_uploads{0};
+  static std::atomic<std::uint64_t> seen_gpu{0};
   static std::atomic<std::uint64_t> seen_compressed{0};
   static std::atomic<std::uint64_t> seen_decoded{0};
   static std::atomic<std::uint64_t> seen_microseconds{0};
@@ -1603,6 +1679,8 @@ std::string Etc2DecodeReport() {
   const std::uint64_t microseconds = counters.decode_microseconds.load(std::memory_order_relaxed);
   const std::uint64_t longest = counters.longest_decode_microseconds.exchange(0, std::memory_order_relaxed);
   const std::uint64_t new_uploads = uploads - seen_uploads.exchange(uploads, std::memory_order_relaxed);
+  const auto gpu = counters.gpu_uploads.load(std::memory_order_relaxed);
+  const auto new_gpu = gpu - seen_gpu.exchange(gpu, std::memory_order_relaxed);
   const std::uint64_t new_compressed = compressed - seen_compressed.exchange(compressed, std::memory_order_relaxed);
   const std::uint64_t new_decoded = decoded - seen_decoded.exchange(decoded, std::memory_order_relaxed);
   const std::uint64_t new_microseconds =
@@ -1618,14 +1696,19 @@ std::string Etc2DecodeReport() {
   }
   constexpr double kMegabyte = 1024.0 * 1024.0;
   char text[320];
+  char gpu_note[96]{};
+  if (new_gpu) {
+    std::snprintf(gpu_note, sizeof(gpu_note), " (%llu GPU uploads excluded from CPU times)",
+                  static_cast<unsigned long long>(new_gpu));
+  }
   std::snprintf(text, sizeof(text),
                 "texture decoding: %llu %s, %.2f MB of ETC textures became %.2f MB in %.2f ms, the longest submit "
-                "took %.2f ms; upload buffers: %llu made, %llu used again, %llu uploads shared one%s",
+                "took %.2f ms; upload buffers: %llu made, %llu used again, %llu uploads shared one%s%s",
                 static_cast<unsigned long long>(new_uploads), new_uploads == 1 ? "upload" : "uploads",
                 static_cast<double>(new_compressed) / kMegabyte, static_cast<double>(new_decoded) / kMegabyte,
                 static_cast<double>(new_microseconds) / 1000.0, static_cast<double>(longest) / 1000.0,
                 static_cast<unsigned long long>(new_made), static_cast<unsigned long long>(new_reused),
-                static_cast<unsigned long long>(new_shared),
+                static_cast<unsigned long long>(new_shared), gpu_note,
                 EtcDecoderIsVectorized() ? "" : " (the portable decoder: this processor has no SSSE3)");
   return text;
 }

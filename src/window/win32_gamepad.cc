@@ -73,9 +73,20 @@ class XInputSource final : public GamepadSource {
   GamepadBackend kind() const override { return GamepadBackend::kXInput; }
 
   void Read(bool rescan, std::vector<GamepadDeviceReading>* devices) override {
+    if (rescan) remaining_ = XUSER_MAX_COUNT;
+    DWORD probe = XUSER_MAX_COUNT;
+    while (remaining_ != 0) {
+      --remaining_;
+      const DWORD slot = next_probe_;
+      next_probe_ = (next_probe_ + 1) % XUSER_MAX_COUNT;
+      if (!connected_[slot]) {
+        probe = slot;
+        break;
+      }
+    }
     std::size_t count = 0;
     for (DWORD slot = 0; slot < XUSER_MAX_COUNT; ++slot) {
-      if (!connected_[slot] && !rescan) {
+      if (!connected_[slot] && slot != probe) {
         continue;
       }
       XINPUT_STATE state{};
@@ -90,8 +101,11 @@ class XInputSource final : public GamepadSource {
       }
       if (count == devices->size()) devices->emplace_back();
       auto& reading = (*devices)[count++];
-      reading.key = (std::uint64_t{generation_[slot]} << 8) | slot;
-      reading.descriptor = descriptors_[slot];
+      const auto key = (std::uint64_t{generation_[slot]} << 8) | slot;
+      if (reading.key != key) {
+        reading.key = key;
+        reading.descriptor = descriptors_[slot];
+      }
       reading.sample = MapXInputGamepad(state.Gamepad);
     }
     devices->resize(count);
@@ -117,6 +131,8 @@ class XInputSource final : public GamepadSource {
   HMODULE module_ = nullptr;
   GetStateFn get_state_ = nullptr;
   GetCapabilitiesFn get_capabilities_ = nullptr;
+  DWORD next_probe_ = 0;
+  DWORD remaining_ = 0;
   std::array<bool, XUSER_MAX_COUNT> connected_{};
   std::array<std::uint32_t, XUSER_MAX_COUNT> generation_{};
   std::array<platform::GamepadDescriptor, XUSER_MAX_COUNT> descriptors_{};
@@ -232,8 +248,10 @@ class GameInputSource final : public GamepadSource {
     for (std::size_t index = 0; index < snapshot_.size(); ++index) {
       Entry& entry = *snapshot_[index];
       auto& reading = (*devices)[index];
-      reading.key = entry.key;
-      reading.descriptor = entry.descriptor;
+      if (reading.key != entry.key) {
+        reading.key = entry.key;
+        reading.descriptor = entry.descriptor;
+      }
       IGameInputReading* current = nullptr;
       if (SUCCEEDED(game_input_->GetCurrentReading(GameInputKindGamepad,
                                                    entry.device.Get(), &current)) &&
@@ -443,6 +461,10 @@ platform::GamepadFamily GamepadFamilyFromUsbIds(std::uint16_t vendor_id,
   }
 }
 
+std::unique_ptr<GamepadSource> CreateXInputSourceForTest(DWORD(WINAPI* read)(DWORD, _XINPUT_STATE*)) {
+  return std::make_unique<XInputSource>(nullptr, read, nullptr);
+}
+
 std::unique_ptr<GamepadSource> CreateXInputSource(std::string* error) {
   HMODULE module = LoadSystemLibrary(L"xinput1_4.dll");
   if (module == nullptr) {
@@ -576,6 +598,7 @@ void Win32GamepadManager::Shutdown() {
     Emit(platform::GamepadConnectionEvent{entry.second.instance_id, false, {}, false});
   }
   devices_.clear();
+  scratch_.clear();
   source_.reset();
   emit_ = nullptr;
   context_ = nullptr;

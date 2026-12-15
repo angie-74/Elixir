@@ -19,6 +19,7 @@
 #include "mocktail/status.h"
 
 struct _XINPUT_GAMEPAD;
+struct _XINPUT_STATE;
 struct GameInputGamepadState;
 
 namespace elixir::window {
@@ -55,6 +56,7 @@ class GamepadSource {
 
 std::unique_ptr<GamepadSource> CreateGameInputSource(std::string* error);
 std::unique_ptr<GamepadSource> CreateXInputSource(std::string* error);
+std::unique_ptr<GamepadSource> CreateXInputSourceForTest(DWORD(WINAPI* read)(DWORD, _XINPUT_STATE*));
 
 struct GamepadManagerOptions {
   bool enabled = true;

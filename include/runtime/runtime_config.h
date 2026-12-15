@@ -109,7 +109,7 @@ class RuntimeConfig {
   const std::string& present_mode() const { return present_mode_; }
   static bool IsValidPresentMode(std::string_view mode) {
     return mode == "auto" || mode == "fifo" || mode == "mailbox" ||
-           mode == "immediate";
+           mode == "immediate" || mode == "adaptive" || mode == "uncapped" || mode == "vsync";
   }
   const PerformancePolicy& performance() const { return performance_; }
   const std::string& audio_output_device() const {

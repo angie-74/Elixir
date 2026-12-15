@@ -164,13 +164,15 @@ std::vector<std::string> GraphicsCardsVulkanDoesNotList(const std::vector<Window
   return missing;
 }
 
-std::optional<VulkanGpuMemory> DetectVulkanGpuMemory(std::vector<std::string>* not_listed) {
+std::optional<VulkanGpuMemory> DetectVulkanGpuMemory(std::vector<std::string>* not_listed, bool* ready) {
+  if (ready) *ready = false;
   if (!vulkan::InitializeHostVulkan()) return std::nullopt;
   const auto get_proc = reinterpret_cast<PFN_vkGetInstanceProcAddr>(
       vulkan::CurrentHostEntryPoint("vkGetInstanceProcAddr"));
   VulkanAdapter physical_adapter{};
   if (get_proc == nullptr) return std::nullopt;
   const bool probed = ProbeAdapterGuarded(get_proc, &physical_adapter);
+  if (ready) *ready = probed;
 
   Microsoft::WRL::ComPtr<IDXGIFactory4> factory;
   if (FAILED(CreateDXGIFactory1(IID_PPV_ARGS(&factory)))) return std::nullopt;

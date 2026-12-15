@@ -357,7 +357,7 @@ bool ValidateAndMap(const ValueMap& yaml, ValueMap* environment,
   }
   if (const auto mode = value("graphics.present_mode"); mode.has_value()) {
     if (!RuntimeConfig::IsValidPresentMode(*mode)) {
-      *error = "graphics.present_mode must be auto, fifo, mailbox, or immediate";
+      *error = "graphics.present_mode must be auto, vsync, adaptive, uncapped, fifo, mailbox, or immediate";
       return false;
     }
     (*environment)["MOCKTAIL_PRESENT_MODE"] = *mode;
@@ -854,9 +854,12 @@ bool LoadLauncherJson(const std::filesystem::path& path, LauncherConfigValues* v
   }
   values->schema = schema->get<int>();
   const LauncherJsonReader reader(root, warnings);
-  reader.Choice("graphics", "renderer", {"vulkan"}, &values->renderer);
-  reader.Choice("graphics", "present_mode", {"fifo", "mailbox", "immediate"},
+  reader.Choice("graphics", "renderer", {"vulkan", "auto", "native", "angle-d3d11", "angle-vulkan", "warp"}, &values->renderer);
+  reader.Choice("graphics", "present_mode", {"fifo", "mailbox", "immediate", "auto", "vsync", "adaptive", "uncapped"},
                 &values->present_mode);
+  reader.Boolean("graphics", "shader_cache", &values->shader_cache);
+  reader.Choice("graphics", "texture_decoder", {"auto", "cpu", "gpu", "compressed"}, &values->texture_decoder);
+  reader.Choice("graphics", "max_frame_latency", {"0", "1", "2", "3"}, &values->max_frame_latency);
   reader.Number("graphics", "resolution_scale", 0.25, 1.0, &values->resolution_scale);
   reader.Number("graphics", "stretch", 0.0, 0.5, &values->stretch);
   reader.Boolean("performance", "high_priority", &values->high_priority);
@@ -1034,7 +1037,7 @@ RuntimeConfigLoadResult LoadRuntimeConfig(
              result.config.vsync_mode() != "off") {
     result.error = "VSync policy is invalid";
   } else if (!RuntimeConfig::IsValidPresentMode(result.config.present_mode())) {
-    result.error = "graphics.present_mode must be auto, fifo, mailbox, or immediate";
+    result.error = "graphics.present_mode must be auto, vsync, adaptive, uncapped, fifo, mailbox, or immediate";
   } else if (!result.config.audio_output_device_valid()) {
     result.error = "audio output device is invalid";
   } else if (!result.config.audio_input_device_valid()) {

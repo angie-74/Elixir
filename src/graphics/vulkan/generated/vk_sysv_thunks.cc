@@ -1300,10 +1300,6 @@ ELIXIR_SYSV VkResult elixir_vk_sysv_vkCreateCommandPool(VkDevice device, const V
   return ELIXIR_VK_HOST(vkCreateCommandPool)(device, pCreateInfo, nullptr, pCommandPool);
 }
 
-ELIXIR_SYSV VkResult elixir_vk_sysv_vkCreateComputePipelines(VkDevice device, VkPipelineCache pipelineCache, uint32_t createInfoCount, const VkComputePipelineCreateInfo* pCreateInfos, const VkAllocationCallbacks*, VkPipeline* pPipelines) {
-  return ELIXIR_VK_HOST(vkCreateComputePipelines)(device, pipelineCache, createInfoCount, pCreateInfos, nullptr, pPipelines);
-}
-
 ELIXIR_SYSV VkResult elixir_vk_sysv_vkCreateCuFunctionNVX(VkDevice device, const VkCuFunctionCreateInfoNVX* pCreateInfo, const VkAllocationCallbacks*, VkCuFunctionNVX* pFunction) {
   return ELIXIR_VK_HOST(vkCreateCuFunctionNVX)(device, pCreateInfo, nullptr, pFunction);
 }
@@ -3080,7 +3076,7 @@ ELIXIR_VK_SIGNATURE(vkCreateAndroidSurfaceKHR, elixir_vk_intercept_vkCreateAndro
 ELIXIR_VK_SIGNATURE(vkCreateBuffer, elixir_vk_sysv_vkCreateBuffer)
 ELIXIR_VK_SIGNATURE(vkCreateBufferView, elixir_vk_sysv_vkCreateBufferView)
 ELIXIR_VK_SIGNATURE(vkCreateCommandPool, elixir_vk_sysv_vkCreateCommandPool)
-ELIXIR_VK_SIGNATURE(vkCreateComputePipelines, elixir_vk_sysv_vkCreateComputePipelines)
+ELIXIR_VK_SIGNATURE(vkCreateComputePipelines, elixir_vk_intercept_vkCreateComputePipelines)
 ELIXIR_VK_SIGNATURE(vkCreateCuFunctionNVX, elixir_vk_sysv_vkCreateCuFunctionNVX)
 ELIXIR_VK_SIGNATURE(vkCreateCuModuleNVX, elixir_vk_sysv_vkCreateCuModuleNVX)
 ELIXIR_VK_SIGNATURE(vkCreateCudaFunctionNV, elixir_vk_sysv_vkCreateCudaFunctionNV)
@@ -3870,7 +3866,7 @@ const CommandInfo kCommands[kCommandCount] = {
     {"vkCreateBuffer", ELIXIR_VK_PROC(elixir_vk_sysv_vkCreateBuffer), VK_API_VERSION_1_0, nullptr, CommandLevel::kDevice, kCommandCore | kCommandLibvulkanExport},
     {"vkCreateBufferView", ELIXIR_VK_PROC(elixir_vk_sysv_vkCreateBufferView), VK_API_VERSION_1_0, nullptr, CommandLevel::kDevice, kCommandCore | kCommandLibvulkanExport},
     {"vkCreateCommandPool", ELIXIR_VK_PROC(elixir_vk_sysv_vkCreateCommandPool), VK_API_VERSION_1_0, nullptr, CommandLevel::kDevice, kCommandCore | kCommandLibvulkanExport},
-    {"vkCreateComputePipelines", ELIXIR_VK_PROC(elixir_vk_sysv_vkCreateComputePipelines), VK_API_VERSION_1_0, nullptr, CommandLevel::kDevice, kCommandCore | kCommandLibvulkanExport},
+    {"vkCreateComputePipelines", ELIXIR_VK_PROC(elixir_vk_intercept_vkCreateComputePipelines), VK_API_VERSION_1_0, nullptr, CommandLevel::kDevice, kCommandCore | kCommandIntercepted | kCommandLibvulkanExport},
     {"vkCreateCuFunctionNVX", ELIXIR_VK_PROC(elixir_vk_sysv_vkCreateCuFunctionNVX), 0, "VK_NVX_binary_import", CommandLevel::kDevice, 0},
     {"vkCreateCuModuleNVX", ELIXIR_VK_PROC(elixir_vk_sysv_vkCreateCuModuleNVX), 0, "VK_NVX_binary_import", CommandLevel::kDevice, 0},
     {"vkCreateCudaFunctionNV", ELIXIR_VK_PROC(elixir_vk_sysv_vkCreateCudaFunctionNV), 0, "VK_NV_cuda_kernel_launch", CommandLevel::kDevice, kCommandProvisional},

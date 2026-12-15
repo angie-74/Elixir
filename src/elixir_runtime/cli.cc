@@ -1,5 +1,6 @@
 // Copyright 2026 Elixir Project Authors
 // Licensed under the Apache License, Version 2.0
+#include "graphics/renderer_choice.h"
 #include "elixir_runtime/cli.h"
 
 #include <algorithm>
@@ -154,7 +155,7 @@ const std::vector<OptionSpec>& Options() {
        [](LaunchOptions* o, const std::string& v) { return PathOption(&o->roblox_library, v); }},
       {"--renderer", true,
        [](LaunchOptions* o, const std::string& v) -> std::string {
-         if (v != "vulkan") return "only vulkan is supported (Roblox's Android x86-64 client renders with Vulkan), got " + Quoted(v);
+         if (!graphics::ValidRenderer(v)) return "expected auto, vulkan or a developer GLES renderer, got " + Quoted(v);
          o->renderer = v;
          return {};
        }},
@@ -174,7 +175,7 @@ const std::vector<OptionSpec>& Options() {
          return {};
        }},
       {"--present-mode", true,
-       [](LaunchOptions* o, const std::string& v) { return Choice(&o->present_mode, v, {"fifo", "mailbox", "immediate"}); }},
+       [](LaunchOptions* o, const std::string& v) { return Choice(&o->present_mode, v, {"fifo", "mailbox", "immediate", "auto", "vsync", "adaptive", "uncapped"}); }},
       {"--frame-rate-cap", true,
        [](LaunchOptions* o, const std::string& v) -> std::string {
          errno = 0;
@@ -438,7 +439,7 @@ std::string RuntimeUsage() {
            "  --guest-runtime <dir>       Android-side runtime libraries (default: guest-runtime next to the exe)\n"
            "\n"
            "Settings (default: config.json):\n"
-           "  --renderer vulkan  --present-mode fifo|mailbox|immediate  --frame-rate-cap <fps>\n"
+           "  --renderer auto|vulkan  --present-mode auto|vsync|adaptive|uncapped|fifo|mailbox|immediate  --frame-rate-cap <fps>\n"
            "  --resolution-scale <0.25-1.00>  --stretch <0.00-0.50>  --controller on|off\n"
            "  --gpu auto|<vendor:device>  the graphics card Roblox is offered first (default: the dedicated one)\n"
            "  (no frame-rate cap or window mode: Roblox's own settings decide both)\n"

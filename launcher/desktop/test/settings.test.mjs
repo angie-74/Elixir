@@ -13,7 +13,7 @@ const sent = (page, action) => page.waitForFunction(key => window.requests.some(
 
 async function settings(t, replies = {}) {
   const config = {
-    graphics: { gpu_id: '', gpu_name: '', resolution_scale: 1, stretch: 0 },
+    graphics: { gpu_id: '', gpu_name: '', resolution_scale: 1, stretch: 0, shader_cache: true },
     audio: { input_device_id: '', input_device_name: '', output_device_id: '', output_device_name: '' },
     windows: { background_fps: 15, background_fps_on: false, background_mute: false, memory_limit_mb: 2048, memory_limit_on: false },
     performance: { high_priority: false, disable_power_throttling: false, timer_resolution_1ms: false, mmcss: true },
@@ -35,6 +35,24 @@ async function settings(t, replies = {}) {
   await page.getByLabel('Graphics quality').waitFor()
   return page
 }
+
+test('graphics preferences save separately from Roblox quality settings', async t => {
+  const page = await settings(t)
+  for (const [name, choice] of [['Graphics API', 'Automatic'], ['Presentation', 'Adaptive'],
+    ['Maximum frame latency', '2 frames'], ['Texture decoding', 'Prefer GPU']]) {
+    await combo(page, name).click()
+    assert.equal(await option(page, 'ANGLE WARP').count(), 0)
+    assert.equal(await option(page, 'BC compression (experimental)').count(), 0)
+    await option(page, choice).click()
+  }
+  await check(page, 'Shader cache').click()
+  await page.keyboard.press('Control+s')
+  await sent(page, 'save')
+  assert.deepEqual((await calls(page, 'save'))[0].patch.graphics, {
+    renderer: 'auto', present_mode: 'adaptive', max_frame_latency: '2', texture_decoder: 'gpu', shader_cache: false,
+  })
+  assert.equal((await calls(page, 'global-save')).length, 0)
+})
 
 test('settings preserve edits across sections, unlock first and save only changed fields', async t => {
   const page = await settings(t, {
