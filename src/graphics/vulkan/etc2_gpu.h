@@ -36,6 +36,7 @@ class EtcGpuDecoder {
   ~EtcGpuDecoder();
   bool Submit(VkQueue queue, const std::uint8_t* source, VkDeviceSize bytes, const EtcGpuJob* jobs, std::size_t count);
   bool Compressed() const;
+  VkDeviceSize TrimIdleMemory();
   void Drain();
 
  private:

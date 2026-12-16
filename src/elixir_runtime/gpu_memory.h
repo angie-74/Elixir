@@ -10,13 +10,22 @@
 
 namespace elixir::runtime {
 
-enum class VulkanGpuMemorySource { kDedicatedVideoMemory, kUmaLocalBudget };
+enum class VulkanGpuMemorySource { kDedicatedVideoMemory, kAvailableLocalBudget };
+
+struct LocalVideoMemory {
+  std::uint64_t budget;
+  std::uint64_t usage;
+};
 
 struct VulkanGpuMemory {
   std::string adapter_name;
   std::uint64_t bytes;
   VulkanGpuMemorySource source;
 };
+
+const char* VulkanGpuMemorySourceName(VulkanGpuMemorySource source);
+std::optional<VulkanGpuMemory> SelectVulkanGpuMemory(std::string adapter_name, std::uint64_t dedicated,
+                                                    std::optional<LocalVideoMemory> local);
 
 struct WindowsGraphicsCard {
   std::string name;

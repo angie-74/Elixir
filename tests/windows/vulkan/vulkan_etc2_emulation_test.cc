@@ -77,6 +77,11 @@ struct FakeDevice {
   inline static FakeDevice* active = nullptr;
   bool cached_memory_type = true;
   std::uint32_t memory_type_bits = 0;
+  VkDeviceSize allocation_padding = 0;
+  VkDeviceSize allocation_limit = VK_WHOLE_SIZE;
+  std::size_t live_limit = SIZE_MAX;
+  std::uint32_t exhausted_type = UINT32_MAX;
+  std::uint32_t allocation_attempts = 0;
   std::atomic<std::uintptr_t> next{100};
   VkImageCreateInfo last_image{};
   std::vector<VkFormat> last_view_formats;
@@ -124,12 +129,15 @@ struct FakeDevice {
   }
   static void VKAPI_CALL Requirements(VkDevice, VkBuffer buffer, VkMemoryRequirements* requirements) {
     std::lock_guard<std::mutex> lock(active->mutex);
-    *requirements = {active->sizes.at(buffer), 16,
+    *requirements = {active->sizes.at(buffer) + active->allocation_padding, 16,
                      active->memory_type_bits != 0 ? active->memory_type_bits : (active->cached_memory_type ? 3U : 1U)};
   }
   static VkResult VKAPI_CALL Allocate(VkDevice, const VkMemoryAllocateInfo* info, const VkAllocationCallbacks*,
                                       VkDeviceMemory* memory) {
     std::lock_guard<std::mutex> lock(active->mutex);
+    ++active->allocation_attempts;
+    if (info->allocationSize > active->allocation_limit || active->memory_bytes.size() >= active->live_limit ||
+        info->memoryTypeIndex == active->exhausted_type) return VK_ERROR_OUT_OF_DEVICE_MEMORY;
     *memory = Handle<VkDeviceMemory>(active->next++);
     active->memory_bytes[*memory].resize(info->allocationSize, 0xa5);
     active->last_memory_type = info->memoryTypeIndex;
@@ -877,6 +885,85 @@ TEST_P(VulkanEtc2Test, ResumingTextureStreamingReusesStagingAndTrimsOnlyOneExpir
   emulation->ReleaseCommandBuffer(commands[0]);
 }
 
+TEST_P(VulkanEtc2Test, PressureOnlyReleasesIdleStorageAndPreservesResubmission) {
+  auto source = CreateSource(256);
+  const auto image = CreateImage(16, 16);
+  const auto idle = Handle<VkCommandBuffer>(0x991);
+  const auto live = Handle<VkCommandBuffer>(0x992);
+  const auto baseline = fake.memory_bytes.size();
+  fake.allocation_padding = 4096;
+  Record(idle, source, image, 16, 16);
+  fake.allocation_padding = 0;
+  Record(live, source, image, 16, 16);
+  emulation->ReleaseCommandBuffer(idle);
+  EXPECT_EQ(emulation->Statistics().idle_upload_bytes, 5120u);
+  EXPECT_EQ(emulation->TrimIdleMemory(Handle<VkDevice>(33)), 0u);
+  EXPECT_EQ(emulation->TrimIdleMemory(device), 5120u);
+  EXPECT_EQ(emulation->TrimIdleMemory(device), 0u);
+  EXPECT_EQ(emulation->Statistics().idle_upload_bytes, 0u);
+  EXPECT_EQ(fake.memory_bytes.size(), baseline + 1);
+  for (auto value : {0x2b, 0xa3}) {
+    std::memset(source.data, value, 256);
+    emulation->PrepareSubmit(&live, 1);
+    EXPECT_EQ(Output(live), DecodeRgba8(source.data, 16, 16));
+  }
+  emulation->ReleaseCommandBuffer(live);
+  EXPECT_EQ(emulation->TrimIdleMemory(device), 1024u);
+  EXPECT_EQ(fake.memory_bytes.size(), baseline);
+}
+
+TEST_P(VulkanEtc2Test, PressureRecyclesIdleStorageForANonMatchingAllocation) {
+  auto source = CreateSource(4096);
+  const auto image = CreateImage(64, 64);
+  const auto command = Handle<VkCommandBuffer>(0x993);
+  Record(command, source, image, 16, 16);
+  emulation->ReleaseCommandBuffer(command);
+  fake.live_limit = fake.memory_bytes.size();
+  Record(command, source, image, 64, 64);
+  EXPECT_EQ(fake.allocation_attempts, GetParam() ? 4u : 3u);
+  EXPECT_EQ(emulation->Statistics().idle_upload_buffers, 0u);
+  EXPECT_EQ(fake.memory_bytes.size(), fake.live_limit);
+  ASSERT_TRUE(emulation->HasPendingUploads());
+  emulation->PrepareSubmit(&command, 1);
+  EXPECT_EQ(Output(command), DecodeRgba8(source.data, 64, 64));
+}
+
+TEST_P(VulkanEtc2Test, PressureFallsBackFromChunkToExactUploadSize) {
+  emulation->SetUploadChunkBytes(vk::kDefaultUploadChunkBytes);
+  auto source = CreateSource(16 * 16);
+  const auto image = CreateImage(16, 16);
+  const auto command = Handle<VkCommandBuffer>(0x994);
+  fake.allocation_limit = 1024;
+  Record(command, source, image, 16, 16);
+  ASSERT_TRUE(emulation->HasPendingUploads());
+  EXPECT_EQ(fake.sizes.at(fake.recorded.at(command)), fake.allocation_limit);
+  emulation->PrepareSubmit(&command, 1);
+  EXPECT_EQ(Output(command), DecodeRgba8(source.data, 16, 16));
+  emulation->ReleaseCommandBuffer(command);
+  EXPECT_EQ(emulation->TrimIdleMemory(device), fake.allocation_limit);
+  EXPECT_EQ(fake.sizes.size(), 1u);
+}
+
+TEST_P(VulkanEtc2Test, PrefersSystemRamForStagingAndCanRetryOnLocalMemory) {
+  VkPhysicalDeviceMemoryProperties memory{};
+  const auto host = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+  memory.memoryTypeCount = 2;
+  memory.memoryTypes[0].propertyFlags = host | VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT | VK_MEMORY_PROPERTY_HOST_CACHED_BIT;
+  memory.memoryTypes[1].propertyFlags = host;
+  fake.memory_type_bits = 3;
+  if (GetParam()) fake.exhausted_type = 1;
+  emulation->DestroyDevice(device);
+  emulation->RegisterDevice(device, Handle<VkPhysicalDevice>(2), true, memory, &FakeDevice::GetProc);
+  auto source = CreateSource(256);
+  const auto image = CreateImage(16, 16);
+  const auto command = Handle<VkCommandBuffer>(0x995);
+  Record(command, source, image, 16, 16);
+  EXPECT_EQ(fake.last_memory_type, GetParam() ? 0u : 1u);
+  EXPECT_EQ(fake.allocation_attempts, GetParam() ? 2u : 1u);
+  emulation->PrepareSubmit(&command, 1);
+  EXPECT_EQ(Output(command), DecodeRgba8(source.data, 16, 16));
+}
+
 TEST_P(VulkanEtc2Test, NoMoreThanThirtyTwoUploadBuffersWaitForReuse) {
   auto source = CreateSource(16 * 16);
   const auto image = CreateImage(16, 16);
@@ -1214,6 +1301,59 @@ class ScopedHostSlot {
 template <typename Fn>
 PFN_vkVoidFunction AsHost(Fn fn) {
   return reinterpret_cast<PFN_vkVoidFunction>(fn);
+}
+
+VkResult VKAPI_CALL FailCommandReset(VkCommandBuffer, VkCommandBufferResetFlags) {
+  return VK_ERROR_OUT_OF_DEVICE_MEMORY;
+}
+
+TEST_P(VulkanEtc2Test, GuestAllocationRecoversFromAnExhaustedTextureHeap) {
+  auto& shared = vk::Etc2Emulation();
+  const auto adapter = Handle<VkPhysicalDevice>(0x6201);
+  const auto gpu = Handle<VkDevice>(0x6202);
+  const auto idle = Handle<VkCommandBuffer>(0x6203);
+  const auto live = Handle<VkCommandBuffer>(0x6204);
+  struct Cleanup {
+    VkDevice device;
+    ~Cleanup() { vk::Etc2Emulation().DestroyDevice(device); }
+  } cleanup{gpu};
+  shared.RegisterDevice(gpu, adapter, true, fake.MemoryProperties(), &FakeDevice::GetProc);
+  VkImageCreateInfo info{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+  info.format = VK_FORMAT_ETC2_R8G8B8A8_UNORM_BLOCK;
+  info.imageType = VK_IMAGE_TYPE_2D;
+  info.extent = {256, 256, 1};
+  info.arrayLayers = 1;
+  info.mipLevels = 9;
+  info.samples = VK_SAMPLE_COUNT_1_BIT;
+  info.usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+  VkImage image{};
+  ASSERT_EQ(elixir_vk_intercept_vkCreateImage(gpu, &info, nullptr, &image), VK_SUCCESS);
+  VkBufferImageCopy region{};
+  region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+  region.imageExtent = info.extent;
+  const auto source = Handle<VkBuffer>(0x6205);
+  for (auto command : {idle, live}) {
+    ASSERT_TRUE(shared.CmdCopyBufferToImage(command, source, image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region));
+  }
+  shared.ReleaseCommandBuffer(idle);
+  ASSERT_GT(shared.Statistics().idle_upload_bytes, 0u);
+  ScopedHostSlot reset("vkResetCommandBuffer", AsHost(&FailCommandReset));
+  ASSERT_EQ(elixir_vk_intercept_vkResetCommandBuffer(live, 0), VK_ERROR_OUT_OF_DEVICE_MEMORY);
+  const auto before = fake.allocation_attempts;
+  fake.live_limit = fake.memory_bytes.size();
+  const auto active = fake.recorded.at(live);
+  ScopedHostSlot allocation("vkAllocateMemory", AsHost(&FakeDevice::Allocate));
+  VkMemoryAllocateInfo request{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+  request.allocationSize = 393216;
+  request.memoryTypeIndex = 0;
+  VkDeviceMemory block{};
+  ASSERT_EQ(elixir_vk_intercept_vkAllocateMemory(gpu, &request, nullptr, &block), VK_SUCCESS);
+  EXPECT_EQ(fake.allocation_attempts, before + 2);
+  EXPECT_EQ(fake.memory_bytes.at(block).size(), request.allocationSize);
+  EXPECT_NE(fake.sizes.find(active), fake.sizes.end());
+  EXPECT_EQ(shared.Statistics().idle_upload_bytes, 0u);
+  elixir_vk_intercept_vkFreeMemory(gpu, block, nullptr);
+  shared.DestroyImage(gpu, image, nullptr);
 }
 
 const VkPhysicalDevice kNoEtc2 = Handle<VkPhysicalDevice>(0x5100);

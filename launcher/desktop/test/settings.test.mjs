@@ -51,6 +51,17 @@ test('bundled renderers are selectable and identify the one-time Dozen download'
   assert.deepEqual((await calls(page, 'save'))[0].patch, { graphics: { renderer: 'dozen' } })
 })
 
+test('memory saver only changes the texture policy', async t => {
+  const page = await settings(t)
+  await combo(page, 'Texture decoding').click()
+  await option(page, 'Memory saver').click()
+  await page.getByText(/soften fine details/).waitFor()
+  await page.keyboard.press('Control+s')
+  await sent(page, 'save')
+  assert.deepEqual((await calls(page, 'save'))[0].patch, { graphics: { texture_decoder: 'compressed' } })
+  assert.equal((await calls(page, 'global-save')).length, 0)
+})
+
 test('graphics preferences save separately from Roblox quality settings', async t => {
   const page = await settings(t)
   assert.equal(await combo(page, 'Presentation').count(), 0)

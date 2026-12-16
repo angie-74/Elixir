@@ -796,10 +796,12 @@ export default function Settings({ state, section, onSection, notify, refresh, l
               onChange={id => change('graphics.renderer', id)} />
           </Row>
           {device('Graphics card', 'graphics.gpu_id', [{ id: '', name: 'Automatic' }, ...(state.cards ?? [])])}
-          <Row label="Texture decoding" hint="Use GPU compute for supported uploads when the card lacks native ETC2 support.">
+          <Row label="Texture decoding" hint={read('graphics.texture_decoder') === 'compressed'
+            ? 'Compress textures on supported graphics cards to save memory. This can soften fine details.'
+            : 'Automatic tries memory saver after a graphics memory crash.'}>
             <Select label="Texture decoding" value={String(read('graphics.texture_decoder') ?? 'auto')}
               options={[{ id: 'auto', name: 'Automatic' }, { id: 'gpu', name: 'Prefer GPU' }, { id: 'cpu', name: 'CPU' },
-                ...(state.developmentRenderers ? [{ id: 'compressed', name: 'BC compression (experimental)' }] : [])]}
+                { id: 'compressed', name: 'Memory saver' }]}
               onChange={id => change('graphics.texture_decoder', id)} />
           </Row>
           {toggle('Shader cache', 'graphics.shader_cache', 'Reuse compiled pipelines between sessions on this graphics driver.')}

@@ -1,10 +1,22 @@
-# Graphics in Elixir 0.1.57
+# Graphics in Elixir 0.1.58
 
 Choose **Settings → Graphics → Renderer → Automatic** for normal use. New profiles start here. Native Vulkan is the first choice. Elixir checks for a usable graphics adapter and a presentation queue. If that probe fails, it can request OpenGL ES from a compatible Android build. This cannot turn a Vulkan-only game into a GLES application.
 
 The launcher no longer offers Presentation or Maximum frame latency. Old configuration values are ignored and disappear the next time the launcher saves settings. Elixir follows the display refresh rate and the game frame cap. The launcher no longer enables Vulkan present-wait extensions or inserts a queued-frame limit. Resolution scale and the game's frame cap still work independently.
 
 ANGLE Vulkan requests a swap interval of zero when creating or rebinding a window surface. This lets frames present faster than the monitor refresh rate. The game’s own frame cap and the background limit still apply. Android callbacks can run above the monitor rate when requested, with a scheduling ceiling of 1,000 callbacks per second. Monitor scanout stays at its actual refresh rate.
+
+## Graphics memory recovery
+
+If you see a graphics memory crash, select **Settings → Graphics → Texture decoding → Memory saver** and restart the game. This asks Elixir to store supported emulated Android textures in BC7, BC4 or BC5 blocks. It can reduce memory use and soften fine details. Hardware with native ETC2 support keeps its usual path. Some overrides, upscaling and unsupported graphics devices require the original decoder.
+
+**Automatic** checks the last 64 KiB of the previous local session log for Roblox's `OutOfMemoryGraphics` crash message. If present, it requests Memory saver for that launch. It leaves saved preferences alone. This requires session logging and a recorded error. Choose Memory saver directly if another session has already replaced that log. CPU and Prefer GPU take precedence over automatic recovery.
+
+At startup, the game client limits its video memory estimate using the selected adapter's remaining [Windows video memory budget](https://learn.microsoft.com/en-us/windows/win32/api/dxgi1_4/ns-dxgi1_4-dxgi_query_video_memory_info) when available. During play, supported Vulkan allocation failures trigger reclamation of idle upload memory on the same device. The client retries a guest request once if it released memory. It keeps the original memory type and allocation parameters. Under pressure, internal uploads can also use a smaller allocation or another compatible memory type. Failed command resets retain data needed for resubmission.
+
+The runtime records the failing operation, reclaimed byte count and retry result. An allocation can still fail when the game needs more than the system can provide. A game-side allocator that fails before reaching Vulkan cannot be retried by this hook.
+
+In a Radeon 780M test, a 256 × 256 ETC2 RGBA8 texture with nine mip levels required 352,256 bytes in RGBA8 and 90,112 bytes in BC7. Savings depend on the texture and device. A separate failure-injection test exhausted an allocation pool, recovered 1 MiB of idle upload memory and completed a 384 KiB allocation without releasing active uploads.
 
 ## Renderer choices
 
@@ -37,7 +49,7 @@ The Radeon 780M test used the packaged drivers. D3D11, ANGLE Vulkan and WARP pas
 
 # Historical audit and measurements for 0.1.55
 
-The following sections describe the previous version. The controls and installation instructions above apply to 0.1.57.
+The following sections describe the previous version. The controls and installation instructions above apply to 0.1.58.
 
 Baseline is Elixir v0.1.54 on Win32 x64. The comparison uses [Blox7 at 90cebba](https://github.com/Zephkek/Blox7/tree/90cebba546a6f594a07a78e8b187071313b10fa7) and [Nightcap at 75e708b](https://github.com/CoderDayton/nightcap/tree/75e708b4cde5cf3ec46704af2e7521dced1d138b). This is a scope checklist. See the verification section for release status.
 

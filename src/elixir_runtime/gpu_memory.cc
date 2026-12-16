@@ -69,13 +69,12 @@ bool ProbeAdapter(PFN_vkGetInstanceProcAddr get_proc, VkInstance* instance, PFN_
   queries.queue_families = queue_families;
   queries.can_present = can_present;
   std::vector<vulkan::DeviceCandidate> candidates;
+  candidates.reserve(count);
   for (std::uint32_t index = 0; index < count; ++index) {
     candidates.push_back(vulkan::DescribeDevice(devices[index], queries));
     if (queries.properties != nullptr && adapter->listed < kListedCards) {
-      VkPhysicalDeviceProperties listed{};
-      queries.properties(devices[index], &listed);
-      adapter->listed_vendor[adapter->listed] = listed.vendorID;
-      adapter->listed_device[adapter->listed] = listed.deviceID;
+      adapter->listed_vendor[adapter->listed] = candidates.back().vendor;
+      adapter->listed_device[adapter->listed] = candidates.back().device;
       ++adapter->listed;
     }
   }
@@ -123,6 +122,20 @@ bool ProbeAdapterGuarded(PFN_vkGetInstanceProcAddr get_proc, VulkanAdapter* adap
   return found;
 }
 
+std::optional<LocalVideoMemory> QueryLocalVideoMemory(const Microsoft::WRL::ComPtr<IDXGIAdapter1>& adapter,
+                                                     std::uint32_t node_mask) {
+  if (node_mask == 0 || (node_mask & (node_mask - 1)) != 0) return std::nullopt;
+  UINT node = 0;
+  while ((node_mask >>= 1) != 0) ++node;
+  Microsoft::WRL::ComPtr<IDXGIAdapter3> budgeting_adapter;
+  DXGI_QUERY_VIDEO_MEMORY_INFO memory{};
+  if (FAILED(adapter.As(&budgeting_adapter)) ||
+      FAILED(budgeting_adapter->QueryVideoMemoryInfo(node, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &memory))) {
+    return std::nullopt;
+  }
+  return LocalVideoMemory{memory.Budget, memory.CurrentUsage};
+}
+
 std::string NarrowName(const wchar_t* text, std::size_t size) {
   std::string name;
   for (std::size_t index = 0; index < size && text[index] != L'\0'; ++index) {
@@ -164,7 +177,26 @@ std::vector<std::string> GraphicsCardsVulkanDoesNotList(const std::vector<Window
   return missing;
 }
 
+const char* VulkanGpuMemorySourceName(VulkanGpuMemorySource source) {
+  return source == VulkanGpuMemorySource::kDedicatedVideoMemory ? "dedicated video memory"
+                                                               : "remaining DXGI local budget";
+}
+
+std::optional<VulkanGpuMemory> SelectVulkanGpuMemory(std::string adapter_name, std::uint64_t dedicated,
+                                                    std::optional<LocalVideoMemory> local) {
+  if (local) {
+    if (local->usage >= local->budget) return std::nullopt;
+    const auto available = local->budget - local->usage;
+    if (!dedicated || available < dedicated) {
+      return VulkanGpuMemory{std::move(adapter_name), available, VulkanGpuMemorySource::kAvailableLocalBudget};
+    }
+  }
+  if (!dedicated) return std::nullopt;
+  return VulkanGpuMemory{std::move(adapter_name), dedicated, VulkanGpuMemorySource::kDedicatedVideoMemory};
+}
+
 std::optional<VulkanGpuMemory> DetectVulkanGpuMemory(std::vector<std::string>* not_listed, bool* ready) {
+  if (not_listed) not_listed->clear();
   if (ready) *ready = false;
   if (!vulkan::InitializeHostVulkan()) return std::nullopt;
   const auto get_proc = reinterpret_cast<PFN_vkGetInstanceProcAddr>(
@@ -199,22 +231,11 @@ std::optional<VulkanGpuMemory> DetectVulkanGpuMemory(std::vector<std::string>* n
   const auto& name = physical_adapter.properties.deviceName;
   std::string adapter_name(std::begin(name), std::find(std::begin(name), std::end(name), '\0'));
   if (adapter_name.empty()) return std::nullopt;
-  if (desc.DedicatedVideoMemory != 0) {
-    return VulkanGpuMemory{std::move(adapter_name), desc.DedicatedVideoMemory,
-                           VulkanGpuMemorySource::kDedicatedVideoMemory};
+  if (!desc.DedicatedVideoMemory && physical_adapter.properties.deviceType != VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU) {
+    return std::nullopt;
   }
-  if (physical_adapter.properties.deviceType != VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU) return std::nullopt;
-
-  std::uint32_t node_mask = physical_adapter.identity.deviceNodeMask;
-  if (node_mask == 0 || (node_mask & (node_mask - 1)) != 0) return std::nullopt;
-  UINT node = 0;
-  while ((node_mask >>= 1) != 0) ++node;
-  Microsoft::WRL::ComPtr<IDXGIAdapter3> budgeting_adapter;
-  DXGI_QUERY_VIDEO_MEMORY_INFO memory{};
-  if (FAILED(adapter.As(&budgeting_adapter)) ||
-      FAILED(budgeting_adapter->QueryVideoMemoryInfo(node, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &memory)) ||
-      memory.Budget == 0) return std::nullopt;
-  return VulkanGpuMemory{std::move(adapter_name), memory.Budget, VulkanGpuMemorySource::kUmaLocalBudget};
+  return SelectVulkanGpuMemory(std::move(adapter_name), desc.DedicatedVideoMemory,
+                               QueryLocalVideoMemory(adapter, physical_adapter.identity.deviceNodeMask));
 }
 
 }

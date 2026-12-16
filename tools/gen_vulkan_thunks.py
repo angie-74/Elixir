@@ -78,6 +78,8 @@ INTERCEPTED = [
     'vkUnmapMemory',
     'vkUnmapMemory2',
     'vkUnmapMemory2KHR',
+    'vkAllocateMemory',
+    'vkCreateBuffer',
     'vkFreeMemory',
     'vkDestroyBuffer',
     'vkCmdCopyBufferToImage',

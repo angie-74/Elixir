@@ -32,10 +32,6 @@ ELIXIR_SYSV VkResult elixir_vk_sysv_vkAllocateDescriptorSets(VkDevice device, co
   return ELIXIR_VK_HOST(vkAllocateDescriptorSets)(device, pAllocateInfo, pDescriptorSets);
 }
 
-ELIXIR_SYSV VkResult elixir_vk_sysv_vkAllocateMemory(VkDevice device, const VkMemoryAllocateInfo* pAllocateInfo, const VkAllocationCallbacks*, VkDeviceMemory* pMemory) {
-  return ELIXIR_VK_HOST(vkAllocateMemory)(device, pAllocateInfo, nullptr, pMemory);
-}
-
 ELIXIR_SYSV void elixir_vk_sysv_vkAntiLagUpdateAMD(VkDevice device, const VkAntiLagDataAMD* pData) {
   ELIXIR_VK_HOST(vkAntiLagUpdateAMD)(device, pData);
 }
@@ -1286,10 +1282,6 @@ ELIXIR_SYSV VkResult elixir_vk_sysv_vkCreateAccelerationStructureKHR(VkDevice de
 
 ELIXIR_SYSV VkResult elixir_vk_sysv_vkCreateAccelerationStructureNV(VkDevice device, const VkAccelerationStructureCreateInfoNV* pCreateInfo, const VkAllocationCallbacks*, VkAccelerationStructureNV* pAccelerationStructure) {
   return ELIXIR_VK_HOST(vkCreateAccelerationStructureNV)(device, pCreateInfo, nullptr, pAccelerationStructure);
-}
-
-ELIXIR_SYSV VkResult elixir_vk_sysv_vkCreateBuffer(VkDevice device, const VkBufferCreateInfo* pCreateInfo, const VkAllocationCallbacks*, VkBuffer* pBuffer) {
-  return ELIXIR_VK_HOST(vkCreateBuffer)(device, pCreateInfo, nullptr, pBuffer);
 }
 
 ELIXIR_SYSV VkResult elixir_vk_sysv_vkCreateBufferView(VkDevice device, const VkBufferViewCreateInfo* pCreateInfo, const VkAllocationCallbacks*, VkBufferView* pView) {
@@ -2722,7 +2714,7 @@ ELIXIR_VK_SIGNATURE(vkAcquirePerformanceConfigurationINTEL, elixir_vk_sysv_vkAcq
 ELIXIR_VK_SIGNATURE(vkAcquireProfilingLockKHR, elixir_vk_sysv_vkAcquireProfilingLockKHR)
 ELIXIR_VK_SIGNATURE(vkAllocateCommandBuffers, elixir_vk_intercept_vkAllocateCommandBuffers)
 ELIXIR_VK_SIGNATURE(vkAllocateDescriptorSets, elixir_vk_sysv_vkAllocateDescriptorSets)
-ELIXIR_VK_SIGNATURE(vkAllocateMemory, elixir_vk_sysv_vkAllocateMemory)
+ELIXIR_VK_SIGNATURE(vkAllocateMemory, elixir_vk_intercept_vkAllocateMemory)
 ELIXIR_VK_SIGNATURE(vkAntiLagUpdateAMD, elixir_vk_sysv_vkAntiLagUpdateAMD)
 ELIXIR_VK_SIGNATURE(vkBeginCommandBuffer, elixir_vk_intercept_vkBeginCommandBuffer)
 ELIXIR_VK_SIGNATURE(vkBindAccelerationStructureMemoryNV, elixir_vk_sysv_vkBindAccelerationStructureMemoryNV)
@@ -3073,7 +3065,7 @@ ELIXIR_VK_SIGNATURE(vkCreateAccelerationStructure2KHR, elixir_vk_sysv_vkCreateAc
 ELIXIR_VK_SIGNATURE(vkCreateAccelerationStructureKHR, elixir_vk_sysv_vkCreateAccelerationStructureKHR)
 ELIXIR_VK_SIGNATURE(vkCreateAccelerationStructureNV, elixir_vk_sysv_vkCreateAccelerationStructureNV)
 ELIXIR_VK_SIGNATURE(vkCreateAndroidSurfaceKHR, elixir_vk_intercept_vkCreateAndroidSurfaceKHR)
-ELIXIR_VK_SIGNATURE(vkCreateBuffer, elixir_vk_sysv_vkCreateBuffer)
+ELIXIR_VK_SIGNATURE(vkCreateBuffer, elixir_vk_intercept_vkCreateBuffer)
 ELIXIR_VK_SIGNATURE(vkCreateBufferView, elixir_vk_sysv_vkCreateBufferView)
 ELIXIR_VK_SIGNATURE(vkCreateCommandPool, elixir_vk_sysv_vkCreateCommandPool)
 ELIXIR_VK_SIGNATURE(vkCreateComputePipelines, elixir_vk_intercept_vkCreateComputePipelines)
@@ -3512,7 +3504,7 @@ const CommandInfo kCommands[kCommandCount] = {
     {"vkAcquireWinrtDisplayNV", nullptr, 0, "VK_NV_acquire_winrt_display", CommandLevel::kInstance, kCommandHostOnly},
     {"vkAllocateCommandBuffers", ELIXIR_VK_PROC(elixir_vk_intercept_vkAllocateCommandBuffers), VK_API_VERSION_1_0, nullptr, CommandLevel::kDevice, kCommandCore | kCommandIntercepted | kCommandLibvulkanExport},
     {"vkAllocateDescriptorSets", ELIXIR_VK_PROC(elixir_vk_sysv_vkAllocateDescriptorSets), VK_API_VERSION_1_0, nullptr, CommandLevel::kDevice, kCommandCore | kCommandLibvulkanExport},
-    {"vkAllocateMemory", ELIXIR_VK_PROC(elixir_vk_sysv_vkAllocateMemory), VK_API_VERSION_1_0, nullptr, CommandLevel::kDevice, kCommandCore | kCommandLibvulkanExport},
+    {"vkAllocateMemory", ELIXIR_VK_PROC(elixir_vk_intercept_vkAllocateMemory), VK_API_VERSION_1_0, nullptr, CommandLevel::kDevice, kCommandCore | kCommandIntercepted | kCommandLibvulkanExport},
     {"vkAntiLagUpdateAMD", ELIXIR_VK_PROC(elixir_vk_sysv_vkAntiLagUpdateAMD), 0, "VK_AMD_anti_lag", CommandLevel::kDevice, 0},
     {"vkBeginCommandBuffer", ELIXIR_VK_PROC(elixir_vk_intercept_vkBeginCommandBuffer), VK_API_VERSION_1_0, nullptr, CommandLevel::kDevice, kCommandCore | kCommandIntercepted | kCommandLibvulkanExport},
     {"vkBindAccelerationStructureMemoryNV", ELIXIR_VK_PROC(elixir_vk_sysv_vkBindAccelerationStructureMemoryNV), 0, "VK_NV_ray_tracing", CommandLevel::kDevice, 0},
@@ -3863,7 +3855,7 @@ const CommandInfo kCommands[kCommandCount] = {
     {"vkCreateAccelerationStructureKHR", ELIXIR_VK_PROC(elixir_vk_sysv_vkCreateAccelerationStructureKHR), 0, "VK_KHR_acceleration_structure", CommandLevel::kDevice, 0},
     {"vkCreateAccelerationStructureNV", ELIXIR_VK_PROC(elixir_vk_sysv_vkCreateAccelerationStructureNV), 0, "VK_NV_ray_tracing", CommandLevel::kDevice, 0},
     {"vkCreateAndroidSurfaceKHR", ELIXIR_VK_PROC(elixir_vk_intercept_vkCreateAndroidSurfaceKHR), 0, "VK_KHR_android_surface", CommandLevel::kInstance, kCommandIntercepted | kCommandAndroid | kCommandLibvulkanExport},
-    {"vkCreateBuffer", ELIXIR_VK_PROC(elixir_vk_sysv_vkCreateBuffer), VK_API_VERSION_1_0, nullptr, CommandLevel::kDevice, kCommandCore | kCommandLibvulkanExport},
+    {"vkCreateBuffer", ELIXIR_VK_PROC(elixir_vk_intercept_vkCreateBuffer), VK_API_VERSION_1_0, nullptr, CommandLevel::kDevice, kCommandCore | kCommandIntercepted | kCommandLibvulkanExport},
     {"vkCreateBufferView", ELIXIR_VK_PROC(elixir_vk_sysv_vkCreateBufferView), VK_API_VERSION_1_0, nullptr, CommandLevel::kDevice, kCommandCore | kCommandLibvulkanExport},
     {"vkCreateCommandPool", ELIXIR_VK_PROC(elixir_vk_sysv_vkCreateCommandPool), VK_API_VERSION_1_0, nullptr, CommandLevel::kDevice, kCommandCore | kCommandLibvulkanExport},
     {"vkCreateComputePipelines", ELIXIR_VK_PROC(elixir_vk_intercept_vkCreateComputePipelines), VK_API_VERSION_1_0, nullptr, CommandLevel::kDevice, kCommandCore | kCommandIntercepted | kCommandLibvulkanExport},

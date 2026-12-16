@@ -4,8 +4,10 @@
 // Adapted from Mocktail's src/graphics/vulkan_etc2_emulation.cc.
 // Modified by Elixir.
 #include "graphics/vulkan/etc2_emulation.h"
+#include "graphics/vulkan/memory_pressure.h"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cstdio>
@@ -241,6 +243,7 @@ struct Staging {
   VkDeviceMemory memory = VK_NULL_HANDLE;
   bool host_cached = false;
   VkDeviceSize capacity = 0;
+  VkDeviceSize allocated = 0;
   std::uint8_t* mapped = nullptr;
   bool storage = false;
 };
@@ -332,11 +335,11 @@ void LogFailure(const char* message) {
   }
 }
 
-bool CreateStaging(const HostDevice& dev, VkDeviceSize size, Staging* staging, bool storage) {
+VkResult CreateStaging(const HostDevice& dev, VkDeviceSize size, Staging* staging, bool storage) {
   if (dev.create_buffer == nullptr || dev.allocate_memory == nullptr ||
       dev.get_buffer_memory_requirements == nullptr || dev.bind_buffer_memory == nullptr ||
       dev.map_memory == nullptr || dev.destroy_buffer == nullptr || dev.free_memory == nullptr || size == 0) {
-    return false;
+    return VK_ERROR_INITIALIZATION_FAILED;
   }
   VkBufferCreateInfo buffer_info{};
   buffer_info.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
@@ -344,49 +347,53 @@ bool CreateStaging(const HostDevice& dev, VkDeviceSize size, Staging* staging, b
   buffer_info.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT | (storage ? VK_BUFFER_USAGE_STORAGE_BUFFER_BIT : 0);
   buffer_info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
   VkBuffer buffer = VK_NULL_HANDLE;
-  if (dev.create_buffer(dev.device, &buffer_info, nullptr, &buffer) != VK_SUCCESS) {
-    return false;
-  }
+  VkResult result = dev.create_buffer(dev.device, &buffer_info, nullptr, &buffer);
+  if (result != VK_SUCCESS) return result;
   VkMemoryRequirements requirements{};
   dev.get_buffer_memory_requirements(dev.device, buffer, &requirements);
   constexpr VkMemoryPropertyFlags kRequired = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
   constexpr VkMemoryPropertyFlags kExcluded = VK_MEMORY_PROPERTY_DEVICE_COHERENT_BIT_AMD |
                                               VK_MEMORY_PROPERTY_DEVICE_UNCACHED_BIT_AMD |
                                               VK_MEMORY_PROPERTY_PROTECTED_BIT;
-  std::uint32_t type = UINT32_MAX;
-  for (std::uint32_t index = 0; index < dev.memory.memoryTypeCount; ++index) {
-    if ((requirements.memoryTypeBits & (1U << index)) != 0 &&
-        (dev.memory.memoryTypes[index].propertyFlags & kRequired) == kRequired &&
-        (dev.memory.memoryTypes[index].propertyFlags & kExcluded) == 0) {
-      if (type == UINT32_MAX) {
-        type = index;
-      }
-      if ((dev.memory.memoryTypes[index].propertyFlags & VK_MEMORY_PROPERTY_HOST_CACHED_BIT) != 0) {
-        type = index;
-        break;
-      }
-    }
-  }
   VkDeviceMemory memory = VK_NULL_HANDLE;
   VkMemoryAllocateInfo allocate_info{};
   allocate_info.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
   allocate_info.allocationSize = requirements.size;
-  allocate_info.memoryTypeIndex = type;
-  void* data = nullptr;
-  if (type == UINT32_MAX || dev.allocate_memory(dev.device, &allocate_info, nullptr, &memory) != VK_SUCCESS) {
-    dev.destroy_buffer(dev.device, buffer, nullptr);
-    return false;
+  result = VK_ERROR_FEATURE_NOT_PRESENT;
+  while (requirements.memoryTypeBits) {
+    int best = -1;
+    for (std::uint32_t index = 0; index < dev.memory.memoryTypeCount; ++index) {
+      const auto flags = dev.memory.memoryTypes[index].propertyFlags;
+      if (!(requirements.memoryTypeBits & (1u << index)) || (flags & kRequired) != kRequired || (flags & kExcluded)) continue;
+      const int rank = ((flags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) ? 0 : 2) +
+                       ((flags & VK_MEMORY_PROPERTY_HOST_CACHED_BIT) ? 1 : 0);
+      if (rank > best) {
+        best = rank;
+        allocate_info.memoryTypeIndex = index;
+      }
+    }
+    if (best < 0) break;
+    result = dev.allocate_memory(dev.device, &allocate_info, nullptr, &memory);
+    if (result != VK_ERROR_OUT_OF_DEVICE_MEMORY) break;
+    requirements.memoryTypeBits &= ~(1u << allocate_info.memoryTypeIndex);
   }
-  if (dev.bind_buffer_memory(dev.device, buffer, memory, 0) != VK_SUCCESS ||
-      dev.map_memory(dev.device, memory, 0, VK_WHOLE_SIZE, 0, &data) != VK_SUCCESS) {
+  if (result != VK_SUCCESS) {
+    dev.destroy_buffer(dev.device, buffer, nullptr);
+    return result;
+  }
+  void* data = nullptr;
+  result = dev.bind_buffer_memory(dev.device, buffer, memory, 0);
+  if (result == VK_SUCCESS) result = dev.map_memory(dev.device, memory, 0, VK_WHOLE_SIZE, 0, &data);
+  if (result != VK_SUCCESS) {
     dev.destroy_buffer(dev.device, buffer, nullptr);
     dev.free_memory(dev.device, memory, nullptr);
-    return false;
+    return result;
   }
+  const auto type = allocate_info.memoryTypeIndex;
   *staging = {dev.device, buffer, memory,
-              (dev.memory.memoryTypes[type].propertyFlags & VK_MEMORY_PROPERTY_HOST_CACHED_BIT) != 0, size,
+              (dev.memory.memoryTypes[type].propertyFlags & VK_MEMORY_PROPERTY_HOST_CACHED_BIT) != 0, size, requirements.size,
               static_cast<std::uint8_t*>(data), storage};
-  return true;
+  return VK_SUCCESS;
 }
 
 void DestroyStaging(const HostDevice& dev, const Staging& staging) {
@@ -718,7 +725,7 @@ struct VulkanEtc2Emulation::State {
       }
     }
     Staging fresh;
-    if (!AcquireStaging(dev, std::max(size, staging_chunk.load(std::memory_order_relaxed)), &fresh)) return VK_NULL_HANDLE;
+    if (!AcquireStaging(dev, size, &fresh)) return VK_NULL_HANDLE;
     std::lock_guard<std::mutex> lock(commands_mutex);
     CommandRecord& record = commands[command_buffer];
     record.staging.push_back(fresh);
@@ -793,12 +800,13 @@ struct VulkanEtc2Emulation::State {
     if (idle_staging.empty() || now - idle_staging.front().since < kIdleStagingMilliseconds ||
         now - last_trim < kStagingTrimIntervalMs) return;
     expired->push_back(idle_staging.front().staging);
-    idle_staging_bytes -= idle_staging.front().staging.capacity;
+    idle_staging_bytes -= idle_staging.front().staging.allocated;
     idle_staging.erase(idle_staging.begin());
     last_trim = now;
   }
 
-  bool AcquireStaging(const HostDevice& dev, VkDeviceSize size, Staging* staging) {
+  bool AcquireStaging(const HostDevice& dev, VkDeviceSize required, Staging* staging) {
+    const auto size = std::max(required, staging_chunk.load(std::memory_order_relaxed));
     std::vector<Staging> expired;
     bool reused = false;
     {
@@ -812,7 +820,7 @@ struct VulkanEtc2Emulation::State {
       }
       if (best != idle_staging.size()) {
         *staging = idle_staging[best].staging;
-        idle_staging_bytes -= staging->capacity;
+        idle_staging_bytes -= staging->allocated;
         idle_staging.erase(idle_staging.begin() + static_cast<std::ptrdiff_t>(best));
         reused = true;
       }
@@ -823,7 +831,16 @@ struct VulkanEtc2Emulation::State {
       Stats().staging_reused.fetch_add(1, std::memory_order_relaxed);
       return true;
     }
-    if (!(dev.gpu && CreateStaging(dev, size, staging, true)) && !CreateStaging(dev, size, staging, false)) return false;
+    const auto allocate = [&](VkDeviceSize bytes) {
+      if (dev.gpu && CreateStaging(dev, bytes, staging, true) == VK_SUCCESS) return VK_SUCCESS;
+      return CreateStaging(dev, bytes, staging, false);
+    };
+    const auto result = allocate(size);
+    if (result != VK_SUCCESS) {
+      if (!IsMemoryPressure(result)) return false;
+      const auto reclaimed = TrimIdleMemory(dev);
+      if ((!reclaimed && size == required) || allocate(required) != VK_SUCCESS) return false;
+    }
     Stats().staging_made.fetch_add(1, std::memory_order_relaxed);
     return true;
   }
@@ -836,36 +853,41 @@ struct VulkanEtc2Emulation::State {
       const std::uint64_t now = StagingNow();
       TrimOldestLocked(now, &doomed);
       for (const Staging& staging : released) {
-        if (staging.mapped == nullptr || staging.capacity > kIdleStagingLimitBytes) {
+        if (staging.mapped == nullptr || staging.allocated > kIdleStagingLimitBytes) {
           doomed.push_back(staging);
           continue;
         }
         idle_staging.push_back({staging, now});
-        idle_staging_bytes += staging.capacity;
+        idle_staging_bytes += staging.allocated;
       }
       while (!idle_staging.empty() &&
              (idle_staging.size() > kIdleStagingLimitCount || idle_staging_bytes > kIdleStagingLimitBytes)) {
         doomed.push_back(idle_staging.front().staging);
-        idle_staging_bytes -= idle_staging.front().staging.capacity;
+        idle_staging_bytes -= idle_staging.front().staging.allocated;
         idle_staging.erase(idle_staging.begin());
       }
     }
     DestroyAll(doomed);
   }
 
-  std::vector<Staging> TakeIdleStaging(VkDevice device) {
-    std::vector<Staging> taken;
-    std::lock_guard<std::mutex> lock(staging_mutex);
-    for (auto it = idle_staging.begin(); it != idle_staging.end();) {
-      if (it->staging.device == device) {
-        taken.push_back(it->staging);
-        idle_staging_bytes -= it->staging.capacity;
-        it = idle_staging.erase(it);
-      } else {
-        ++it;
-      }
+  VkDeviceSize TrimIdleMemory(const HostDevice& dev) {
+    std::array<Staging, kIdleStagingLimitCount> taken;
+    std::size_t count = 0;
+    VkDeviceSize released = 0;
+    {
+      std::lock_guard<std::mutex> lock(staging_mutex);
+      const auto first = std::remove_if(idle_staging.begin(), idle_staging.end(), [&](const IdleStaging& entry) {
+        if (entry.staging.device != dev.device) return false;
+        taken[count++] = entry.staging;
+        released += entry.staging.allocated;
+        return true;
+      });
+      idle_staging.erase(first, idle_staging.end());
+      idle_staging_bytes -= released;
     }
-    return taken;
+    for (std::size_t i = 0; i < count; ++i) DestroyStaging(dev, taken[i]);
+    if (dev.gpu) released += dev.gpu->TrimIdleMemory();
+    return released;
   }
 };
 
@@ -966,10 +988,9 @@ void VulkanEtc2Emulation::DestroyDevice(VkDevice device) {
       it = it->second.device == device ? state_->images.erase(it) : std::next(it);
     }
   }
-  const std::vector<Staging> idle = state_->TakeIdleStaging(device);
-  doomed.insert(doomed.end(), idle.begin(), idle.end());
   if (const HostDevice* dev = state_->Find(device); dev != nullptr) {
     if (dev->gpu) dev->gpu->Drain();
+    state_->TrimIdleMemory(*dev);
     for (const Staging& staging : doomed) {
       DestroyStaging(*dev, staging);
     }
@@ -983,6 +1004,11 @@ void VulkanEtc2Emulation::DestroyDevice(VkDevice device) {
       ++it;
     }
   }
+}
+
+VkDeviceSize VulkanEtc2Emulation::TrimIdleMemory(VkDevice device) {
+  const auto* dev = state_->Find(device);
+  return dev ? state_->TrimIdleMemory(*dev) : 0;
 }
 
 bool VulkanEtc2Emulation::Active() const {

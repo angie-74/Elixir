@@ -166,6 +166,7 @@ struct Slot {
   VkDeviceMemory memory{};
   std::uint8_t* mapped{};
   VkDeviceSize capacity{};
+  VkDeviceSize allocated{};
   std::uint32_t family{};
   bool pending = false;
 };
@@ -317,6 +318,7 @@ struct EtcGpuDecoder::State {
     if (s.buffer) api.DestroyBuffer(device, s.buffer, nullptr);
     if (s.memory) api.FreeMemory(device, s.memory, nullptr);
     s.capacity = 0;
+    s.allocated = 0;
     s.buffer = {};
     s.memory = {};
     s.mapped = nullptr;
@@ -387,7 +389,10 @@ struct EtcGpuDecoder::State {
       VkMemoryAllocateInfo allocation{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
       allocation.allocationSize = requirements.size;
       allocation.memoryTypeIndex = i;
-      if (api.AllocateMemory(device, &allocation, nullptr, &s.memory) != VK_SUCCESS) continue;
+      VkDeviceMemory memory_handle{};
+      if (api.AllocateMemory(device, &allocation, nullptr, &memory_handle) != VK_SUCCESS) continue;
+      s.memory = memory_handle;
+      s.allocated = allocation.allocationSize;
       void* ptr = nullptr;
       if (api.BindBufferMemory(device, s.buffer, s.memory, 0) != VK_SUCCESS ||
           api.MapMemory(device, s.memory, 0, capacity, 0, &ptr) != VK_SUCCESS) return false;
@@ -536,6 +541,19 @@ bool EtcGpuDecoder::Submit(VkQueue queue, const std::uint8_t* source, VkDeviceSi
 }
 
 bool EtcGpuDecoder::Compressed() const { return state_->compressed; }
+
+VkDeviceSize EtcGpuDecoder::TrimIdleMemory() {
+  auto& state = *state_;
+  std::unique_lock<std::mutex> lock(state.mutex, std::try_to_lock);
+  if (!lock) return 0;
+  VkDeviceSize released = 0;
+  for (auto& slot : state.slots) {
+    if (!slot.memory || (slot.pending && state.api.GetFenceStatus(state.device, slot.fence) != VK_SUCCESS)) continue;
+    released += slot.allocated;
+    state.Clear(slot);
+  }
+  return released;
+}
 
 void EtcGpuDecoder::Drain() { state_->Drain(); }
 

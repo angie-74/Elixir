@@ -42,6 +42,7 @@ if(BUILD_TESTING)
   elixir_gtest(elixir_vulkan_unit_test
     "${ELIXIR_VULKAN_TESTS}/vulkan_thunk_table_test.cc"
     "${ELIXIR_VULKAN_TESTS}/vulkan_pipeline_cache_test.cc"
+    "${ELIXIR_VULKAN_TESTS}/vulkan_memory_pressure_test.cc"
     "${ELIXIR_VULKAN_TESTS}/dxil_provider_test.cc"
     "${ELIXIR_VULKAN_TESTS}/bundled_drivers_test.cc"
     "${ELIXIR_VULKAN_TESTS}/vulkan_extension_policy_test.cc"

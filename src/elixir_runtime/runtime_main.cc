@@ -59,6 +59,7 @@
 
 #if defined(ELIXIR_RUNTIME_HAS_VULKAN)
 #include "elixir_runtime/gpu_memory.h"
+#include "elixir_runtime/graphics_recovery.h"
 #include "graphics/bundled_drivers.h"
 #include "graphics/vulkan/device_order.h"
 #include "graphics/vulkan/etc2_gpu.h"
@@ -404,8 +405,7 @@ int BuildRuntimeFlagsDocument(const RuntimeSettings& settings, std::string* json
     if (const auto gpu = DetectVulkanGpuMemory(&cards_not_listed, vulkan_ready)) {
       inputs.gpu_adapter_name = gpu->adapter_name;
       inputs.gpu_memory_bytes = gpu->bytes;
-      inputs.gpu_memory_source = gpu->source == VulkanGpuMemorySource::kDedicatedVideoMemory
-                                     ? "dedicated video memory" : "UMA local memory budget";
+      inputs.gpu_memory_source = VulkanGpuMemorySourceName(gpu->source);
     }
   }
 #endif
@@ -492,6 +492,10 @@ int RunElixirRuntime(const std::vector<std::string>& arguments) {
   }
 
   const bool run_mode = options.mode == RuntimeMode::kRun;
+#if defined(ELIXIR_RUNTIME_HAS_VULKAN)
+  const bool recovering = run_mode && options.session_log &&
+                          RecoverGraphicsMemory(paths.logs_root(), config.launcher.texture_decoder);
+#endif
   ResetConnectionDiagnostics();
   mr::SessionLog session;
   if (run_mode && options.session_log) {
@@ -538,8 +542,9 @@ int RunElixirRuntime(const std::vector<std::string>& arguments) {
     }
   }
   vulkan::ConfigurePipelineCache(config.launcher.shader_cache ? graphics_cache / L"pipelines" : std::filesystem::path{});
-  const auto& decoder = config.launcher.texture_decoder;
-  vulkan::SetEtcGpuMode(decoder == "compressed" && graphics::DevelopmentRenderers() ? vulkan::EtcGpuMode::kCompressed :
+  const auto decoder = recovering ? std::string("compressed") : config.launcher.texture_decoder;
+  if (recovering) Log("graphics: trying memory saver for this session after a graphics allocation failure");
+  vulkan::SetEtcGpuMode(decoder == "compressed" ? vulkan::EtcGpuMode::kCompressed :
                          decoder == "gpu" ? vulkan::EtcGpuMode::kGpu : decoder == "cpu" ? vulkan::EtcGpuMode::kCpu : vulkan::EtcGpuMode::kAuto);
   Log("graphics: texture decoder " + decoder + ", pipeline cache " + (config.launcher.shader_cache ? "enabled" : "disabled"));
 #endif

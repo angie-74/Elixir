@@ -234,6 +234,8 @@ if(ELIXIR_GRAPHICS_CHECKS AND NOT BUILD_TESTING)
     tests/windows/android/gl_programs_test.cc
     tests/windows/vulkan/dxil_provider_test.cc
     tests/windows/vulkan/bundled_drivers_test.cc
+    tests/windows/runtime/graphics_cards_test.cc
+    tests/windows/vulkan/vulkan_memory_pressure_test.cc
     tests/windows/vulkan/vulkan_pipeline_cache_test.cc
     tests/windows/vulkan/vulkan_etc2_decoder_test.cc
     tests/windows/vulkan/vulkan_etc2_emulation_test.cc

@@ -20,6 +20,7 @@
 #include "graphics/vulkan/card_listing.h"
 #include "graphics/vulkan/device_order.h"
 #include "graphics/vulkan/etc2_emulation.h"
+#include "graphics/vulkan/memory_pressure.h"
 #include "graphics/vulkan/etc2_gpu.h"
 #include "graphics/vulkan/pipeline_cache.h"
 #include "graphics/vulkan/extension_policy.h"
@@ -475,6 +476,18 @@ void ClampProperties(VkPhysicalDeviceProperties* properties) {
 
 [[gnu::always_inline]] inline VulkanEtc2Emulation* ActiveEtc2() {
   return Etc2EmulationActive() ? &Etc2Emulation() : nullptr;
+}
+
+template <class Request>
+VkResult RequestMemory(VkDevice device, const char* operation, VkDeviceSize bytes, Request request) {
+  return AllocateWithRecovery(request, [device]() -> VkDeviceSize {
+    if (auto* etc = ActiveEtc2()) return etc->TrimIdleMemory(device);
+    return 0;
+  }, [operation, bytes](VkResult first, VkDeviceSize released, VkResult result) {
+    Log("memory pressure: %s requestedBytes=%llu error=%d reclaimedBytes=%llu retried=%d result=%d",
+        operation, static_cast<unsigned long long>(bytes), int(first),
+        static_cast<unsigned long long>(released), released != 0, int(result));
+  });
 }
 
 bool Etc2EmulatedPhysicalDevice(VkPhysicalDevice physical_device) {
@@ -1726,6 +1739,20 @@ ELIXIR_SYSV VkResult elixir_vk_intercept_vkCreateComputePipelines(
   return vk::CreateComputePipelinesCached(create, device, cache, count, infos, pipelines);
 }
 
+ELIXIR_SYSV VkResult elixir_vk_intercept_vkAllocateMemory(VkDevice device, const VkMemoryAllocateInfo* info,
+                                                          const VkAllocationCallbacks*, VkDeviceMemory* memory) {
+  const auto allocate = ELIXIR_VK_HOST(vkAllocateMemory);
+  return vk::RequestMemory(device, "vkAllocateMemory", info ? info->allocationSize : 0,
+                           [&] { return allocate(device, info, nullptr, memory); });
+}
+
+ELIXIR_SYSV VkResult elixir_vk_intercept_vkCreateBuffer(VkDevice device, const VkBufferCreateInfo* info,
+                                                        const VkAllocationCallbacks*, VkBuffer* buffer) {
+  const auto create = ELIXIR_VK_HOST(vkCreateBuffer);
+  return vk::RequestMemory(device, "vkCreateBuffer", info ? info->size : 0,
+                           [&] { return create(device, info, nullptr, buffer); });
+}
+
 ELIXIR_SYSV VkResult elixir_vk_intercept_vkCreateImage(VkDevice device, const VkImageCreateInfo* pCreateInfo,
                                                        const VkAllocationCallbacks* ,
                                                        VkImage* pImage) {
@@ -1734,9 +1761,11 @@ ELIXIR_SYSV VkResult elixir_vk_intercept_vkCreateImage(VkDevice device, const Vk
       etc2->Emulates(device)) {
     vk::EmulatedImageInfo info;
     vk::PrepareEmulatedImageInfo(*pCreateInfo, &info, etc2->UsesBc(device));
-    return etc2->CreateImage(device, &info.create_info, nullptr, pImage);
+    return vk::RequestMemory(device, "vkCreateImage (ETC2)", 0,
+                             [&] { return etc2->CreateImage(device, &info.create_info, nullptr, pImage); });
   }
-  return ELIXIR_VK_HOST(vkCreateImage)(device, pCreateInfo, nullptr, pImage);
+  const auto create = ELIXIR_VK_HOST(vkCreateImage);
+  return vk::RequestMemory(device, "vkCreateImage", 0, [&] { return create(device, pCreateInfo, nullptr, pImage); });
 }
 
 ELIXIR_SYSV void elixir_vk_intercept_vkDestroyImage(VkDevice device, VkImage image,
@@ -1755,9 +1784,12 @@ ELIXIR_SYSV VkResult elixir_vk_intercept_vkCreateImageView(VkDevice device, cons
   vk::VulkanEtc2Emulation* etc2 = vk::ActiveEtc2();
   if (etc2 != nullptr && pCreateInfo != nullptr && vk::LookupEmulatedEtc2Format(pCreateInfo->format, nullptr) &&
       etc2->Emulates(device)) {
-    return etc2->CreateImageView(device, pCreateInfo, nullptr, pView);
+    return vk::RequestMemory(device, "vkCreateImageView (ETC2)", 0,
+                             [&] { return etc2->CreateImageView(device, pCreateInfo, nullptr, pView); });
   }
-  const VkResult result = ELIXIR_VK_HOST(vkCreateImageView)(device, pCreateInfo, nullptr, pView);
+  const auto create = ELIXIR_VK_HOST(vkCreateImageView);
+  const VkResult result = vk::RequestMemory(device, "vkCreateImageView", 0,
+                                             [&] { return create(device, pCreateInfo, nullptr, pView); });
   if (result == VK_SUCCESS && pCreateInfo != nullptr && pView != nullptr) {
     vk::RememberWindowSizeView(*pView, *pCreateInfo);
   }
@@ -1977,9 +2009,11 @@ ELIXIR_SYSV void elixir_vk_intercept_vkFreeCommandBuffers(VkDevice device, VkCom
 
 ELIXIR_SYSV VkResult elixir_vk_intercept_vkResetCommandPool(VkDevice device, VkCommandPool commandPool,
                                                             VkCommandPoolResetFlags flags) {
-  vk::VulkanEtc2Emulation* etc2 = vk::ActiveEtc2();
-  if (etc2 != nullptr) etc2->ReleaseCommandPool(device, commandPool, false);
-  return ELIXIR_VK_HOST(vkResetCommandPool)(device, commandPool, flags);
+  const auto result = ELIXIR_VK_HOST(vkResetCommandPool)(device, commandPool, flags);
+  if (result == VK_SUCCESS) {
+    if (auto* etc = vk::ActiveEtc2()) etc->ReleaseCommandPool(device, commandPool, false);
+  }
+  return result;
 }
 
 ELIXIR_SYSV void elixir_vk_intercept_vkDestroyCommandPool(VkDevice device, VkCommandPool commandPool,
@@ -1991,18 +2025,22 @@ ELIXIR_SYSV void elixir_vk_intercept_vkDestroyCommandPool(VkDevice device, VkCom
 
 ELIXIR_SYSV VkResult elixir_vk_intercept_vkBeginCommandBuffer(VkCommandBuffer commandBuffer,
                                                               const VkCommandBufferBeginInfo* pBeginInfo) {
-  vk::VulkanEtc2Emulation* etc2 = vk::ActiveEtc2();
-  if (etc2 != nullptr) etc2->ReleaseCommandBuffer(commandBuffer);
-  vk::ForgetWindowSizeCommands(commandBuffer);
-  return ELIXIR_VK_HOST(vkBeginCommandBuffer)(commandBuffer, pBeginInfo);
+  const auto result = ELIXIR_VK_HOST(vkBeginCommandBuffer)(commandBuffer, pBeginInfo);
+  if (result == VK_SUCCESS) {
+    if (auto* etc = vk::ActiveEtc2()) etc->ReleaseCommandBuffer(commandBuffer);
+    vk::ForgetWindowSizeCommands(commandBuffer);
+  }
+  return result;
 }
 
 ELIXIR_SYSV VkResult elixir_vk_intercept_vkResetCommandBuffer(VkCommandBuffer commandBuffer,
                                                               VkCommandBufferResetFlags flags) {
-  vk::VulkanEtc2Emulation* etc2 = vk::ActiveEtc2();
-  if (etc2 != nullptr) etc2->ReleaseCommandBuffer(commandBuffer);
-  vk::ForgetWindowSizeCommands(commandBuffer);
-  return ELIXIR_VK_HOST(vkResetCommandBuffer)(commandBuffer, flags);
+  const auto result = ELIXIR_VK_HOST(vkResetCommandBuffer)(commandBuffer, flags);
+  if (result == VK_SUCCESS) {
+    if (auto* etc = vk::ActiveEtc2()) etc->ReleaseCommandBuffer(commandBuffer);
+    vk::ForgetWindowSizeCommands(commandBuffer);
+  }
+  return result;
 }
 
 ELIXIR_SYSV VkResult elixir_vk_intercept_vkQueueSubmit(VkQueue queue, uint32_t submitCount,

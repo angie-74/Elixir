@@ -71,6 +71,7 @@ class VulkanEtc2Emulation final {
                       const VkPhysicalDeviceMemoryProperties& memory,
                       PFN_vkGetDeviceProcAddr get_device_proc_addr, const VkDeviceCreateInfo* creation = nullptr);
   void DestroyDevice(VkDevice device);
+  VkDeviceSize TrimIdleMemory(VkDevice device);
 
   bool Active() const;
   bool Emulates(VkDevice device);
