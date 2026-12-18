@@ -49,6 +49,7 @@
 #include "ui/accessibility.h"
 #include "ui/account_list.h"
 #include "ui/account_picker.h"
+#include "ui/desktop_profile.h"
 #include "ui/launch_menu.h"
 #include "ui/launch_progress.h"
 #include "ui/renderer.h"
@@ -548,8 +549,8 @@ class App final : public AccessibilityHost {
   void OnExtraEvent(DWORD pid, const RuntimeEvent& event);
   void OnExtraExit(DWORD pid, DWORD code);
   void SendExtraJoin(ExtraWindow& window);
-  void ChooseDesktopWindow(std::string join = {});
-  void SelectDesktopWindow(std::size_t index);
+  void PlayDesktopProfile(std::string join = {});
+  void UseDesktopWindow(DesktopWindow target, std::optional<PendingJoin> join, bool confirmed = false);
   int FreeWindowNumber();
   void OnRuntimeExited(DWORD exit_code);
   void OnRuntimeEvent(const RuntimeEvent& event);
@@ -695,12 +696,10 @@ class App final : public AccessibilityHost {
     ULONGLONG last_restart = 0;
     std::optional<PendingJoin> join;
   };
-  struct DesktopTarget {
-    int number = 0;
-    DWORD pid = 0;
-    std::wstring account;
-  };
-  std::vector<DesktopTarget> desktop_targets_;
+  std::wstring desktop_profile_;
+  bool desktop_profiles_requested_ = false;
+  std::optional<DesktopWindow> desktop_leave_window_;
+  std::optional<PendingJoin> install_join_;
   std::optional<PendingJoin> desktop_join_;
   using InstanceAccountRow = AccountRow;
   std::vector<ExtraWindow> extra_windows_;

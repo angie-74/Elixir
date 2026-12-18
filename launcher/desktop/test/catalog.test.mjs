@@ -83,15 +83,12 @@ test('a delayed Charts response cannot replace the newer search result', async t
   assert.ok(await button(page, chart.title).isHidden())
 })
 
-test('Charts directs an uninstalled profile to Installation without starting a place', async t => {
-  const page = await launch(t, {
-    state: { config: {} },
-    replies: { catalog: [chart], 'install-read': { code: 0, versions: [], versionsLoading: true, launcherStage: 'current' } },
-  })
+test('Charts keeps the selected place when Roblox needs installation', async t => {
+  const page = await launch(t, {state:{config:{}},replies:{catalog:[match]}})
   await charts(page)
-  await button(page, chart.title).click()
-  await button(page.getByRole('dialog'), 'Install Roblox').click()
-  await page.getByRole('heading', { name: 'Installation', exact: true }).waitFor()
-  await page.waitForFunction(() => window.requests.some(r => r.action === 'install-read'))
-  assert.deepEqual(await played(page), [])
+  await button(page, match.title).click()
+  await button(page.getByRole('dialog', { name: match.title }), 'Install & play').click()
+  await page.waitForFunction(() => window.requests.some(r => r.action === 'play-place'))
+  assert.deepEqual(await played(page), [{ action: 'play-place', place: match.place }])
+  assert.equal(await page.evaluate(() => window.requests.some(r => r.action === 'install-read')), false)
 })

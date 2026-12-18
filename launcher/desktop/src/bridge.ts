@@ -16,7 +16,7 @@ export type Experience = Pick<Game, 'universe' | 'place' | 'title' | 'creator'>
 export type GameStats = {universe:string; playing?:number; rating?:number}
 export type CatalogGame = Experience & GameStats & {description?:string}
 export type Story = {source: string; title: string; url: string; urgent: boolean}
-export type Choice = {label: string; cancel?: boolean; page?: string; kind?: 'account' | 'add-account'; userId?: string}
+export type Choice = {label: string; cancel?: boolean; page?: string}
 export type Question = {title: string; body: string; actions: Choice[]; reply: (index: number) => void}
 
 export type Layout = {animations:boolean; news:boolean; compact?:boolean; pins?:string[]; profilePins?:Record<string,string[]>}

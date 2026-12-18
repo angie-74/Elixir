@@ -235,7 +235,7 @@ bool App::Create() {
     StartLauncherServices();
     if (!overlay_.open) {
       if (options_.home && RobloxReady() && PrimaryInUse()) {
-        ChooseDesktopWindow();
+        PlayDesktopProfile();
       } else if (!config_.installed.present() && RobloxUpdatePossible()) {
         play_after_roblox_install_ = true;
         page_ = Page::kInstall;
@@ -1937,6 +1937,8 @@ void App::FinishRobloxUpdate(const RobloxUpdateOutcome& outcome) {
   roblox_update_.cancel.reset();
   roblox_update_.stage = RobloxUpdateFlow::Stage::kIdle;
   roblox_update_.percent = -1;
+  auto join = std::move(install_join_);
+  install_join_.reset();
   switch (outcome.result) {
     case Result::kUpToDate:
     case Result::kCancelled:
@@ -1964,12 +1966,15 @@ void App::FinishRobloxUpdate(const RobloxUpdateOutcome& outcome) {
       const bool chosen = roblox_update_.chosen;
       const bool play = play_after_roblox_install_;
       play_after_roblox_install_ = false;
-      SwitchToInstalledVersion(app, [this, name, chosen, play](SwitchOutcome result, const std::wstring& message) {
+      SwitchToInstalledVersion(app, [this, name, chosen, play, join = std::move(join)](SwitchOutcome result, const std::wstring& message) mutable {
         if (result != SwitchOutcome::kSwitched) {
           ShowToast(message);
+        } else if (play && join && GetTickCount64() - join->received > kPendingJoinMaxAgeMs) {
+          ShowToast(L"Roblox is installed. Select the experience again to join.");
         } else if (play) {
           play_from_menu_ = true;
-          Play();
+          if (options_.home) PlayDesktopProfile(join ? std::move(join->request) : std::string{});
+          else Play();
         } else if (!chosen) {
           ShowToast(TF(L"Roblox was updated to {0}.", name));
         }
@@ -1984,6 +1989,7 @@ void App::FinishRobloxUpdate(const RobloxUpdateOutcome& outcome) {
 void App::Play() {
   if (runtime_.running) return;
   if (!PathIsFile(paths_.runtime_exe)) {
+    DropPendingJoin();
     Overlay overlay;
     overlay.id = L"play.unavailable";
     overlay.status = 2;
@@ -1994,6 +2000,7 @@ void App::Play() {
     return;
   }
   if (!RobloxReady()) {
+    DropPendingJoin();
     Overlay overlay;
     overlay.id = L"play.noapp";
     overlay.status = 1;
@@ -2006,6 +2013,7 @@ void App::Play() {
   }
   if (options_.test_mode) return;
   if (switching_) {
+    DropPendingJoin();
     ShowToast(T(L"Roblox is being updated. Press Play again in a moment."));
     return;
   }
@@ -2031,6 +2039,7 @@ void App::LaunchRuntimeNow() {
           LaunchRuntimeNow();
           return;
         }
+        DropPendingJoin();
         CloseLaunchProgress();
         Overlay overlay;
         overlay.id = L"play.assets";
@@ -2528,8 +2537,8 @@ void App::ShowOverlay(Overlay overlay) {
 
 void App::CloseOverlay() {
   if (overlay_.id == L"join.leave") DropPendingJoin();
-  if (overlay_.id == L"desktop.targets" || overlay_.id == L"desktop.leave") {
-    desktop_targets_.clear();
+  if (overlay_.id == L"desktop.leave") {
+    desktop_leave_window_.reset();
     desktop_join_.reset();
   }
   if (overlay_.id == L"instance.in-use" && pending_account_for_play_) DropPendingJoin();

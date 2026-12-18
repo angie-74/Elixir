@@ -125,25 +125,26 @@ void App::BringToFront() {
 }
 
 void App::OnLinkRequest(std::string launch_request, bool from_browser) {
-  DropPendingJoin();
-  const bool choose_window = from_browser && runtime_.running && runtime_.window_shown && !runtime_.stopping &&
-                             (!extra_windows_.empty() || instance_accounts_.size() > 1);
-  if (options_.home && (choose_window || (!runtime_.running && HasPlayWindows()))) {
-    if (PublicGameJoin(launch_request)) {
-      if (opening_window_ || switching_ || overlay_.open) {
-        Wipe(&launch_request);
-        ShowToast(L"Finish the current action, then open the game link again.");
-      } else {
-        ChooseDesktopWindow(std::move(launch_request));
-      }
+  if (options_.home && from_browser) {
+    if (opening_window_ || switching_ || overlay_.open || pending_join_ || play_after_roblox_install_ ||
+        preparing_assets_ || putting_assets_back_ || runtime_.stopping || update_.play_when_checked) {
+      Wipe(&launch_request);
+      ShowToast(L"Finish the current action, then open the game link again.");
       return;
     }
-    if (!runtime_.running && PrimaryInUse()) {
+    if (PublicGameJoin(launch_request) && (runtime_.running || (RobloxReady() && PathIsFile(paths_.runtime_exe)))) {
+      PlayDesktopProfile(std::move(launch_request));
+      return;
+    }
+    if ((!runtime_.running && PrimaryInUse()) || (!desktop_profile_.empty() && desktop_profile_ != L"local" &&
+        desktop_profile_ != SignedInAccountId(paths_.data_root))) {
       Wipe(&launch_request);
-      ShowToast(L"Close the separate Roblox window before opening this link.");
+      BringToFront();
+      ShowToast(L"Open this link with the primary Roblox account.");
       return;
     }
   }
+  DropPendingJoin();
   pending_join_ = PendingJoin{std::move(launch_request), GetTickCount64()};
   SecureZeroMemory(launch_request.data(), launch_request.capacity());
   if (runtime_.running) {

@@ -106,11 +106,8 @@ void App::JoinActivityGame(std::size_t index, bool same_server) {
     return;
   }
   if (options_.home) {
-    int focus = 0;
-    if (HasPlayWindows() || PlayAccountChoice(&focus)) {
-      ChooseDesktopWindow(std::move(request.join));
-      return;
-    }
+    PlayDesktopProfile(std::move(request.join));
+    return;
   }
   if (!runtime_.running && game.user_id > 0 && !switching_ && RobloxReady() &&
       PathIsFile(paths_.runtime_exe)) {

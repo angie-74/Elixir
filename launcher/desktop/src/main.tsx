@@ -1,11 +1,11 @@
 import {useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode} from 'react'
 import {createRoot} from 'react-dom/client'
-import {ArrowUpRight, ArrowRight, CornersOut, DownloadSimple, MagnifyingGlass, Minus, UserPlus, X} from '@phosphor-icons/react'
+import {ArrowUpRight, ArrowRight, CornersOut, DownloadSimple, MagnifyingGlass, Minus, X} from '@phosphor-icons/react'
 import '@fontsource-variable/inter/index.css'
 import './style.css'
 import {GameBackdrop, Home, Library, Cover, SearchField} from './Games'
 import {Charts, ChartShelf, GameDetails} from './Catalog'
-import Friends, {Headshot, Pins, usePinned, profilePins, type Destination} from './Friends'
+import Friends, {Pins, usePinned, profilePins, type Destination} from './Friends'
 import ProfilesMenu, {useAccounts} from './Profiles'
 import {LaunchProgress} from './Progress'
 import {smoothWheel} from './scroll'
@@ -32,12 +32,9 @@ function Dialog({children, close, name}: {children:ReactNode;close:()=>void;name
 function QuestionActions({question,answer}:{question:Question;answer:(index:number)=>void}) {
   const buttons = question.actions.map((action,i) =>
     <button key={i} data-focus={action.cancel || undefined} onClick={() => answer(i)}>
-      {action.kind && <span className="profile-picture" aria-hidden="true">
-        {action.kind === 'add-account' ? <UserPlus size={18}/> : <Headshot key={action.userId} id={action.userId}/>}
-      </span>}
       {action.label}
     </button>)
-  if (buttons.length <= 3 && !question.actions.some(action => action.kind)) return <div className="choices">{buttons}</div>
+  if (buttons.length <= 3) return <div className="choices">{buttons}</div>
   return <>
     <div className="question-list scroll">{buttons.filter((_,i) => !question.actions[i].cancel)}</div>
     {buttons.filter((_,i) => question.actions[i].cancel)}
@@ -109,6 +106,7 @@ function App() {
   const [destination,navigate] = useState<Destination>({section:'connections'})
   const profiles = useAccounts(state)
   const account = profiles.selected
+  const showProfiles = profiles.show
   const pinned = usePinned(profilePins(layout, account?.id))
   const [stories,setStories] = useState<Story[]>([])
   const [loading,setLoading] = useState(true)
@@ -153,6 +151,7 @@ function App() {
       const reply = await host(action,extra)
       if (!reply.config) return
       if (reply.page) void go(reply.page)
+      if (reply.profilesRequested) showProfiles(true)
       const snapshot = JSON.stringify(reply)
       if (snapshot !== lastReply.current) {lastReply.current = snapshot; update(reply)}
       const p = reply.prompt
@@ -167,7 +166,7 @@ function App() {
       if (action === 'attach') fail(String(err))
       else report(err)
     }
-  }, [go,report])
+  }, [go,report,showProfiles])
   const refresh = useCallback(() => send('state'), [send])
   const start = useCallback(async () => {
     fail('')
@@ -261,8 +260,7 @@ function App() {
   function playPicked() {
     if (!picked) return
     pick(undefined)
-    if (state.config.installed?.version_name) void send('play-place',{place:picked.place})
-    else void go('Installation')
+    void send('play-place',{place:picked.place})
   }
   const games:Game[] = state.activity || []
   const current = games.find(g => g.place === selection) || games[0]
@@ -274,13 +272,11 @@ function App() {
   const question = questions[0]
   const installed = !!state.config?.installed?.version_name
   async function addAccount() {
-    profiles.choose('auto')
     await send('add-account')
     await profiles.refresh()
   }
-  function chooseForPlay() {
-    if (!installed) void go('Installation')
-    else void send('account-picker')
+  function openRoblox() {
+    void send('play')
   }
   const message = toast || (state.status !== dismissed || state.busy ? state.status : '')
   return <div className={'app ' + (page === 'Home' ? 'on-home' : '')} data-motion={layout.animations}>
@@ -292,7 +288,7 @@ function App() {
         {tabs.map(tab => <button key={tab} aria-current={page===tab?'page':undefined} onClick={() => tab === 'Friends' ? openSocial('connections') : go(tab)}>{tab}</button>)}
       </nav>
       <div className="drag" data-tauri-drag-region=""/>
-      <ProfilesMenu switchView={()=>{if (page==='Friends') navigate({section:'connections'})}} profiles={profiles} state={state} view={()=>openSocial('people',account?.id)} play={chooseForPlay} add={addAccount}/>
+      <ProfilesMenu switchView={()=>{if (page==='Friends') navigate({section:'connections'})}} profiles={profiles} state={state} view={()=>openSocial('people',account?.id)} play={openRoblox} add={addAccount}/>
       <button className="pill utility" aria-label="Installation" title="Installation and updates" onClick={() => go('Installation')}><DownloadSimple size={18}/></button>
       <button className="pill utility" aria-label="Search" title="Search  Ctrl+K" onClick={() => setSearch(true)}><MagnifyingGlass size={18}/></button>
       <div className="pill window-controls">
@@ -311,8 +307,8 @@ function App() {
       page === 'Charts' ? <Charts pick={pick} query={query} change={changeQuery}/> :
       page === 'Friends' ? <Friends key={account?.id || 'local'} layout={layout} onLayout={setLayout} target={destination} navigate={navigate}
         account={account} switchProfile={()=>profiles.show(true)}
-        pinned={pinned} pick={pick} localUser={account?.id || (profiles.choice==='auto' ? state.lastProfileId : undefined)} running={!!state.running} busy={!!state.busy}
-        installed={installed} openClient={chooseForPlay}/> :
+        pinned={pinned} pick={pick} localUser={account?.id || (!profiles.choice ? state.lastProfileId : undefined)} busy={!!state.busy}
+        installed={installed} openClient={openRoblox}/> :
       page === 'News' ? <News stories={stories} loading={loading} refresh={reload}/> :
       <main className="settings-frame"><Settings state={state} layout={layout} onLayout={setLayout} section={section} onSection={setSection} notify={notify} refresh={refresh}/></main>}
       </TabPanel>}

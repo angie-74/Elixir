@@ -26,9 +26,9 @@ Home shows the selected game and a **Continue** row from Elixir history on this 
 
 **Charts** shows live categories including Top Trending, Up-and-Coming and Fun with Friends. Search for a game, select its cover to see the details, then press **Play**. Press **Ctrl+K** for local games, news and settings or choose **Search Roblox** to send a query to Roblox.
 
-Select **Profiles** at the top of the launcher to follow the active Roblox account or view a saved profile. Use **Sign in with Roblox** for your first login or **Sign in with another account** for a new profile. The sign-in screen opens in Roblox. **Choose account to play** opens the saved account picker.
+Open **Roblox profiles** at the top of Elixir and select a name. The checkmark shows which account **Play**, **Rejoin server**, **Open Roblox**, and **Friends** use for this launcher session. Check the @username if two names match. To add an account, select **Sign in with Roblox** or **Sign in with another account** and finish signing in inside Roblox.
 
-To play on two accounts, reopen Elixir while Roblox is running. Choose **Profiles → Choose account to play** and select a different saved account, or choose **Add account** to sign in. When you press **Play** or **Rejoin server** in the launcher, choose an open Roblox window or a separate account. Only the selected window receives the join.
+To play on two accounts, reopen Elixir while Roblox is running, select a different saved profile, and press **Play**. Elixir opens another window for that account or uses its existing window. If you’re already playing in that window, you can choose **Join** or **Stay**. Public game links use the same selection. **Local profile** keeps pinned connections on this PC and uses the primary Roblox sign-in for play.
 
 **Friends → Connections** shows the selected profile’s public connection count and a separate list of people pinned on this PC. Use **Find people** to look up a username or **Import** to pin user IDs or profile links. Open Roblox to see the full signed-in friends list, messages and requests. You can also browse public avatars, communities and Marketplace items in Elixir.
 

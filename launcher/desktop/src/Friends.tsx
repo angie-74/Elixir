@@ -25,7 +25,6 @@ type Props = {
   switchProfile:()=>void
   localUser?:string
   installed:boolean
-  running:boolean
   busy:boolean
   openClient:()=>void
   pick:(game:CatalogGame)=>void
@@ -327,7 +326,7 @@ function Connections({pinned,navigate,layout,onLayout,account,switchProfile}:Pro
 }
 
 export default function Friends(props:Props) {
-  const {target,navigate,openClient,installed,running,localUser} = props
+  const {target,navigate,openClient,installed,localUser} = props
   const [revision,reload] = useState(0)
   const [key,title] = sections.find(([id])=>id===target.section) || sections[0]
   const targetId = target.user || localUser || props.pinned.list[0]?.id
@@ -346,8 +345,8 @@ export default function Friends(props:Props) {
         </button>)}
       </div>
       <div className="open-client">
-        <p>{running ? 'Choose an account for another Roblox window.' : 'Open Roblox for your full friends list, requests and messages.'}</p>
-        <button disabled={props.busy} onClick={openClient}><GameController size={17}/>{!installed ? 'Install Roblox' : running ? 'New window' : 'Open Roblox'}</button>
+        <p>Open Roblox for your full friends list, requests and messages.</p>
+        <button disabled={props.busy} onClick={openClient}><GameController size={17}/>{!installed ? 'Install Roblox' : 'Open Roblox'}</button>
       </div>
     </nav>
     <div className="social-content">

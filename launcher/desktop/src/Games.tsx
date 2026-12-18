@@ -46,12 +46,10 @@ export function Cover({game}: {game:Experience}) {
 
 function PlayButton({game, state, send}: Pick<GamesProps,'state'|'send'> & {game?:Game}) {
   const installed = !!state.config?.installed?.version_name
-  const replay = installed && game
-  const newWindow = !replay && state.running
   return <button className="play-button" disabled={state.busy}
-      onClick={() => replay ? send('replay', {place:replay.place}) : send('play')}>
+      onClick={() => game ? send(installed ? 'replay' : 'play-place', {place:game.place}) : send('play')}>
     <Play size={18} weight="fill" color="#09090b"/>
-    {state.busy ? 'Working…' : newWindow ? 'New Roblox window' : installed ? 'Play' : 'Install & play'}
+    {state.busy ? 'Working…' : installed ? (!game && state.running ? 'Open Roblox' : 'Play') : 'Install & play'}
   </button>
 }
 
@@ -182,7 +180,7 @@ export function Home(props: GamesProps & {current?:Game; stories:Story[]; loadin
           <p>{game.creator || 'Roblox'} <span>·</span> {game.duration} played <span>·</span> {game.day}</p>
         </div>
         {game.rejoin && installed && <button disabled={state.busy} onClick={() => send('replay', {place:game.place, sameServer:true})}><ArrowClockwise/>Rejoin server</button>}
-        <button disabled={state.busy} onClick={() => send('play')}><GameController/>{state.running ? 'New window' : 'Open Roblox'}</button>
+        <button disabled={state.busy} onClick={() => send('play')}><GameController/>Open Roblox</button>
         <button onClick={() => go('Library')}>Activity <ArrowRight/></button>
       </div>}
       {props.children}

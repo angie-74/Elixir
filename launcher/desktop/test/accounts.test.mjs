@@ -4,17 +4,41 @@ import {launch} from './helper.mjs'
 
 const primary = {id:'101',username:'user_one',displayName:'One',status:'open'}
 const other = {id:'202',username:'user_two',displayName:'Two',status:'saved'}
+const game = {title:'River race',creator:'Racing Club',place:'9007199254740999',universe:'201',
+  description:'Race down the river.',playing:false,day:'Today',duration:'4 min',rejoin:true}
 const menu = page => page.getByRole('dialog',{name:'Roblox profiles'})
 const profile = page => page.getByRole('button',{name:'Roblox profiles'})
 const button = (root,name) => root.getByRole('button',{name,exact:true})
+const row = (page,person) => menu(page).getByRole('button').filter({hasText:'@'+person.username})
+const actions = page => page.evaluate(()=>window.requests.filter(r =>
+  r.action && !['attach','accounts','state','activity'].includes(r.action)))
+const selection = id => ({action:'select-profile',id})
 
-test('sign-in requests a fresh Roblox window without selecting a saved account',async t=>{
-  const page=await launch(t,{state:{activeProfile:primary,running:true},
-    replies:{accounts:{accounts:[primary],activeProfile:primary,signedInId:primary.id}}})
+function withProfiles(t, {state={},replies={},...rest}={}) {
+  return launch(t,{
+    ...rest,
+    state:{activeProfile:primary,accounts:[primary,other],...state},
+    replies:{
+      accounts:(_,s)=>({accounts:s.accounts,activeProfile:s.activeProfile,signedInId:s.signedInId,profileChoice:s.profileChoice}),
+      'select-profile':({id},s)=>{s.profileChoice=id;return {id}},
+      ...replies,
+    },
+  })
+}
+
+async function select(page,person) {
+  await profile(page).click()
+  await row(page,person).click()
+  await menu(page).waitFor({state:'hidden'})
+  assert.equal(await profile(page).getAttribute('title'),'@'+person.username)
+}
+
+test('signing in opens a fresh client without launching a saved account',async t=>{
+  const page=await withProfiles(t,{state:{running:true,signedInId:primary.id}})
   await profile(page).click()
   await button(menu(page),'Sign in with another account').click()
   await page.waitForFunction(()=>window.requests.some(r=>r.action==='add-account'))
-  assert.deepEqual(await page.evaluate(()=>window.requests.filter(r=>['play','account-picker','add-account'].includes(r.action))),[{action:'add-account'}])
+  assert.deepEqual(await actions(page),[{action:'add-account'}])
   assert.equal(await menu(page).isVisible(),false)
 })
 
@@ -24,17 +48,14 @@ test('first sign-in is explicit and never asks for a password in Elixir',async t
   assert.equal(await menu(page).locator('input').count(),0)
   await button(menu(page),'Sign in with Roblox').click()
   await page.waitForFunction(()=>window.requests.some(r=>r.action==='add-account'))
+  assert.deepEqual(await actions(page),[{action:'add-account'}])
 })
 
-test('follows the active identity, accepts a manual view and keeps profile pins separate',async t => {
-  const page = await launch(t,{
-    state:{activeProfile:primary,accounts:[primary,other]},
-    replies:{
-      accounts:(_,s)=>({accounts:s.accounts,activeProfile:s.activeProfile}),
-      friends:({user})=>({id:user,name:'public_'+user,displayName:'Visitor',count:24}),
-      profiles:({ids})=>ids.map(id=>({id,name:'public_'+id,displayName:'Visitor'})),
-    }
-  })
+test('switching profiles changes launch selection and keeps pinned connections separate',async t=>{
+  const page=await withProfiles(t,{replies:{
+    friends:({user})=>({id:user,name:'public_'+user,displayName:'Visitor',count:24}),
+    profiles:({ids})=>ids.map(id=>({id,name:'public_'+id,displayName:'Visitor'})),
+  }})
   await profile(page).getByText('One').waitFor()
   await button(page,'Friends').click()
   await page.getByText('24 connections on Roblox').waitFor()
@@ -44,25 +65,19 @@ test('follows the active identity, accepts a manual view and keeps profile pins 
   await page.locator('.connection-card').waitFor()
   assert.deepEqual(await page.evaluate(()=>window.requests.find(r=>r.command==='save_layout').layout.profilePins),{'101':['300']})
   await button(page,'Switch profile').click()
-  await menu(page).getByText('@user_two').click()
+  await row(page,other).click()
   await profile(page).getByText('Two').waitFor()
   await page.getByText('No pinned profiles yet').waitFor()
   assert.equal(await page.locator('.connection-card').count(),0)
   await profile(page).click()
-  await menu(page).getByText('Follow active account').click()
+  await row(page,primary).click()
   await profile(page).getByText('One').waitFor()
   await page.locator('.connection-card').waitFor()
-  assert.deepEqual(await page.evaluate(()=>window.requests.filter(r=>['play','replay','account-picker'].includes(r.action))),[])
+  assert.deepEqual(await actions(page),[selection(other.id),selection(primary.id)])
 })
 
-test('a sign-in becomes visible on focus and the normal play prompt can be cancelled',async t=>{
-  const page=await launch(t,{
-    state:{accounts:[]},
-    replies:{
-      accounts:(_,s)=>({accounts:s.accounts,signedInId:s.signedInId}),
-      'account-picker':(_,s)=>({...s,prompt:{serial:44,title:'Choose an account',actions:[{label:'One'},{label:'Add account'},{label:'Cancel',cancel:true}]}}),
-    }
-  })
+test('a sign-in becomes visible on focus and Open Roblox launches directly',async t=>{
+  const page=await withProfiles(t,{state:{accounts:[],activeProfile:null}})
   await profile(page).getByText('Profiles',{exact:true}).waitFor()
   await page.evaluate(person=>{
     window.state.accounts=[person]
@@ -72,139 +87,216 @@ test('a sign-in becomes visible on focus and the normal play prompt can be cance
   await profile(page).getByText('One').waitFor()
   await profile(page).click()
   await menu(page).getByText('Signed in').waitFor()
-  await button(menu(page),'Choose account to play').click()
-  const prompt=page.getByRole('dialog',{name:'Choose an account'})
-  await button(prompt,'Add account').waitFor()
-  await button(prompt,'Cancel').click()
-  assert.deepEqual(await page.evaluate(()=>window.requests.filter(r=>r.action==='prompt')),[{action:'prompt',serial:44,index:2}])
-  assert.equal(await page.evaluate(()=>window.requests.some(r=>r.action==='play')),false)
+  assert.equal(await row(page,primary).getAttribute('aria-pressed'),'true')
+  await button(menu(page),'Open Roblox').click()
+  await page.waitForFunction(()=>window.requests.some(r=>r.action==='play'))
+  assert.deepEqual(await actions(page),[{action:'play'}])
+  assert.equal(await page.locator('dialog[open]').count(),0)
 })
 
-test('a running client allows another window without changing the social profile',async t=>{
-  const page=await launch(t,{
-    state:{activeProfile:primary,running:true,serial:40},
-    replies:{
-      accounts:{accounts:[primary,other],activeProfile:primary,signedInId:primary.id},
-      'account-picker':(_,s)=>({...s,prompt:{serial:++s.serial,title:'Choose an account',actions:[
-        {label:'One · Already open'},{label:'Two · New window'},{label:'Add account'},{label:'Cancel',cancel:true}]}})
-    }
-  })
+test('choosing the local profile is explicit and installation uses the regular launch command',async t=>{
+  const page=await withProfiles(t,{state:{config:{}}})
   await profile(page).click()
-  await menu(page).getByText('@user_two').click()
+  assert.equal(await row(page,primary).getAttribute('aria-pressed'),'true')
+  await button(menu(page),'Local profile').click()
+  await profile(page).getByText('Local profile').waitFor()
+  assert.deepEqual(await actions(page),[selection('local')])
+  await profile(page).click()
+  assert.equal(await button(menu(page),'Local profile').getAttribute('aria-pressed'),'true')
+  await button(menu(page),'Install Roblox').click()
+  await page.waitForFunction(()=>window.requests.some(r=>r.action==='play'))
+  assert.deepEqual(await actions(page),[selection('local'),{action:'play'}])
+  assert.equal(await page.locator('dialog[open]').count(),0)
+  await select(page,primary)
+  assert.deepEqual(await actions(page),[selection('local'),{action:'play'},selection(primary.id)])
+})
+
+test('multiple open accounts without a signed-in preference require an explicit choice',async t=>{
+  const page=await withProfiles(t,{state:{activeProfile:null,running:true,accounts:[primary,{...other,status:'in-game'}]}})
+  await profile(page).getByText('Choose profile',{exact:true}).waitFor()
+  await profile(page).click()
+  assert.equal(await menu(page).getByText('Follow active account',{exact:true}).count(),0)
+  assert.equal(await menu(page).locator('[aria-pressed=true]').count(),0)
+  await row(page,other).click()
   await profile(page).getByText('Two').waitFor()
   await profile(page).click()
-  await button(menu(page),'Choose account to play').click()
-  const picker=page.getByRole('dialog',{name:'Choose an account'})
-  await button(picker,'Two · New window').waitFor()
+  assert.equal(await row(page,other).getAttribute('aria-pressed'),'true')
+  await button(menu(page),'Refresh profiles').click()
   await page.keyboard.press('Escape')
   await profile(page).getByText('Two').waitFor()
-  await button(page,'New Roblox window').click()
-  await button(page,'Friends').click()
-  await button(page,'New window').click()
-  await button(picker,'Two · New window').click()
-  const calls=await page.evaluate(()=>window.requests.filter(r=>['play','account-picker','prompt','add-account'].includes(r.action)))
-  assert.deepEqual(calls,[{action:'account-picker'},{action:'prompt',serial:41,index:3},{action:'play'},
-    {action:'account-picker'},{action:'prompt',serial:42,index:1}])
+  assert.deepEqual(await actions(page),[selection(other.id)])
 })
 
-test('a long account picker scrolls independently and preserves the native choice index',async t=>{
-  const actions=Array.from({length:22},(_,i)=>({label:'Player '+(i+1)+' · New window'}))
-  actions.splice(1,0,{label:'Cancel',cancel:true})
-  const page=await launch(t,{width:840,height:560,state:{running:true,actions},
-    replies:{play:(_,s)=>({...s,prompt:{serial:45,title:'Choose an account',body:'Select a Roblox window.',actions:s.actions}})}})
-  await button(page,'New Roblox window').click()
-  const picker=page.getByRole('dialog',{name:'Choose an account'})
-  const list=picker.locator('.question-list')
-  await list.waitFor()
-  assert.ok(await list.evaluate(el=>el.scrollHeight>el.clientHeight && el.scrollTop===0))
-  const cancel=button(picker,'Cancel')
-  assert.ok(await cancel.evaluate(el=>el===document.activeElement))
+test('an unavailable launch opens only the profile menu and waits for a selection',async t=>{
+  const page=await withProfiles(t,{state:{activeProfile:null,activity:[game]},replies:{
+    replay:(_,state)=>({...state,profilesRequested:true}),
+  }})
+  await button(page,'Play').click()
+  await menu(page).waitFor()
+  assert.equal(await page.locator('dialog[open]').count(),1)
+  assert.equal(await menu(page).locator('[aria-pressed=true]').count(),0)
+  await row(page,other).click()
+  await menu(page).waitFor({state:'hidden'})
+  assert.deepEqual(await actions(page),[{action:'replay',place:game.place},selection(other.id)])
+})
+
+test('a selection must be acknowledged before it becomes the launch profile',async t=>{
+  const page=await withProfiles(t,{replies:{
+    'select-profile':({id})=>new Promise(resolve=>{window.acknowledge=()=>resolve({id})}),
+  }})
+  await profile(page).click()
+  await row(page,other).click()
+  await page.waitForFunction(()=>typeof window.acknowledge==='function')
+  assert.ok(await menu(page).isVisible())
+  assert.ok(await button(menu(page),'Open Roblox').isDisabled())
+  assert.deepEqual(await actions(page),[selection(other.id)])
+  await page.evaluate(()=>window.acknowledge())
+  await menu(page).waitFor({state:'hidden'})
+  await profile(page).getByText('Two').waitFor()
+  await profile(page).click()
+  await button(menu(page),'Open Roblox').click()
+  await page.waitForFunction(()=>window.requests.some(r=>r.action==='play'))
+  assert.deepEqual(await actions(page),[selection(other.id),{action:'play'}])
+})
+
+test('a rejected selection leaves the menu open and the current profile unchanged',async t=>{
+  const page=await withProfiles(t,{replies:{'select-profile':{error:'That profile is unavailable.'}}})
+  await profile(page).click()
+  await row(page,other).click()
+  await menu(page).getByText('That profile is unavailable.',{exact:true}).waitFor()
+  assert.ok(await menu(page).isVisible())
+  await page.keyboard.press('Escape')
+  await profile(page).getByText('One').waitFor()
+  assert.deepEqual(await actions(page),[selection(other.id)])
+})
+
+test('removing a chosen profile cannot silently switch to the active account',async t=>{
+  const page=await withProfiles(t)
+  await select(page,other)
+  await profile(page).click()
+  await page.evaluate(person=>{window.state.accounts=[person]}, {...primary,username:'refreshed_one'})
+  await button(menu(page),'Refresh profiles').click()
+  await menu(page).getByText('@refreshed_one').waitFor()
+  await menu(page).getByRole('alert').waitFor()
+  assert.ok(await button(menu(page),'Open Roblox').isDisabled())
+  assert.equal(await row(page,{username:'refreshed_one'}).getAttribute('aria-pressed'),'false')
+  assert.deepEqual(await actions(page),[selection(other.id)])
+  await page.keyboard.press('Escape')
+  await menu(page).waitFor({state:'hidden'})
+  assert.notEqual((await profile(page).innerText()).trim(),'One')
+  await profile(page).click()
+  await row(page,{username:'refreshed_one'}).click()
+  await profile(page).getByText('One').waitFor()
+  assert.deepEqual(await actions(page),[selection(other.id),selection(primary.id)])
+})
+
+test('an existing native choice stays selected when the signed-in account differs',async t=>{
+  const page=await withProfiles(t,{state:{signedInId:primary.id,profileChoice:other.id}})
+  await profile(page).getByText('Two').waitFor()
+  await profile(page).click()
+  assert.equal(await row(page,other).getAttribute('aria-pressed'),'true')
+  assert.equal(await row(page,primary).getAttribute('aria-pressed'),'false')
+  await button(menu(page),'Open Roblox').click()
+  await page.waitForFunction(()=>window.requests.some(r=>r.action==='play'))
+  assert.deepEqual(await actions(page),[{action:'play'}])
+})
+
+test('a long list scrolls inside the profile menu and retains the selected ID',async t=>{
+  const accounts=Array.from({length:22},(_,i)=>({
+    id:String(100+i),username:'player_'+(i+1),displayName:'Player '+(i+1),status:'saved'
+  }))
+  const page=await withProfiles(t,{width:840,height:560,state:{accounts,activeProfile:null}})
+  await profile(page).click()
+  const list=menu(page).locator('.profile-rows')
+  await row(page,accounts.at(-1)).waitFor({state:'attached'})
+  assert.ok(await list.evaluate(el=>el.scrollHeight>el.clientHeight))
   await list.hover()
   await page.mouse.wheel(0,1000)
-  await page.waitForFunction(()=>document.querySelector('.question-list').scrollTop>0)
-  assert.ok(await cancel.evaluate(el=>el.getBoundingClientRect().bottom<=window.innerHeight))
-  await button(picker,'Player 22 · New window').click()
-  assert.deepEqual(await page.evaluate(()=>window.requests.filter(r=>r.action==='prompt')),[{action:'prompt',serial:45,index:22}])
+  await page.waitForFunction(()=>document.querySelector('.profile-rows').scrollTop>0)
+  await row(page,accounts.at(-1)).click()
+  await menu(page).waitFor({state:'hidden'})
+  assert.equal(await profile(page).getAttribute('title'),'@player_22')
+  await profile(page).click()
+  assert.equal(await row(page,accounts.at(-1)).getAttribute('aria-pressed'),'true')
+  assert.ok(await list.evaluate(el=>el.scrollTop>0))
+  assert.deepEqual(await actions(page),[selection(accounts.at(-1).id)])
 })
 
-test('running play, replay and same-server requests reach the native picker with exact place IDs',async t=>{
-  const game={title:'River race',creator:'Racing Club',place:'9007199254740999',universe:'201',
-    description:'Race down the river.',playing:false,day:'Today',duration:'4 min',rejoin:true}
-  const chooser=(_,s)=>({...s,prompt:{serial:++s.serial,title:'Choose an account',actions:[
-    {label:'Current window'},{label:'Two · New window'},{label:'Cancel',cancel:true}]}})
-  const page=await launch(t,{width:840,height:560,state:{running:true,activity:[game],serial:50},
-    replies:{catalog:[game],replay:chooser,'play-place':chooser,play:chooser}})
-  const picker=page.getByRole('dialog',{name:'Choose an account'})
-  const choose=()=>button(picker,'Two · New window').click()
+test('one profile choice applies to direct opens, replay, rejoin and chart launches',async t=>{
+  const page=await withProfiles(t,{width:840,height:560,state:{running:true,activity:[game]},replies:{catalog:[game]}})
+  await select(page,other)
   await button(page,'Play').click()
-  await choose()
-  await button(page,'New window').click()
-  await choose()
+  await button(page,'Open Roblox').click()
   await button(page,'Library').click()
   await button(page,'Rejoin server').click()
-  await choose()
+  await button(page,'Friends').click()
+  await button(page,'Open Roblox').click()
   await button(page,'Charts').click()
   await button(page,game.title).click()
   await button(page.getByRole('dialog',{name:game.title}),'Play').click()
-  await choose()
-  const calls=await page.evaluate(()=>window.requests.filter(r=>['play','replay','play-place','prompt'].includes(r.action)))
-  assert.deepEqual(calls,[
-    {action:'replay',place:game.place},{action:'prompt',serial:51,index:1},
-    {action:'play'},{action:'prompt',serial:52,index:1},
-    {action:'replay',place:game.place,sameServer:true},{action:'prompt',serial:53,index:1},
-    {action:'play-place',place:game.place},{action:'prompt',serial:54,index:1}
+  await page.waitForFunction(()=>window.requests.some(r=>r.action==='play-place'))
+  assert.deepEqual(await actions(page),[
+    selection(other.id),
+    {action:'replay',place:game.place},
+    {action:'play'},
+    {action:'replay',place:game.place,sameServer:true},
+    {action:'play'},
+    {action:'play-place',place:game.place},
   ])
+  assert.equal(await page.locator('dialog[open]').count(),0)
 })
 
-test('the account picker batches headshots by exact string ID and keeps unknown windows selectable',async t=>{
-  const openId='9007199254740992', savedId='9007199254740993'
-  const actions=[
-    {label:'Current window',kind:'account',userId:openId},
-    {label:'Window 2',kind:'account'},
-    {label:'No photo',kind:'account',userId:'303'},
-    {label:'Saved player',kind:'account',userId:savedId},
-    {label:'Add account',kind:'add-account'},
-    {label:'Cancel',cancel:true}
-  ]
-  const page=await launch(t,{width:840,height:560,state:{running:true,actions},replies:{
-    play:(_,s)=>({...s,prompt:{title:'Choose an account',serial:61,actions:s.actions}}),
-    avatars:[{id:savedId,image:'/newsroom.png'},{id:openId,image:'/elixir.png'}]
+test('profile headshots and View profile use exact IDs even beyond JavaScript integer precision',async t=>{
+  const first={...primary,id:'9007199254740992'}
+  const saved={...other,id:'9007199254740993'}
+  const noPhoto={id:'303',displayName:'No photo',username:'unpictured',status:'saved'}
+  const page=await withProfiles(t,{state:{activeProfile:first,accounts:[first,saved,noPhoto]},replies:{
+    avatars:[{id:saved.id,image:'/newsroom.png'},{id:first.id,image:'/elixir.png'}],
+    friends:({user})=>({id:user,name:'user_two',displayName:'Two',count:8}),
   }})
-  await button(page,'New Roblox window').click()
-  const picker=page.getByRole('dialog',{name:'Choose an account'})
-  for (const [label,src] of [['Current window','/elixir.png'],['Saved player','/newsroom.png']]) {
-    const photo=button(picker,label).locator('img[alt=""]')
+  await profile(page).click()
+  for (const [person,src] of [[first,'/elixir.png'],[saved,'/newsroom.png']]) {
+    const photo=row(page,person).locator('img')
     await photo.waitFor()
     assert.equal(await photo.getAttribute('src'),src)
     await photo.evaluate(img=>img.decode())
   }
-  for (const label of ['Window 2','No photo']) {
-    const row=button(picker,label)
-    assert.equal(await row.locator('img').count(),0)
-    assert.ok(await row.locator('svg').count()>0)
-    assert.ok(await row.isEnabled())
-  }
-  const batches=await page.evaluate(()=>window.requests.filter(r=>r.command==='avatars').map(r=>r.ids))
-  assert.equal(batches.length,1)
-  assert.deepEqual(batches[0].sort(),[openId,savedId,'303'].sort())
-  await button(picker,'Saved player').click()
-  assert.deepEqual(await page.evaluate(()=>window.requests.filter(r=>r.action==='prompt')),
-    [{action:'prompt',serial:61,index:3}])
+  assert.equal(await row(page,noPhoto).locator('img').count(),0)
+  assert.ok(await row(page,noPhoto).isEnabled())
+  await row(page,saved).click()
+  await profile(page).getByText('Two').waitFor()
+  await profile(page).click()
+  await button(menu(page),'View profile').click()
+  await page.getByRole('textbox',{name:'Username or user ID'}).waitFor()
+  await page.waitForFunction(id=>window.requests.some(r=>r.command==='friends' && r.user===id),saved.id)
+  assert.deepEqual(await actions(page),[selection(saved.id)])
 })
 
-test('a short account prompt uses the account list and preserves the Add account action',async t=>{
-  const page=await launch(t,{replies:{
-    play:(_,s)=>({...s,prompt:{title:'Choose an account',serial:62,actions:[
-      {label:'Player one',kind:'account',userId:'101'},{label:'Add account',kind:'add-account'},{label:'Cancel',cancel:true}
-    ]}}),
-    avatars:[{id:'101',image:'/elixir.png'}]
+test('a leave prompt still allows cancel and confirm without changing the selected profile',async t=>{
+  const page=await withProfiles(t,{state:{running:true,activity:[game],serial:40},replies:{
+    replay:(_,state)=>({...state,prompt:{serial:++state.serial,title:'Leave this game?',body:'Join the new game instead?',
+      actions:[{label:'Leave and join'},{label:'Cancel',cancel:true}]}}),
   }})
+  await select(page,other)
+  const prompt=page.getByRole('dialog',{name:'Leave this game?'})
   await button(page,'Play').click()
-  const picker=page.getByRole('dialog',{name:'Choose an account'})
-  const list=picker.locator('.question-list')
-  await button(list,'Player one').locator('img[alt=""]').waitFor()
-  assert.equal(await button(list,'Add account').locator('img').count(),0)
-  await button(list,'Add account').click()
-  assert.deepEqual(await page.evaluate(()=>window.requests.filter(r=>r.action==='prompt')),
-    [{action:'prompt',serial:62,index:1}])
+  await button(prompt,'Cancel').click()
+  await prompt.waitFor({state:'hidden'})
+  await button(page,'Play').click()
+  await button(prompt,'Leave and join').click()
+  await page.waitForFunction(()=>window.requests.filter(r=>r.action==='prompt').length===2)
+  assert.deepEqual(await actions(page),[
+    selection(other.id),
+    {action:'replay',place:game.place},{action:'prompt',serial:41,index:1},
+    {action:'replay',place:game.place},{action:'prompt',serial:42,index:0},
+  ])
+  await profile(page).getByText('Two').waitFor()
+})
+
+test('install and play preserves the selected history place',async t=>{
+  const page=await withProfiles(t,{state:{config:{},activity:[game]}})
+  await select(page,other)
+  await button(page,'Install & play').click()
+  await page.waitForFunction(()=>window.requests.some(r=>r.action==='play-place'))
+  assert.deepEqual(await actions(page),[selection(other.id),{action:'play-place',place:game.place}])
 })

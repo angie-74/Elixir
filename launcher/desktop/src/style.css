@@ -284,10 +284,6 @@ dialog::backdrop {background:#04040599; backdrop-filter:blur(6px); animation:fad
   border-radius:12px; background:#ffffff0d; border:1px solid var(--line);
 }
 .question-list button {justify-content:flex-start; text-align:left; white-space:pre-line}
-.question-list button:has(.profile-picture) {padding:8px 12px; gap:12px; min-height:50px}
-.question-list .profile-picture {width:32px; height:32px; outline:1px solid #ffffff12; transition:transform .24s var(--ease)}
-.question-list button:is(:hover,:focus-visible) .profile-picture {transform:scale(1.07)}
-.question-list .profile-picture img {animation:fade .18s var(--ease)}
 .question-list button:hover,.dialog-inner:has(.question-list)>button:hover {background:#ffffff1a}
 .question-list button:focus-visible {outline-offset:0}
 .dialog-inner:has(.question-list)>button {align-self:flex-end; border-radius:22px; min-width:98px}

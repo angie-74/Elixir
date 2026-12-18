@@ -161,7 +161,7 @@ export function GameDetails({game,state,close,play}:{
       {game.description && <p className="scroll">{game.description}</p>}
       <div className="hero-actions">
         <button className="play-button" disabled={state.busy} onClick={play}>
-          <Play size={18} weight="fill"/>{state.busy ? 'Working…' : state.config.installed?.version_name ? 'Play' : 'Install Roblox'}
+          <Play size={18} weight="fill"/>{state.busy ? 'Working…' : state.config.installed?.version_name ? 'Play' : 'Install & play'}
         </button>
         <button className="link-btn" onClick={() => openLink('https://www.roblox.com/games/'+game.place)}>
           Roblox <ArrowSquareOut size={17}/>

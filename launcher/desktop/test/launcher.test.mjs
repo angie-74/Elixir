@@ -42,15 +42,16 @@ test('covers, search, replay and history retain place IDs as strings',async t =>
   assert.equal((await calls(page,'history-remove'))[0].place,'200')
 })
 
-test('launches from an empty profile, routes prompts inline and filters news',async t => {
+test('launches from an empty profile without an extra dialog and filters news',async t => {
   const page = await launch(t,{state:{config:{}},stories:[
     {title:'First story',url:'https://devforum.roblox.com/t/1',source:'DevForum'},
     {title:'Second story',url:'https://status.roblox.com/',source:'Status'}
-  ],replies:{play: (req,state) => ({...state,prompt:{title:'Choose an account',serial:42,
-    actions:[{label:'Profile one'},{label:'Cancel',cancel:true}]}})}})
+  ]})
   await button(page,'Install & play').click()
-  await button(page,'Profile one').click()
-  assert.deepEqual(await calls(page,'prompt'),[{action:'prompt',serial:42,index:0}])
+  await page.waitForFunction(()=>window.requests.some(r=>r.action==='play'))
+  assert.deepEqual(await calls(page,'play'),[{action:'play'}])
+  assert.deepEqual(await calls(page,'prompt'),[])
+  assert.equal(await page.locator('dialog[open]').count(),0)
   await button(page,'All news').click()
   await button(page,'Status').click()
   assert.equal(await page.locator('.story').count(),1)
