@@ -363,25 +363,12 @@ main > section,
 }
 
 .ad {
-  display: flex;
-  justify-content: center;
   width: min(var(--page), 100% - 40px);
   margin: 64px auto 0;
 }
 
-.ad[hidden] {
+.ad:has(.adsbygoogle[data-ad-status="unfilled"]) {
   display: none;
-}
-
-.ad-slot {
-  width: 728px;
-  height: 90px;
-}
-
-@media (max-width: 760px) {
-  .ad {
-    display: none;
-  }
 }
 
 .features,
