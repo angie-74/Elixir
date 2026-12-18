@@ -59,6 +59,36 @@ TEST(Arm64Cpu, VirtualCounterAdvancesAcrossProcessorHints) {
   EXPECT_GE(frame.regs.x[1], frame.regs.x[0]);
 }
 
+TEST(Arm64Cpu, LeafServicePreservesStateAndFallsBackForOtherCalls) {
+  static constexpr std::uint32_t code[] = {0xd4000021, 0x91000400, 0xd4000041, 0xd65f03c0};
+  Frame frame(code);
+  frame.regs.x[0] = 12;
+  frame.regs.x[19] = 35;
+  frame.regs.v[17] = {77, 88};
+  frame.regs.tpidr = 18;
+  const Word sp = frame.regs.sp;
+  auto leaf = [](void* opaque, std::uint32_t id, Word pc, Word stack, Word& x0) noexcept {
+    if (id != 1 || pc != reinterpret_cast<Word>(code + 1) || stack != *static_cast<const Word*>(opaque)) return false;
+    x0 *= 2;
+    return true;
+  };
+  auto general = [](void*, std::uint32_t id, Registers& r, std::string&) {
+    if (id != 2 || r.x[0] != 25) return false;
+    r.x[0] += 5;
+    return true;
+  };
+  std::string error;
+  ASSERT_TRUE(Invoke(frame.regs, general, &frame.regs.sp, error, leaf)) << error;
+  EXPECT_EQ(frame.regs.x[0], 30u);
+  EXPECT_EQ(frame.regs.x[19], 35u);
+  EXPECT_EQ(frame.regs.v[17][1], 88u);
+  EXPECT_EQ(frame.regs.tpidr, 18u);
+  EXPECT_EQ(frame.regs.sp, sp);
+  frame.regs.pc = reinterpret_cast<Word>(code);
+  EXPECT_FALSE(Invoke(frame.regs, nullptr, nullptr, error));
+  EXPECT_NE(error.find("Unhandled ARM64 SVC 1"), error.npos);
+}
+
 TEST(Arm64Cpu, GprsFloatTlsAndNestedServiceReturn) {
   Frame frame(service_code);
   auto& r = frame.regs;
@@ -101,6 +131,46 @@ TEST(Arm64Cpu, ReportsErrorsAndSupportsRepeatedCalls) {
   frame.regs.sp -= 1;
   ASSERT_TRUE(Invoke(frame.regs, nullptr, nullptr, error)) << error;
   EXPECT_TRUE(error.empty());
+}
+
+TEST(Arm64Cpu, ExceptionClearsExclusiveReservation) {
+  static constexpr std::uint32_t instructions[] = {0xc85f7c01, 0xd4000021, 0xc8027c01, 0xd65f03c0};
+  Word data = 42;
+  Frame frame(instructions);
+  frame.regs.x[0] = reinterpret_cast<Word>(&data);
+  auto leaf = [](void*, std::uint32_t id, Word, Word, Word&) noexcept { return id == 1; };
+  std::string error;
+  ASSERT_TRUE(Invoke(frame.regs, nullptr, nullptr, error, leaf)) << error;
+  EXPECT_EQ(frame.regs.x[2], 1u);
+  EXPECT_EQ(data, 42u);
+}
+
+TEST(Arm64Cpu, DirectCodeAndHelperBlocksAgreeOnPcAndRegisterWidths) {
+  static constexpr std::uint32_t instructions[] = {
+      0xd28000a0, 0x52800001, 0x0b000021, 0xf1000400, 0x54ffffc1,
+      0x10000002, 0x910003e3, 0x2a0103e4, 0xd65f03c0};
+  Frame frame(instructions);
+  frame.regs.x[4] = ~Word{};
+  std::string error;
+  ASSERT_TRUE(Invoke(frame.regs, nullptr, nullptr, error)) << error;
+  EXPECT_EQ(frame.regs.x[0], 0u);
+  EXPECT_EQ(frame.regs.x[1], 15u);
+  EXPECT_EQ(frame.regs.x[2], reinterpret_cast<Word>(instructions + 5));
+  EXPECT_EQ(frame.regs.x[3], frame.regs.sp);
+  EXPECT_EQ(frame.regs.x[4], 15u);
+}
+
+TEST(Arm64Cpu, HotLoopTracksBranchFlagsAcrossDispatchBudgets) {
+  static constexpr std::uint32_t code[] = {0x91000421, 0xf1000400, 0x54ffffc1, 0xd65f03c0};
+  for (Word n : {1, 31, 32, 33, 64, 1025}) {
+    Frame frame(code);
+    frame.regs.x[0] = n;
+    std::string error;
+    ASSERT_TRUE(Invoke(frame.regs, nullptr, nullptr, error)) << error;
+    EXPECT_EQ(frame.regs.x[0], 0u);
+    EXPECT_EQ(frame.regs.x[1], n);
+    EXPECT_EQ(frame.regs.pstate & 0xf0000000u, 0x60000000u);
+  }
 }
 
 TEST(Arm64Cpu, InvalidatesModifiedCodeAndReleasesCallbacks) {

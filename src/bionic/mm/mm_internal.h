@@ -51,6 +51,8 @@ inline constexpr std::uintptr_t GranuleDown(std::uintptr_t v) { return v & ~(kGr
 inline constexpr std::uintptr_t GranuleUp(std::uintptr_t v) { return (v + kGranularity - 1) & ~(kGranularity - 1); }
 
 inline constexpr int kProtRWX = guest::kPROT_READ | guest::kPROT_WRITE | guest::kPROT_EXEC;
+inline constexpr DWORD kExecutablePages =
+    PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY;
 
 using VirtualAlloc2Fn = PVOID(WINAPI*)(HANDLE, PVOID, SIZE_T, ULONG, ULONG, MEM_EXTENDED_PARAMETER*, ULONG);
 using MapViewOfFile3Fn = PVOID(WINAPI*)(HANDLE, HANDLE, PVOID, ULONG64, SIZE_T, ULONG, ULONG,
@@ -161,6 +163,7 @@ class Work {
   Work(const Work&) = delete;
   Work& operator=(const Work&) = delete;
   ~Work();
+  void CodeChanged(std::uintptr_t lo, std::uintptr_t hi) noexcept;
 
   RegionMap regions;
   std::vector<Range> claims;
@@ -195,6 +198,7 @@ class Work {
   bool RebuildView(std::uintptr_t view, std::uintptr_t hole_lo, std::uintptr_t hole_hi);
   bool ReleaseArena(std::uintptr_t base, std::uintptr_t end);
   bool Fail(int guest_errno);
+  Range code_changes_[2]{};
   Space* space_;
   std::vector<std::pair<FileObject*, std::pair<HANDLE, std::uint64_t>>> sections_;
 };

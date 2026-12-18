@@ -2,6 +2,7 @@
 // Licensed under the Apache License, Version 2.0
 #include "bionic/net/net_internal.h"
 #include "bionic/wake_trace.h"
+#include "elixir_runtime/startup_trace.h"
 
 #include <algorithm>
 #include <cstring>
@@ -805,6 +806,7 @@ ELIXIR_BIONIC_FN(int, epoll_ctl)(int epfd, int op, int fd, const guest::EpollEve
 
 template <typename Fn>
 int TracedEpollWait(Fn&& wait) {
+  elixir::trace::Scope wait_scope("network.epoll_wait", 2000);
   const std::int64_t traced_from = wake_trace::Enabled() ? wake_trace::NowNs() : 0;
   const int result = Guarded(-1, wait);
   if (traced_from != 0) wake_trace::RecordWaitEnd(wake_trace::Event::kIoReady, nullptr, traced_from);

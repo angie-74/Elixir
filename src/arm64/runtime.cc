@@ -1,5 +1,7 @@
+#include "elixir_runtime/startup_trace.h"
 #include "arm64/internal.h"
 #include "arm64/opensl.h"
+#include "abi/sysv_abi.h"
 
 #include <windows.h>
 #include <algorithm>
@@ -8,6 +10,7 @@
 #include <sstream>
 
 namespace elixir::arm64 {
+extern "C" RegisterService arm_register_service(const char*, std::size_t);
 namespace {
 constexpr unsigned kService = 0xe11;
 constexpr Word kStackSize = 4u << 20;
@@ -24,6 +27,30 @@ std::string At(const Machine& m, Word address) {
   if (m.image && m.image->Contains(address)) text << m.image->soname() << "+0x" << std::hex << address - m.image->load_bias();
   else text << "unmapped guest location";
   return text.str();
+}
+
+constexpr Word kStackArgumentBytes = sizeof(CallFrame::overflow) - 2 * sizeof(Word);
+
+__declspec(noinline) void CopyStackWords(Word* output, Word sp, Word available) {
+  const auto* input = reinterpret_cast<const void*>(sp);
+  if (available >= kStackArgumentBytes) {
+    std::memcpy(output, input, kStackArgumentBytes);
+  } else {
+    auto* bytes = reinterpret_cast<unsigned char*>(output);
+    if (available) std::memcpy(bytes, input, available);
+    std::memset(bytes + available, 0, kStackArgumentBytes - available);
+  }
+}
+
+bool ReadStackArguments(CallFrame& frame, Word sp, Word available) {
+  __try {
+    static auto* volatile copy = &CopyStackWords;
+    copy(frame.overflow + 2, sp, available);
+    return true;
+  } __except (GetExceptionCode() == EXCEPTION_ACCESS_VIOLATION || GetExceptionCode() == EXCEPTION_IN_PAGE_ERROR
+                 ? EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH) {
+    return false;
+  }
 }
 
 struct Hook {
@@ -80,25 +107,33 @@ void* Machine::Host(const char* lib, const char* name) {
   return nullptr;
 }
 
-Word Machine::Import(const std::string& name, void* address, unsigned index) {
+Word Machine::Import(std::string_view name, void* address, unsigned index) {
   std::lock_guard lock(mutex);
-  const auto key = name + ":" + std::to_string(reinterpret_cast<Word>(address)) + ":" + std::to_string(index);
+  const GateKey key{name, address, index};
   if (auto it = gate_ids.find(key); it != gate_ids.end()) return reinterpret_cast<Word>(&stubs[it->second]);
   const unsigned next = stub_count.load(std::memory_order_relaxed);
   if (next >= kSlots) return 0;
   auto& gate = gates[next];
   gate.name = name;
+  gate.kind = ClassifyGate(name);
   gate.fn = address;
+  if (address && gate.kind == GateKind::kHost && api.symbol) {
+    auto handler = arm_register_service(gate.name.data(), gate.name.size());
+    if (handler && address == api.symbol(api.context, "libc.so", gate.name.c_str())) gate.registers = handler;
+  }
   gate.index = index;
   for (const auto& hook : callback_args) if (name == hook.name) gate.callback = hook.argument;
   for (const auto& hook : va_args) if (name == hook.name) gate.va_list = hook.argument;
-  gate_ids.emplace(key, next);
+  gate_ids.emplace(GateKey{gate.name, address, index}, next);
   stub_count.store(next + 1, std::memory_order_release);
   return reinterpret_cast<Word>(&stubs[next]);
 }
 
 bool Machine::Open(const std::filesystem::path& library, std::string& error) {
+  trace::Scope mapping("elf.map_and_parse");
   image = elf::Image::Open(library, &error);
+  mapping.End();
+  trace::Scope dependencies("elf.dependencies");
   if (!image) return false;
   if (image->tls().alignment > kStaticTls || image->tls().skew >= kStaticTls ||
       image->tls().size > kTlsBytes - kStaticTls * 2 - image->tls().skew) {
@@ -111,8 +146,14 @@ bool Machine::Open(const std::filesystem::path& library, std::string& error) {
       return false;
     }
   }
+  gate_ids.reserve(std::min<std::size_t>(kSlots, image->imports().size() + 256));
   const auto guard = Host("libc.so", "__stack_chk_guard");
   if (guard) std::memcpy(&canary, guard, sizeof(canary));
+  if (api.symbol) key_lookup = api.symbol(api.context, "libc.so", "pthread_getspecific");
+  if (key_lookup) {
+    const auto entry = Import("pthread_getspecific", key_lookup);
+    if (entry) key_return = entry + sizeof(std::uint32_t);
+  }
   elf::LinkOptions link;
   link.tp_offset = kStaticTls + image->tls().skew;
   link.tlsdesc_resolver = reinterpret_cast<Word>(tlsdesc);
@@ -128,10 +169,14 @@ bool Machine::Open(const std::filesystem::path& library, std::string& error) {
     regs.pc = entry;
     return Call(regs, error) ? regs.x[0] : Word{};
   };
+  dependencies.End();
+  trace::Scope relocation("elf.relocation");
   if (!image->Relocate(link, &error)) return false;
+  relocation.End();
   Report("ARM64 linked " + std::to_string(image->imports().size()) + " imports from " +
          std::to_string(image->needed().size()) + " dependencies");
   std::size_t count = 0;
+  trace::Scope constructors("elf.constructors");
   for (const auto address : image->constructors()) {
     if (!address || address == UINT64_MAX) continue;
     Registers regs;
@@ -177,10 +222,18 @@ bool Machine::Call(Registers& regs, std::string& error, const Word* extra, unsig
   if (count) std::memcpy(reinterpret_cast<void*>(regs.sp), extra, count * sizeof(Word));
   ++s.depth;
   s.cursor = regs.sp;
-  const bool ok = cpu::Invoke(regs, Service, this, error);
+  const bool ok = cpu::Invoke(regs, Service, this, error, key_return ? TryThreadKey : nullptr);
   s.cursor = saved;
   --s.depth;
   return ok;
+}
+
+bool Machine::TryThreadKey(void* context, std::uint32_t id, Word pc, Word sp, Word& key) noexcept {
+  auto& self = *static_cast<Machine*>(context);
+  if (id != kService || pc != self.key_return || (sp & 15) || sp < 65536 ||
+      self.stopping.load(std::memory_order_relaxed)) return false;
+  key = reinterpret_cast<Word>(abi::CallGuest<void*(std::int32_t)>(self.key_lookup, static_cast<std::int32_t>(key)));
+  return true;
 }
 
 bool Machine::Service(void* context, std::uint32_t id, Registers& regs, std::string& error) {
@@ -195,6 +248,10 @@ bool Machine::Service(void* context, std::uint32_t id, Registers& regs, std::str
     return false;
   }
   const auto& gate = self.gates[idx];
+  if (gate.registers && regs.sp >= 65536 && !(regs.sp & 15)) {
+    gate.registers(gate.fn, regs.x.data());
+    return true;
+  }
   Word available = 0;
   if (regs.sp >= stack.base && regs.sp <= stack.end) {
     available = stack.end - regs.sp;
@@ -214,13 +271,15 @@ bool Machine::Service(void* context, std::uint32_t id, Registers& regs, std::str
     error = "misaligned ARM64 stack calling " + gate.name;
     return false;
   }
-  CallFrame frame{};
+  CallFrame frame;
   std::memcpy(frame.gp, regs.x.data(), sizeof(frame.gp));
   std::memcpy(frame.fp, regs.v.data(), sizeof(frame.fp));
   frame.overflow[0] = regs.x[6];
   frame.overflow[1] = regs.x[7];
-  const auto n = std::min<Word>(available, sizeof(frame.overflow) - 16);
-  std::memcpy(frame.overflow + 2, reinterpret_cast<const void*>(regs.sp), n);
+  if (!ReadStackArguments(frame, regs.sp, available)) {
+    error = "unreadable ARM64 stack calling " + gate.name;
+    return false;
+  }
   if (!self.Dispatch(gate, regs, frame, error)) {
     error += " in " + gate.name + " from " + At(self, regs.x[30]);
     return false;
@@ -232,12 +291,22 @@ bool Machine::Service(void* context, std::uint32_t id, Registers& regs, std::str
 }
 
 void* Machine::Callback(Word address, bool jni, unsigned arity) {
-  if (!address || !image->Executable(address)) return nullptr;
+  if (!address || (address & 3) || arity > 40 || !image || !image->Executable(address)) return nullptr;
   std::lock_guard lock(mutex);
-  auto result = callbacks.emplace(address, CallbackInfo{this, jni, arity});
-  auto* proc = HostEntry(address, Reverse, &result.first->second);
-  if (proc) guest_callbacks[reinterpret_cast<Word>(proc)] = address;
-  return proc;
+  const auto entries = callbacks.equal_range(address);
+  for (auto it = entries.first; it != entries.second; ++it) {
+    const auto& entry = it->second;
+    if (entry.jni == jni && entry.arity == arity) return entry.proc;
+  }
+  const auto it = callbacks.emplace(address, CallbackInfo{this, jni, arity, jni && Export("JNI_OnLoad") == address});
+  auto& entry = it->second;
+  entry.proc = HostEntry(address, Reverse, &entry);
+  if (!entry.proc) {
+    callbacks.erase(it);
+    return nullptr;
+  }
+  guest_callbacks.emplace(reinterpret_cast<Word>(entry.proc), address);
+  return entry.proc;
 }
 
 void Machine::Reverse(void* opaque, Word address, CallFrame& frame, const Word* overflow) {
@@ -251,7 +320,7 @@ void Machine::Reverse(void* opaque, Word address, CallFrame& frame, const Word* 
   regs.pc = address;
   std::memcpy(regs.x.data(), frame.gp, sizeof(frame.gp));
   std::memcpy(regs.v.data(), frame.fp, sizeof(frame.fp));
-  if (entry.jni && frame.gp[0]) regs.x[0] = self.Env(reinterpret_cast<void*>(frame.gp[0]), self.Export("JNI_OnLoad") == address);
+  if (entry.jni && frame.gp[0]) regs.x[0] = self.Env(reinterpret_cast<void*>(frame.gp[0]), entry.java_vm);
   if (entry.arity > 6) regs.x[6] = overflow[0];
   if (entry.arity > 7) regs.x[7] = overflow[1];
   std::string error;

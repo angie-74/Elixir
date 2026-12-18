@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "graphics/vulkan/generated/vk_sysv_thunks.h"
+#include "elixir_runtime/startup_trace.h"
 #include "graphics/vulkan/pipeline_cache.h"
 
 namespace elixir::vulkan {
@@ -293,7 +294,9 @@ struct EtcGpuDecoder::State {
     module.codeSize = size;
     module.pCode = code;
     VkShaderModule shader{};
+    elixir::trace::Scope shader_trace("vulkan.create_texture_shader");
     if (api.CreateShaderModule(device, &module, nullptr, &shader) != VK_SUCCESS) return {};
+    shader_trace.End();
     VkComputePipelineCreateInfo info{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
     info.layout = pipeline_layout;
     info.stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
@@ -335,7 +338,10 @@ struct EtcGpuDecoder::State {
   void Drain() {
     if (builder.joinable()) builder.join();
     for (auto& s : slots) {
-      if (s.pending) api.WaitForFences(device, 1, &s.fence, VK_TRUE, UINT64_MAX);
+      if (s.pending) {
+        elixir::trace::Scope trace("vulkan.wait_texture_fence");
+        api.WaitForFences(device, 1, &s.fence, VK_TRUE, UINT64_MAX);
+      }
       s.pending = false;
     }
   }
@@ -479,6 +485,7 @@ struct EtcGpuDecoder::State {
     VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};
     submit.commandBufferCount = 1;
     submit.pCommandBuffers = &s.command;
+    elixir::trace::Scope trace("vulkan.texture_submit");
     if (api.QueueSubmit(queue, 1, &submit, s.fence) != VK_SUCCESS) return false;
     s.pending = true;
     return true;

@@ -2,6 +2,7 @@
 // Licensed under the Apache License, Version 2.0
 #include "bionic/net/net_internal.h"
 #include "bionic/wake_trace.h"
+#include "elixir_runtime/startup_trace.h"
 
 #include <cstring>
 
@@ -497,6 +498,7 @@ bool FdIsSet(const GuestFdSet* set, int fd) {
 }
 
 int SelectCore(int nfds, GuestFdSet* readfds, GuestFdSet* writefds, GuestFdSet* exceptfds, Deadline deadline) {
+  elixir::trace::Scope wait_scope("network.select", 2000);
   Note(Tally::kSelect);
   if (nfds < 0 || nfds > kFD_SETSIZE) return Fail(guest::kEINVAL);
   thread_local std::vector<guest::Pollfd> pollfds;
@@ -541,6 +543,7 @@ int SelectCore(int nfds, GuestFdSet* readfds, GuestFdSet* writefds, GuestFdSet* 
 }
 
 int PollImpl(guest::Pollfd* fds, std::uint32_t count, Deadline deadline) {
+  elixir::trace::Scope wait_scope("network.poll", 2000);
   return PollFds(fds, count, deadline);
 }
 

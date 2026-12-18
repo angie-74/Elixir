@@ -2,7 +2,7 @@ option(ELIXIR_ARM64 "Translate arm64-v8a Android libraries inside Elixir" ON)
 
 if(ELIXIR_ARM64)
   file(TO_CMAKE_PATH "${ELIXIR_ARM64_TEST_DIR}" ELIXIR_ARM64_TEST_DIR)
-  include(cmake/ElixirDynarmic.cmake)
+  include(cmake/ElixirTranslator.cmake)
   add_library(elixir_arm64 STATIC
     src/arm64/android_calls.cc
     src/arm64/opensl.cc

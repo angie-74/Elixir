@@ -33,6 +33,7 @@
 #include <cstdint>
 
 #include "bionic/threads/thread_internal.h"
+#include "elixir_runtime/startup_trace.h"
 
 namespace elixir::bionic::threads::internal {
 namespace {
@@ -125,6 +126,7 @@ int SemTimedWait(guest::Sem* sem, const guest::Timespec* deadline, bool realtime
   const std::uint32_t shared = SemGetShared(count);
   for (;;) {
     if (SemDec(count) > 0) return 0;
+    elixir::trace::Scope wait_scope("thread.semaphore_wait", 2000);
     const int result = FutexWaitAbsolute(count, shared | kSemcountMinusOne, realtime, deadline);
     if (result == guest::kETIMEDOUT) return FailWith(guest::kETIMEDOUT, -1);
   }
@@ -155,6 +157,7 @@ ELIXIR_BIONIC_FN(int, pthread_once)(guest::PthreadOnce* once_control,
       internal::FutexWakeWord(control, true);
       return 0;
     }
+    elixir::trace::Scope wait_scope("thread.once_wait", 2000);
     internal::FutexWaitWord(control, static_cast<std::uint32_t>(old_value));
     old_value = __atomic_load_n(control, __ATOMIC_ACQUIRE);
   }
@@ -196,6 +199,7 @@ ELIXIR_BIONIC_FN(int, pthread_barrier_init)(guest::PthreadBarrier* barrier_inter
 }
 
 ELIXIR_BIONIC_FN(int, pthread_barrier_wait)(guest::PthreadBarrier* barrier_interface) noexcept {
+  elixir::trace::Scope wait_scope("thread.barrier_wait", 2000);
   internal::BarrierInternal* barrier = internal::Internal(barrier_interface);
   while (__atomic_load_n(&barrier->state, __ATOMIC_ACQUIRE) == internal::kBarrierRelease) {
     internal::FutexWaitWord(&barrier->state, internal::kBarrierRelease);
@@ -287,6 +291,7 @@ ELIXIR_BIONIC_FN(int, sem_wait)(guest::Sem* sem) noexcept {
   const std::uint32_t shared = internal::SemGetShared(count);
   for (;;) {
     if (internal::SemDec(count) > 0) return 0;
+    elixir::trace::Scope wait_scope("thread.semaphore_wait", 2000);
     internal::FutexWaitWord(count, shared | internal::kSemcountMinusOne);
   }
 }

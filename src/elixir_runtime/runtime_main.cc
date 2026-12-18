@@ -2,6 +2,10 @@
 // Licensed under the Apache License, Version 2.0
 #include "elixir_runtime/guest_symbol.h"
 #include "bionic/core/properties.h"
+#if defined(ELIXIR_HAS_ARM64)
+#include "arm64/cpu/machine.h"
+#include "bionic/runtime.h"
+#endif
 #include "elixir_runtime/runtime_main.h"
 
 #include <windows.h>
@@ -104,6 +108,7 @@
 #include "elixir_runtime/app_restart.h"
 #include "elixir_runtime/kept_cookies.h"
 #include "elixir_runtime/roblox_startup.h"
+#include "elixir_runtime/startup_trace.h"
 #include "elixir_runtime/sign_in_identity.h"
 #include "jnivm/jnivm.h"
 
@@ -444,6 +449,7 @@ int BuildRuntimeFlagsDocument(const RuntimeSettings& settings, std::string* json
 }
 
 int RunElixirRuntime(const std::vector<std::string>& arguments) {
+  const auto runtime_start = std::chrono::steady_clock::now();
   const CommandLineResult parsed = ParseRuntimeCommandLine(arguments);
   if (!parsed.ok()) {
     PrintUsageError(parsed.error);
@@ -495,6 +501,11 @@ int RunElixirRuntime(const std::vector<std::string>& arguments) {
   }
 
   const bool run_mode = options.mode == RuntimeMode::kRun;
+  if (run_mode) trace::Start(paths.data_root(), runtime_start);
+  struct TraceEnd {
+    ~TraceEnd() { trace::Finish("runtime.exit"); }
+  } trace_end;
+  trace::Scope setup_trace("runtime.setup");
 #if defined(ELIXIR_RUNTIME_HAS_VULKAN)
   const bool recovering = run_mode && options.session_log &&
                           RecoverGraphicsMemory(paths.logs_root(), config.launcher.texture_decoder);
@@ -544,7 +555,7 @@ int RunElixirRuntime(const std::vector<std::string>& arguments) {
       }
     }
   }
-  vulkan::ConfigurePipelineCache(config.launcher.shader_cache ? graphics_cache / L"pipelines" : std::filesystem::path{});
+  vulkan::ConfigurePipelineCache(config.launcher.shader_cache ? paths.cache_root() / L"graphics" / L"vulkan-v1" : std::filesystem::path{});
   const auto decoder = recovering ? std::string("compressed") : config.launcher.texture_decoder;
   if (recovering) Log("graphics: trying memory saver for this session after a graphics allocation failure");
   vulkan::SetEtcGpuMode(decoder == "compressed" ? vulkan::EtcGpuMode::kCompressed :
@@ -677,6 +688,7 @@ int RunElixirRuntime(const std::vector<std::string>& arguments) {
   std::future<ClientSettings> client_settings = client_settings_promise->get_future();
   if (run_mode) {
     fetch.thread = std::thread([client_settings_promise, options, paths] {
+      trace::Scope settings_trace("network.client_settings");
       const CommandLineEnvironment environment(options);
       client_settings_promise->set_value(ResolveClientSettings(environment, paths));
     });
@@ -705,7 +717,12 @@ int RunElixirRuntime(const std::vector<std::string>& arguments) {
                                                    std::to_string(error) + ")"));
     }
   }
+  setup_trace.End();
+  trace::Scope guest_trace("android.environment");
   const GuestEnvironmentStatus& environment = EnsureGuestEnvironment(guest);
+  guest_trace.End();
+  trace::ProcessSample();
+  trace::Scope flags_trace("runtime.flags_and_services");
   if (!environment.ok) return shutdown(Fail(environment.exit_code, environment.error));
   Log("guest libc: " + std::to_string(environment.export_count) + " host exports in " +
       std::to_string(environment.synthetic_libraries) + " synthetic libraries" +
@@ -851,6 +868,8 @@ int RunElixirRuntime(const std::vector<std::string>& arguments) {
     Log("proc tracing on (ELIXIR_PROC_TRACE=1): every /proc open and read is logged");
   }
   platform::EnsureGuestThread();
+  flags_trace.End();
+  trace::Scope library_trace("elf.load");
   const ULONGLONG load_start = GetTickCount64();
   void* handle = nullptr;
 #if defined(ELIXIR_HAS_ARM64)
@@ -860,7 +879,8 @@ int RunElixirRuntime(const std::vector<std::string>& arguments) {
                                       {"ro.product.cpu.abilist64", location.abi}, {"ro.system.product.cpu.abilist", location.abi},
                                       {"ro.system.product.cpu.abilist64", location.abi}, {"ro.vendor.product.cpu.abilist", location.abi},
                                       {"ro.vendor.product.cpu.abilist64", location.abi}, {"ro.arch", "aarch64"}});
-    Log("Loading the arm64-v8a guest through Dynarmic.");
+    bionic::SetGuestCodeInvalidator(arm64::cpu::Invalidate);
+    Log("Loading the arm64-v8a guest through the Elixir Rust translator.");
     auto imports = Arm64Imports();
     imports.failed = [] { g_translation_failure.store(true); g_stop_requested.store(true); };
     handle = arm64::Load(location.roblox_library, imports, message);
@@ -876,6 +896,9 @@ int RunElixirRuntime(const std::vector<std::string>& arguments) {
                                                (error != nullptr ? error : "dlopen failed") +
                                                "\nRun elixir-runtime --check-imports to list what is missing."));
   }
+  library_trace.End();
+  trace::ProcessSample();
+  trace::Scope jni_setup_trace("jni.setup");
   std::vector<LoadedModule> modules;
   linker::dl_iterate_phdr(
       reinterpret_cast<int(ELIXIR_GUEST_CC*)(struct dl_phdr_info*, std::size_t, void*)>(&CollectModule), &modules);
@@ -1033,9 +1056,13 @@ int RunElixirRuntime(const std::vector<std::string>& arguments) {
 #endif
   java_vm->GetJNIEnv();
   EmitEvent(1, "jni", "JNI_OnLoad");
+  jni_setup_trace.End();
+  trace::Scope onload_trace("jni.on_load");
   const ULONGLONG jni_start = GetTickCount64();
   const jint jni_version = on_load(java_vm->GetJavaVM(), nullptr);
   const ULONGLONG jni_ms = GetTickCount64() - jni_start;
+  onload_trace.End();
+  trace::ProcessSample();
   java_vm->RestoreFunctions();
   if (jni_version != JNI_VERSION_1_2 && jni_version != JNI_VERSION_1_4 && jni_version != JNI_VERSION_1_6) {
     char text[64];
@@ -1078,8 +1105,10 @@ int RunElixirRuntime(const std::vector<std::string>& arguments) {
   startup.asset_path = asset_path;
   {
     const ULONGLONG wait_start = GetTickCount64();
+    trace::Scope settings_wait("network.client_settings_wait");
     const ClientSettings fetched = client_settings.get();
     fetch.thread.join();
+    settings_wait.End();
     const ULONGLONG waited = GetTickCount64() - wait_start;
     startup.client_settings_json = fetched.json;
     Log("client settings: " + std::to_string(fetched.json.size()) + " bytes from " + fetched.source +
@@ -1126,7 +1155,9 @@ int RunElixirRuntime(const std::vector<std::string>& arguments) {
     window_options.state_path = paths.state_root() / L"window_state.json";
     window_options.offscreen = mr::ProcessEnvironment().GetOr("ELIXIR_WINDOW_OFFSCREEN", "") == "1";
     std::string window_error;
+    trace::Scope window_trace("window.create");
     if (!game.Open(window_options, &window_error)) return shutdown(Fail(kExitGuestRuntime, window_error));
+    window_trace.End();
 #if defined(ELIXIR_RUNTIME_HAS_AUDIO_JNI)
     game.SetMicrophonePicker(std::move(microphone_picker));
 #endif
@@ -1204,8 +1235,11 @@ int RunElixirRuntime(const std::vector<std::string>& arguments) {
 #endif
   EmitEvent(1, "roblox-startup", "Roblox's start-up natives");
   constexpr unsigned kStartupTimeoutMs = 120000;
+  trace::Scope native_trace("jni.startup_natives");
   const RobloxStartupResult started =
       RunRobloxStartup(handle, java_vm, startup, g_stop_requested, kStartupTimeoutMs, pump);
+  native_trace.End();
+  trace::ProcessSample();
   if (g_translation_failure.load()) return shutdown(Fail(kExitGuestRuntime, "ARM64 translation stopped during game initialization. See the session log."));
   if (!started.missing.empty()) {
     std::string names;

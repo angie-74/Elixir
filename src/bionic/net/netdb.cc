@@ -42,6 +42,7 @@
 #include <cstring>
 
 #include "bionic/memory.h"
+#include "elixir_runtime/startup_trace.h"
 
 namespace elixir::bionic::net::internal {
 namespace {
@@ -165,7 +166,9 @@ int ResolveName(const char* host, int family, bool addrconfig, bool want_canonic
   hints.ai_family = family == guest::kAF_INET ? AF_INET : family == guest::kAF_INET6 ? AF_INET6 : AF_UNSPEC;
   hints.ai_flags = (addrconfig ? AI_ADDRCONFIG : 0) | (want_canonical ? AI_CANONNAME : 0);
   PADDRINFOW result = nullptr;
+  elixir::trace::Scope trace_scope("network.dns");
   const int rc = GetAddrInfoW(wide.c_str(), nullptr, &hints, &result);
+  trace_scope.End();
   if (rc != 0) return EaiFromWinsock(rc);
   for (PADDRINFOW it = result; it != nullptr; it = it->ai_next) {
     ResolvedAddress address{};

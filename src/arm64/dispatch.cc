@@ -133,17 +133,36 @@ bool Machine::Syscall(Registers& regs, std::string& error) {
   return elixir::arm64::Syscall(regs, api.symbol, api.context, error);
 }
 
+GateKind Machine::ClassifyGate(std::string_view name) noexcept {
+  if (name == "JNIEnv" || name == "JavaVM") return GateKind::kJni;
+#if defined(ELIXIR_ARM_VULKAN)
+  if (name.substr(0, 8) == "vkCreate") return GateKind::kGraphics;
+#endif
+  if (name.substr(0, 2) == "sl" || name.substr(0, 7) == "OpenSL.") return GateKind::kAudio;
+  if (name == "dlopen" || name == "dladdr" || name == "dlsym" || name == "dlclose" || name == "dlerror" ||
+      name == "dl_iterate_phdr" || name == "dlvsym" || name == "android_dlopen_ext") return GateKind::kLoader;
+  if (name == "setjmp" || name == "_setjmp" || name == "sigsetjmp") return GateKind::kSave;
+  if (name == "longjmp" || name == "_longjmp" || name == "siglongjmp") return GateKind::kRestore;
+  if (name == "__tls_get_addr") return GateKind::kTls;
+  if (name == "__register_atfork" || name == "pthread_atfork") return GateKind::kAtFork;
+  if (name == "signal" || name == "bsd_signal" || name == "sigaction" || name == "sigaction64") return GateKind::kSignal;
+  if (name == "eglGetProcAddress" || name == "vkGetDeviceProcAddr" || name == "vkGetInstanceProcAddr")
+    return GateKind::kProcedure;
+  if (name == "syscall") return GateKind::kSyscall;
+  if (name == "sscanf" || name == "fscanf") return GateKind::kScan;
+  return GateKind::kHost;
+}
+
 bool Machine::Dispatch(const Gate& gate, Registers& regs, CallFrame& frame, std::string& error) {
   auto& a = frame.gp;
   const auto& name = gate.name;
 #if defined(ELIXIR_ARM_VULKAN)
-  if (name.rfind("vkCreate", 0) == 0 && GraphicsCall(*this, gate, frame, error)) return error.empty();
+  if (gate.kind == GateKind::kGraphics && GraphicsCall(*this, gate, frame, error)) return error.empty();
 #endif
-  if ((name.rfind("sl", 0) == 0 || name.rfind("OpenSL.", 0) == 0) && OpenSl(*this, gate, frame, error)) return error.empty();
-  if (name == "JNIEnv" || name == "JavaVM") return Jni(gate, frame, error);
-  if (name == "dlopen" || name == "dladdr" || name == "dlsym" || name == "dlclose" || name == "dlerror" ||
-      name == "dl_iterate_phdr" || name == "dlvsym" || name == "android_dlopen_ext") return Loader(gate, frame, error);
-  if (name == "setjmp" || name == "_setjmp" || name == "sigsetjmp") {
+  if (gate.kind == GateKind::kAudio && OpenSl(*this, gate, frame, error)) return error.empty();
+  if (gate.kind == GateKind::kJni) return Jni(gate, frame, error);
+  if (gate.kind == GateKind::kLoader) return Loader(gate, frame, error);
+  if (gate.kind == GateKind::kSave) {
     auto& jump = *reinterpret_cast<Jump*>(a[0]);
     std::copy_n(regs.x.begin() + 19, 12, jump.gp);
     jump.stack = regs.sp;
@@ -151,7 +170,7 @@ bool Machine::Dispatch(const Gate& gate, Registers& regs, CallFrame& frame, std:
     a[0] = 0;
     return true;
   }
-  if (name == "longjmp" || name == "_longjmp" || name == "siglongjmp") {
+  if (gate.kind == GateKind::kRestore) {
     const auto& jump = *reinterpret_cast<const Jump*>(a[0]);
     if (jump.stack < stack.base || jump.stack >= stack.end || !image->Executable(jump.gp[11])) {
       error = "invalid ARM64 jump target";
@@ -163,7 +182,7 @@ bool Machine::Dispatch(const Gate& gate, Registers& regs, CallFrame& frame, std:
     a[0] = a[1] ? a[1] : 1;
     return true;
   }
-  if (name == "__tls_get_addr") {
+  if (gate.kind == GateKind::kTls) {
     auto* pair = reinterpret_cast<Word*>(a[0]);
     if (!pair || pair[0] != 1 || pair[1] >= image->tls().size) {
       error = "unknown TLS module or offset";
@@ -183,7 +202,7 @@ bool Machine::Dispatch(const Gate& gate, Registers& regs, CallFrame& frame, std:
       value = reinterpret_cast<Word>(callback);
     }
   }
-  if (name == "__register_atfork" || name == "pthread_atfork") {
+  if (gate.kind == GateKind::kAtFork) {
     for (int i = 0; i < 3; ++i) {
       if (!a[i]) continue;
       auto* proc = Callback(a[i]);
@@ -194,7 +213,7 @@ bool Machine::Dispatch(const Gate& gate, Registers& regs, CallFrame& frame, std:
       a[i] = reinterpret_cast<Word>(proc);
     }
   }
-  if (name == "signal" || name == "bsd_signal" || name == "sigaction" || name == "sigaction64") {
+  if (gate.kind == GateKind::kSignal) {
     struct Action {
       int flags;
       int padding;
@@ -236,20 +255,22 @@ bool Machine::Dispatch(const Gate& gate, Registers& regs, CallFrame& frame, std:
     }
     return true;
   }
-  VaBridge va;
-  if (gate.va_list && !va.Convert(a[gate.va_list - 1])) {
-    error = "invalid Android argument list";
-    return false;
-  }
   if (a[0] && a[0] == reinterpret_cast<Word>(&stack.guest_env)) a[0] = reinterpret_cast<Word>(stack.env);
-  const bool procedure = name == "eglGetProcAddress" || name == "vkGetDeviceProcAddr" || name == "vkGetInstanceProcAddr";
-  const auto* proc_name = procedure ? reinterpret_cast<const char*>(a[name == "eglGetProcAddress" ? 0 : 1]) : nullptr;
-  if (name == "syscall") {
+  if (gate.va_list) {
+    VaBridge va;
+    if (!va.Convert(a[gate.va_list - 1])) {
+      error = "invalid Android argument list";
+      return false;
+    }
+    CallHost(gate.fn, frame);
+    return true;
+  }
+  if (gate.kind == GateKind::kSyscall) {
     if (!elixir::arm64::Syscall(regs, api.symbol, api.context, error, true)) return false;
     a[0] = regs.x[0];
     return true;
   }
-  if (name == "sscanf" || name == "fscanf") {
+  if (gate.kind == GateKind::kScan) {
     auto* vf = Host("libc.so", name == "sscanf" ? "vsscanf" : "vfscanf");
     if (!vf) {
       error = "formatted input service unavailable";
@@ -260,9 +281,14 @@ bool Machine::Dispatch(const Gate& gate, Registers& regs, CallFrame& frame, std:
     a[0] = reinterpret_cast<Scan>(vf)(reinterpret_cast<const void*>(a[0]), reinterpret_cast<const char*>(a[1]), &args);
     return true;
   }
+  if (gate.kind == GateKind::kProcedure) {
+    const auto* proc_name = reinterpret_cast<const char*>(a[name == "eglGetProcAddress" ? 0 : 1]);
+    CallHost(gate.fn, frame);
+    if (a[0]) a[0] = proc_name ? Import(proc_name, reinterpret_cast<void*>(a[0])) : 0;
+    return true;
+  }
   if (AndroidCall(name, gate.fn, frame, regs, error)) return error.empty();
   CallHost(gate.fn, frame);
-  if (procedure && a[0]) a[0] = proc_name ? Import(proc_name, reinterpret_cast<void*>(a[0])) : 0;
   return true;
 }
 }

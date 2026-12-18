@@ -5,7 +5,7 @@ Elixir runs on x64 Windows. Choose the Roblox package under **Settings → Insta
 | Choice | Android ABI | How it runs |
 |---|---|---|
 | **x86_64** (default) | x86_64 | Runs directly on an x64 CPU. Recommended for everyday use. |
-| **ARM** (experimental) | arm64-v8a | Elixir translates 64-bit ARM code to x64 inside the game client using Dynarmic. Expect longer startup and extra memory use. |
+| **ARM** (experimental) | arm64-v8a | Elixir translates 64-bit ARM code to x64 inside the game client using a Rust translator. Expect longer startup and extra memory use. |
 
 ## Switching
 
@@ -33,12 +33,28 @@ The Android layer creates app-specific files, cache, code cache, no-backup, expa
 
 ## Translation
 
-The existing Android runtime already supplies Android libraries, a JNI implementation, input, audio and graphics. [Dynarmic](https://github.com/lioncash/dynarmic/tree/a41c380246d3d9f9874f0f792d234dc0cc17c180) recompiles the ARM64 instructions inside that process. [QEMU user mode](https://www.qemu.org/docs/master/user/index.html) targets a different host environment and would require further operating-system integration. See [Android ABIs](https://developer.android.com/ndk/guides/abis) and the [Arm procedure call standard](https://github.com/ARM-software/abi-aa/blob/main/aapcs64/aapcs64.rst).
+Elixir's Rust translator decodes ARM64 blocks and emits x64 code inside the Windows game client. Integer and branch instructions can run directly in generated code. More complex operations call Rust handlers. Windows fault handling, the Android runtime, JNI and the graphics bridge still use C++. The x86_64 package runs directly.
 
-The ELF loader maps ARM64 shared objects as data and handles Android packed relocations, static TLS, imports and initialization. Native entry points and callbacks translate integer and vector arguments between AAPCS64 and Elixir's SysV interfaces. This includes nested calls, graphics function lookup, JNI objects and OpenSL callbacks. The translator schedules guest threads across a bounded pool of JIT contexts. Some instructions, system calls, dynamic dependencies, signal contexts and uncommon ABI combinations are unsupported. Use x86_64 if a particular Roblox version or experience has trouble with ARM.
+Threads share a bounded translation cache. Each thread keeps its own registers and a small table of recent blocks. Elixir retires translations when Android replaces or discards executable mappings. Bounded loop optimizations check for cancellation and cache invalidation. Guest reads, writes and atomic operations use the Windows fault handlers. Only selected, fixed-signature libc functions use the faster register calling path.
+
+ARM is experimental. Some instruction extensions and Android interfaces are unsupported. If a build fails during translation, keep the error code and the guest location from the session log. Switch to **x86_64** if you need the direct execution path.
 
 ## Building and testing
 
-ARM64 translation is included by default. Pass `-DELIXIR_ARM64=OFF` at CMake configure time to build only the x86_64 path. For a local build cache, set `ELIXIR_DYNARMIC_SOURCE_DIR` and `ELIXIR_BOOST_INCLUDE_DIR` to the pinned source and headers described in `cmake/ElixirDynarmic.cmake`. The game client links the translator statically. No separate emulator installation is needed.
+The Windows build needs Rust for the x86_64-pc-windows-msvc target. CMake compiles the translator as a static library with optimization level 3, fat link-time optimization and one code generation unit. The Rust translator uses the standard library and Windows APIs. To build only the direct Android path, configure with `-DELIXIR_ARM64=OFF`.
 
-Run `tests/windows/arm64/elf_fixture_build.ps1 -Output <fixture-folder> -Ndk <NDK-folder>` to generate the NDK test libraries. Configure with `ELIXIR_GRAPHICS_CHECKS=ON` and `ELIXIR_ARM64_TEST_DIR=<fixture-folder>`, then build the ARM64 CPU, ELF, runtime, OpenSL and Android file check targets. Run them as separate processes. The fixtures exercise real ARM instructions, relocations, callbacks, JNI, threading, file operations and audio. They contain no proprietary app code.
+Run `tests/windows/arm64/elf_fixture_build.ps1 -Output <fixture-folder> -Ndk <NDK-folder>` to generate the test libraries. Configure with `ELIXIR_GRAPHICS_CHECKS=ON` and `ELIXIR_ARM64_TEST_DIR=<fixture-folder>`. Build the ARM64 CPU, ELF, runtime, OpenSL and Android file check targets. Run each executable separately, including `elixir_translator_tests.exe`. The fixtures use real ARM instructions and contain no proprietary app code.
+
+## Measuring startup
+
+Run `tools/measure_startup.ps1` in PowerShell. Pass the game client, installed version directory, guest libraries, a fixed Android client-settings file and the matching version code. This example uses paths stored in PowerShell variables.
+
+```powershell
+./tools/measure_startup.ps1 -Client $client -AppDirectory $app -GuestRuntime $libraries -ClientSettings $settings -VersionCode $version -Abi arm64-v8a -Pairs 3
+```
+
+Each pair launches a fresh profile and then reopens it in another process. The OS file cache and display driver caches can stay warm across runs. The timer starts just before process creation. The harness checks the first-frame log every 80 ms. It reports the median and nearest-rank P95. Small samples make P95 sensitive to a single slow launch. Local logs and test data remain in the printed temporary directory. Keep those files private.
+
+Use `-Trace` for separate diagnostic runs, or set `ELIXIR_STARTUP_TRACE=1` when starting the client. The game data directory receives `startup-<pid>.csv`. Timestamps and durations are in microseconds relative to runtime entry. Look for `vulkan.first_present` for the first successful presentation and `frame.reported` for the main loop's observation. Scopes on different threads can overlap, and nested scopes include child time. The cycle column is a delta for timed scopes without a minimum threshold. A zero in that column can mean no measurement. Process counters are cumulative. JIT counters are per-thread batches and can omit a partial final batch. Tracing adds overhead and disables chaining of newly compiled short loops while recording. Discard truncated traces marked `trace.overflow`. Thread stall sampling is separately available through `ELIXIR_STALL_PROFILER=1`.
+
+The Vulkan cache directory uses a format version and checks vendor, device, driver, UUID and file integrity before use. Compatible empty guest caches can reuse previously compiled pipelines. Guest-supplied data and caches with special creation flags stay under the application's control. The shader caching setting controls disk persistence.

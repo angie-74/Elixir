@@ -3,6 +3,7 @@
 //
 // The main loop is Mocktail's (src/legacy/legacy_runtime.cc, Apache-2.0).
 // Modified by Elixir.
+#include "elixir_runtime/startup_trace.h"
 #include "elixir_runtime/guest_symbol.h"
 #include "elixir_runtime/game_session.h"
 
@@ -22,6 +23,7 @@
 #include <cstdio>
 #include <map>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
 #include <utility>
@@ -463,6 +465,7 @@ void GameSession::NoteFirstFrame() {
                              " presents so far)";
   Log(detail);
   EmitEvent(1, "first-frame", detail);
+  elixir::trace::Finish("frame.reported");
 }
 
 GameSessionEnd GameSession::Run(const std::atomic<bool>& stop, std::uint64_t time_limit_ms,
@@ -470,8 +473,13 @@ GameSessionEnd GameSession::Run(const std::atomic<bool>& stop, std::uint64_t tim
   const ULONGLONG start = GetTickCount64();
   const std::int64_t start_us = NowMicroseconds();
   static_cast<void>(PacingReport(start_us));
-  StallProfiler profiler(&g_pacing.last_us, &g_pacing.average_us, &g_present_thread, &NowMicroseconds);
-  profiler.Start();
+  std::optional<StallProfiler> profiler;
+  wchar_t profile[2]{};
+  if (GetEnvironmentVariableW(L"ELIXIR_STALL_PROFILER", profile, 2) == 1 && profile[0] == L'1') {
+    profiler.emplace(&g_pacing.last_us, &g_pacing.average_us, &g_present_thread, &NowMicroseconds);
+    profiler->Start();
+    Log("session: thread stall profiling enabled");
+  }
   GraphicsShareMeter graphics;
   graphics.Start();
   ULONGLONG last_report = start;
@@ -530,7 +538,9 @@ GameSessionEnd GameSession::Run(const std::atomic<bool>& stop, std::uint64_t tim
       Log("session: " + std::to_string(frames - frames_at_report) + " frames in the last " +
           std::to_string((now - last_report) / 1000) + " s (" + std::to_string(frames) + " in total)" +
           PacingReport(start_us) + "; " + ReferenceReport());
-      for (const std::string& line : profiler.Report()) Log(line);
+      if (profiler) {
+        for (const std::string& line : profiler->Report()) Log(line);
+      }
       const ProcessUse use = ReadProcessUse();
       Log("session: " + ProcessUseReport(use_at_report, use, now - last_report));
       use_at_report = use;
@@ -551,7 +561,7 @@ GameSessionEnd GameSession::Run(const std::atomic<bool>& stop, std::uint64_t tim
     }
     window_->PaceInputPump();
   }
-  profiler.Stop();
+  if (profiler) profiler->Stop();
   graphics.Stop();
   SetWindowInFront(false);
   Log("session: " + ReferenceReport());

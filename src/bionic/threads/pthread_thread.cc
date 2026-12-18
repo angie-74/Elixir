@@ -44,6 +44,7 @@
 #include "bionic/core/core.h"
 #include "bionic/runtime.h"
 #include "bionic/threads/thread_internal.h"
+#include "elixir_runtime/startup_trace.h"
 #include "platform/windows/guest_tls.h"
 
 namespace elixir::bionic::threads {
@@ -199,6 +200,7 @@ void RunThreadExitHandlers(PthreadInternal* thread, void* return_value) noexcept
 }
 
 void FinishCurrentThread(PthreadInternal* thread, void* return_value) noexcept {
+  elixir::trace::Scope trace_scope("thread.exit");
   RunThreadExitHandlers(thread, return_value);
   NotifyLibcThreadExitCallbacks();
   platform::ReleaseCurrentGuestThread();
@@ -229,6 +231,7 @@ void WINAPI OnFlsThreadExit(void* data) {
 }
 
 DWORD WINAPI GuestThreadMain(void* parameter) {
+  elixir::trace::Scope trace_scope("thread.entry");
   auto* thread = static_cast<PthreadInternal*>(parameter);
   t_self = thread;
   elixir::bionic::core::SetSignalMask(thread->start_mask);
@@ -240,6 +243,7 @@ DWORD WINAPI GuestThreadMain(void* parameter) {
   FutexWake(&thread->started, true);
   FlsSetValue(g_exit_fls, thread);
   if (platform::GuestThreadState* state = platform::EnsureGuestThread()) state->set_owner(thread);
+  trace_scope.End();
   void* result;
   if (thread->c11_start_routine != nullptr) {
     const int value = thread->c11_start_routine(thread->start_routine_arg);
@@ -309,6 +313,7 @@ int CreateGuestThread(guest::PthreadT* out, const guest::PthreadAttr* attr,
                       abi::SysvFn<void*(void*)> start_routine, abi::SysvFn<int(void*)> c11_start,
                       void* arg) noexcept {
   if (out == nullptr || (start_routine == nullptr && c11_start == nullptr)) return guest::kEINVAL;
+  elixir::trace::Scope trace_scope("thread.create");
   guest::PthreadAttr thread_attr;
   if (attr == nullptr) {
     InitDefaultAttr(&thread_attr);
@@ -397,6 +402,7 @@ int JoinThread(guest::PthreadT thread, void** return_value) noexcept {
   });
   if (!found) return guest::kESRCH;
   if (old_state == kThreadDetached || old_state == kThreadJoined) return guest::kEINVAL;
+  elixir::trace::Scope wait_scope("thread.join", 2000);
   if (target->handle != nullptr) WaitForSingleObject(target->handle, INFINITE);
   if (return_value != nullptr) *return_value = target->return_value;
   RegistryRemove(target);
@@ -491,6 +497,7 @@ ELIXIR_BIONIC_FN(int, pthread_getattr_np)(guest::PthreadT thread, guest::Pthread
   if (attr == nullptr) return guest::kEINVAL;
   const bool found = internal::WithThreadDo(thread, [&](PthreadInternal* target) {
     while (__atomic_load_n(&target->started, __ATOMIC_ACQUIRE) == 0) {
+      elixir::trace::Scope wait_scope("thread.start_wait", 2000);
       elixir::bionic::threads::FutexWait(&target->started, 0, -1);
     }
     *attr = target->attr;

@@ -3,6 +3,7 @@
 //
 // Ported from Mocktail src/legacy/legacy_runtime.cc (Apache-2.0, Copyright 2026
 // Mocktail Project Authors). Modified by Elixir.
+#include "elixir_runtime/startup_trace.h"
 #include "elixir_runtime/guest_symbol.h"
 #include "elixir_runtime/roblox_startup.h"
 
@@ -651,7 +652,10 @@ class Sequence {
     shared_->step_started.store(GetTickCount64());
     Log(std::string("Roblox start-up: ") + name);
     const ULONGLONG start = GetTickCount64();
+    elixir::trace::Scope step_trace(name);
     body();
+    step_trace.End();
+    elixir::trace::ProcessSample();
     Log(std::string("Roblox start-up: ") + name + " returned in " + std::to_string(GetTickCount64() - start) + " ms");
     ++shared_->result.steps_run;
     return true;

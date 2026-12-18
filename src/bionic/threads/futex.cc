@@ -11,6 +11,7 @@
 #include "bionic/runtime.h"
 #include "bionic/threads/thread_internal.h"
 #include "bionic/wake_trace.h"
+#include "elixir_runtime/startup_trace.h"
 #include "platform/windows/guest_tls.h"
 
 namespace elixir::bionic::threads {
@@ -382,6 +383,7 @@ bool LockTry(GuestLock* lock) noexcept {
 void LockAcquire(GuestLock* lock) noexcept {
   if (LockTry(lock)) return;
   while (__atomic_exchange_n(&lock->state, kLockLockedWithWaiter, __ATOMIC_ACQUIRE) != kLockUnlocked) {
+    elixir::trace::Scope wait_scope("thread.lock_wait", 2000);
     FutexWait(&lock->state, kLockLockedWithWaiter, -1);
   }
 }

@@ -469,6 +469,7 @@ bool ApplyProtection(Work& work, RegionMap::iterator it, int prot) {
       break;
   }
   const bool now_accessible = (region.prot & kProtRWX) == 0 && (prot & kProtRWX) != 0;
+  if (region.prot != prot && ((region.prot | prot) & guest::kPROT_EXEC)) work.CodeChanged(start, region.end);
   region.prot = static_cast<std::uint8_t>(prot);
   if (now_accessible && (region.flags & kFlagLocked) != 0 && (region.flags & kFlagLockOnFault) == 0) {
     LockPages(start, region.end);
@@ -516,20 +517,25 @@ int DoMprotect(std::uintptr_t start, std::uint64_t length, int prot) {
         void* address = reinterpret_cast<void*>(run.lo);
         const std::uintptr_t size = run.hi - run.lo;
         DWORD previous = 0;
+        DWORD applied = WinProtection(prot, false);
         if (run.state == MEM_COMMIT) {
           const DWORD base = run.protect & 0xff;
           const bool copy_on_write = run.type == MEM_IMAGE || base == PAGE_WRITECOPY || base == PAGE_EXECUTE_WRITECOPY;
-          if (!VirtualProtect(address, size, WinProtection(prot, copy_on_write), &previous) &&
-              !VirtualProtect(address, size, WinProtection(prot, !copy_on_write), &previous)) {
-            error = guest::kEACCES;
-            break;
+          if (copy_on_write) applied = WinProtection(prot, true);
+          if (!VirtualProtect(address, size, applied, &previous)) {
+            applied = WinProtection(prot, !copy_on_write);
+            if (!VirtualProtect(address, size, applied, &previous)) {
+              error = guest::kEACCES;
+              break;
+            }
           }
         } else if ((prot & kProtRWX) != 0) {
-          if (VirtualAlloc(address, size, MEM_COMMIT, WinProtection(prot, false)) == nullptr) {
+          if (VirtualAlloc(address, size, MEM_COMMIT, applied) == nullptr) {
             error = guest::kENOMEM;
             break;
           }
         }
+        if (previous != applied && ((previous | applied) & kExecutablePages)) work->CodeChanged(run.lo, run.hi);
         exec_changed = exec_changed || (prot & guest::kPROT_EXEC) != 0;
       }
       cursor = gap_hi;

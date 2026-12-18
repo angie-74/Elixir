@@ -32,6 +32,7 @@
 #include <cstdint>
 
 #include "bionic/threads/thread_internal.h"
+#include "elixir_runtime/startup_trace.h"
 
 namespace elixir::bionic::threads::internal {
 namespace {
@@ -72,7 +73,9 @@ int CondTimedWait(CondInternal* cond, guest::PthreadMutex* mutex, bool realtime,
   const std::uint32_t old_state = __atomic_load_n(&cond->state, __ATOMIC_RELAXED);
   __atomic_fetch_add(&cond->waiters, 1, __ATOMIC_RELAXED);
   MutexUnlock(mutex);
+  elixir::trace::Scope wait_scope("thread.cond_wait", 2000);
   const int status = FutexWaitAbsolute(&cond->state, old_state, realtime, deadline);
+  wait_scope.End();
   __atomic_fetch_sub(&cond->waiters, 1, __ATOMIC_RELAXED);
   MutexLock(mutex);
   return status == guest::kETIMEDOUT ? guest::kETIMEDOUT : 0;

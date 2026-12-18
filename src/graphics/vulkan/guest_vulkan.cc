@@ -15,6 +15,8 @@
 #include <unordered_map>
 #include <vector>
 
+#include "elixir_runtime/startup_trace.h"
+
 #include "graphics/render_scale.h"
 #include "graphics/vulkan/window_size_pass.h"
 #include "graphics/vulkan/card_listing.h"
@@ -270,6 +272,7 @@ struct HostLoader {
   std::string error;
 
   HostLoader() {
+    elixir::trace::Scope trace("vulkan.load_loader");
     if (CardSwitchingIsLeftToTheDrivers()) {
       Log("graphics cards: the drivers' own switching between cards is left on (ELIXIR_GPU_ORDER=loader)");
     } else if (ListEveryGraphicsCard() > 0) {
@@ -685,6 +688,20 @@ class CallTimer {
   std::int64_t start_;
 };
 
+template <typename Submit, class Host>
+VkResult SubmitGuestWork(Host submit, VkQueue queue, std::uint32_t count, const Submit* work, VkFence fence) {
+  elixir::trace::Scope trace("vulkan.queue_submit");
+  PrepareEtc2Submit(queue, count, work);
+  const elixir::platform::GuestThreadResume resume;
+  const CallTimer timer(kTimedSubmit);
+  const auto result = submit(queue, count, work, fence);
+  if (count && result == VK_SUCCESS && elixir::trace::Enabled()) {
+    static std::atomic_flag submitted = ATOMIC_FLAG_INIT;
+    if (!submitted.test_and_set(std::memory_order_relaxed)) elixir::trace::Mark("vulkan.first_submit");
+  }
+  return result;
+}
+
 std::string CallTimesReport() {
   LARGE_INTEGER frequency;
   QueryPerformanceFrequency(&frequency);
@@ -902,6 +919,7 @@ ELIXIR_SYSV VkResult elixir_vk_intercept_vkEnumerateInstanceLayerProperties(
 ELIXIR_SYSV VkResult elixir_vk_intercept_vkCreateInstance(const VkInstanceCreateInfo* pCreateInfo,
                                                           const VkAllocationCallbacks* ,
                                                           VkInstance* pInstance) {
+  elixir::trace::Scope trace("vulkan.create_instance");
   if (pCreateInfo == nullptr || pInstance == nullptr) return VK_ERROR_INITIALIZATION_FAILED;
   if (!HostReady()) return VK_ERROR_INCOMPATIBLE_DRIVER;
   const auto create = ELIXIR_VK_HOST(vkCreateInstance);
@@ -1018,6 +1036,7 @@ ELIXIR_SYSV void elixir_vk_intercept_vkDestroyInstance(VkInstance instance,
 ELIXIR_SYSV VkResult elixir_vk_intercept_vkEnumeratePhysicalDevices(VkInstance instance,
                                                                     uint32_t* pPhysicalDeviceCount,
                                                                     VkPhysicalDevice* pPhysicalDevices) {
+  elixir::trace::Scope trace("vulkan.enumerate_physical_devices");
   const auto host = ELIXIR_VK_HOST(vkEnumeratePhysicalDevices);
   if (host == nullptr) return VK_ERROR_INITIALIZATION_FAILED;
   if (pPhysicalDeviceCount == nullptr) return host(instance, pPhysicalDeviceCount, pPhysicalDevices);
@@ -1033,6 +1052,7 @@ ELIXIR_SYSV VkResult elixir_vk_intercept_vkEnumeratePhysicalDevices(VkInstance i
 ELIXIR_SYSV VkResult elixir_vk_intercept_vkEnumeratePhysicalDeviceGroups(
     VkInstance instance, uint32_t* pPhysicalDeviceGroupCount,
     VkPhysicalDeviceGroupProperties* pPhysicalDeviceGroupProperties) {
+  elixir::trace::Scope trace("vulkan.enumerate_device_groups");
   const auto host = ELIXIR_VK_HOST(vkEnumeratePhysicalDeviceGroups);
   if (host == nullptr) return VK_ERROR_INITIALIZATION_FAILED;
   const VkResult result = host(instance, pPhysicalDeviceGroupCount, pPhysicalDeviceGroupProperties);
@@ -1046,6 +1066,7 @@ ELIXIR_SYSV VkResult elixir_vk_intercept_vkEnumeratePhysicalDeviceGroups(
 ELIXIR_SYSV VkResult elixir_vk_intercept_vkEnumeratePhysicalDeviceGroupsKHR(
     VkInstance instance, uint32_t* pPhysicalDeviceGroupCount,
     VkPhysicalDeviceGroupProperties* pPhysicalDeviceGroupProperties) {
+  elixir::trace::Scope trace("vulkan.enumerate_device_groups");
   const auto host = ELIXIR_VK_HOST(vkEnumeratePhysicalDeviceGroupsKHR);
   if (host == nullptr) return VK_ERROR_INITIALIZATION_FAILED;
   const VkResult result = host(instance, pPhysicalDeviceGroupCount, pPhysicalDeviceGroupProperties);
@@ -1099,6 +1120,7 @@ ELIXIR_SYSV VkResult elixir_vk_intercept_vkCreateDevice(VkPhysicalDevice physica
                                                         const VkDeviceCreateInfo* pCreateInfo,
                                                         const VkAllocationCallbacks* ,
                                                         VkDevice* pDevice) {
+  elixir::trace::Scope trace("vulkan.create_device");
   if (pCreateInfo == nullptr || pDevice == nullptr) return VK_ERROR_INITIALIZATION_FAILED;
   const auto create = ELIXIR_VK_HOST(vkCreateDevice);
   if (create == nullptr) return VK_ERROR_INITIALIZATION_FAILED;
@@ -1368,6 +1390,7 @@ ELIXIR_SYSV void elixir_vk_intercept_vkDestroyDebugReportCallbackEXT(
 ELIXIR_SYSV VkResult elixir_vk_intercept_vkCreateAndroidSurfaceKHR(
     VkInstance instance, const VkAndroidSurfaceCreateInfoKHR* pCreateInfo,
     const VkAllocationCallbacks* , VkSurfaceKHR* pSurface) {
+  elixir::trace::Scope trace("vulkan.create_surface");
   if (pSurface != nullptr) *pSurface = VK_NULL_HANDLE;
   if (pCreateInfo == nullptr || pSurface == nullptr) return VK_ERROR_INITIALIZATION_FAILED;
   const auto create = ELIXIR_VK_HOST(vkCreateWin32SurfaceKHR);
@@ -1434,6 +1457,7 @@ ELIXIR_SYSV VkResult elixir_vk_intercept_vkCreateSwapchainKHR(VkDevice device,
                                                               const VkSwapchainCreateInfoKHR* pCreateInfo,
                                                               const VkAllocationCallbacks* ,
                                                               VkSwapchainKHR* pSwapchain) {
+  elixir::trace::Scope trace("vulkan.create_swapchain");
   const auto create = ELIXIR_VK_HOST(vkCreateSwapchainKHR);
   if (create == nullptr || pCreateInfo == nullptr) return VK_ERROR_INITIALIZATION_FAILED;
   VkSwapchainCreateInfoKHR host_info = *pCreateInfo;
@@ -1559,6 +1583,7 @@ ELIXIR_SYSV VkResult elixir_vk_intercept_vkCreateSwapchainKHR(VkDevice device,
 ELIXIR_SYSV VkResult elixir_vk_intercept_vkAcquireNextImageKHR(VkDevice device, VkSwapchainKHR swapchain,
                                                                uint64_t timeout, VkSemaphore semaphore,
                                                                VkFence fence, uint32_t* pImageIndex) {
+  elixir::trace::Scope trace("vulkan.acquire_image");
   const auto acquire = ELIXIR_VK_HOST(vkAcquireNextImageKHR);
   if (acquire == nullptr) return VK_ERROR_INITIALIZATION_FAILED;
   const elixir::platform::GuestThreadResume resume;
@@ -1570,6 +1595,7 @@ ELIXIR_SYSV VkResult elixir_vk_intercept_vkAcquireNextImageKHR(VkDevice device, 
 ELIXIR_SYSV VkResult elixir_vk_intercept_vkAcquireNextImage2KHR(VkDevice device,
                                                                 const VkAcquireNextImageInfoKHR* pAcquireInfo,
                                                                 uint32_t* pImageIndex) {
+  elixir::trace::Scope trace("vulkan.acquire_image");
   const auto acquire = ELIXIR_VK_HOST(vkAcquireNextImage2KHR);
   if (acquire == nullptr) return VK_ERROR_INITIALIZATION_FAILED;
   const elixir::platform::GuestThreadResume resume;
@@ -1584,23 +1610,28 @@ ELIXIR_SYSV VkResult elixir_vk_intercept_vkQueuePresentKHR(VkQueue queue,
   const elixir::platform::GuestThreadResume resume;
   VkResult result = VK_SUCCESS;
   {
+    elixir::trace::Scope trace("vulkan.queue_present");
     const vk::CallTimer timer(vk::kTimedPresent);
     result = present(queue, pPresentInfo);
   }
   if (vk::WindowSizePassActive() && pPresentInfo != nullptr && pPresentInfo->pSwapchains != nullptr) {
     for (uint32_t i = 0; i < pPresentInfo->swapchainCount; ++i) vk::NoteWindowSizePresent(pPresentInfo->pSwapchains[i]);
   }
+  const auto presented = [] {
+    if (g_presented_frames.fetch_add(1, std::memory_order_relaxed) == 0)
+      elixir::trace::Mark("vulkan.first_present");
+  };
   const elixir::vulkan::PresentHook hook = g_present_hook.load(std::memory_order_acquire);
   if (pPresentInfo != nullptr && pPresentInfo->pResults != nullptr) {
     for (uint32_t i = 0; i < pPresentInfo->swapchainCount; ++i) {
       if (pPresentInfo->pResults[i] == VK_SUCCESS || pPresentInfo->pResults[i] == VK_SUBOPTIMAL_KHR) {
-        g_presented_frames.fetch_add(1, std::memory_order_relaxed);
+        presented();
       }
       if (hook != nullptr) hook(pPresentInfo->pResults[i]);
       pPresentInfo->pResults[i] = vk::NormalizeAndroidSwapchainResult(pPresentInfo->pResults[i]);
     }
   } else {
-    if (result == VK_SUCCESS || result == VK_SUBOPTIMAL_KHR) g_presented_frames.fetch_add(1, std::memory_order_relaxed);
+    if (result == VK_SUCCESS || result == VK_SUBOPTIMAL_KHR) presented();
     if (hook != nullptr) hook(result);
   }
   return vk::NormalizeAndroidSwapchainResult(result);
@@ -1729,6 +1760,39 @@ ELIXIR_SYSV VkResult elixir_vk_intercept_vkGetPhysicalDeviceImageFormatPropertie
   if (host == nullptr) host = ELIXIR_VK_HOST(vkGetPhysicalDeviceImageFormatProperties2);
   if (host == nullptr) return VK_ERROR_INITIALIZATION_FAILED;
   return vk::GetImageFormatProperties2(host, physicalDevice, pImageFormatInfo, pImageFormatProperties);
+}
+
+ELIXIR_SYSV VkResult elixir_vk_intercept_vkCreateShaderModule(
+    VkDevice device, const VkShaderModuleCreateInfo* info, const VkAllocationCallbacks*, VkShaderModule* module) {
+  elixir::trace::Scope trace("vulkan.create_shader");
+  return ELIXIR_VK_HOST(vkCreateShaderModule)(device, info, nullptr, module);
+}
+
+ELIXIR_SYSV VkResult elixir_vk_intercept_vkCreatePipelineCache(
+    VkDevice device, const VkPipelineCacheCreateInfo* info, const VkAllocationCallbacks*, VkPipelineCache* cache) {
+  elixir::trace::Scope trace(info && info->initialDataSize ? "vulkan.create_guest_cache_seeded"
+                                                         : "vulkan.create_guest_cache_empty");
+  const auto result = ELIXIR_VK_HOST(vkCreatePipelineCache)(device, info, nullptr, cache);
+  trace.End();
+  if (result == VK_SUCCESS && cache) vk::TrackGuestPipelineCache(device, info, *cache);
+  return result;
+}
+
+ELIXIR_SYSV void elixir_vk_intercept_vkDestroyPipelineCache(
+    VkDevice device, VkPipelineCache cache, const VkAllocationCallbacks*) {
+  vk::RetireGuestPipelineCache(device, cache);
+  ELIXIR_VK_HOST(vkDestroyPipelineCache)(device, cache, nullptr);
+}
+
+ELIXIR_SYSV VkResult elixir_vk_intercept_vkMergePipelineCaches(
+    VkDevice device, VkPipelineCache destination, uint32_t count, const VkPipelineCache* sources) {
+  return vk::MergeGuestPipelineCaches(ELIXIR_VK_HOST(vkMergePipelineCaches), device, destination, count, sources);
+}
+
+ELIXIR_SYSV VkResult elixir_vk_intercept_vkGetPipelineCacheData(
+    VkDevice device, VkPipelineCache cache, size_t* size, void* data) {
+  elixir::trace::Scope trace(data ? "vulkan.read_guest_cache" : "vulkan.query_guest_cache_size");
+  return ELIXIR_VK_HOST(vkGetPipelineCacheData)(device, cache, size, data);
 }
 
 ELIXIR_SYSV VkResult elixir_vk_intercept_vkCreateComputePipelines(
@@ -2045,26 +2109,26 @@ ELIXIR_SYSV VkResult elixir_vk_intercept_vkResetCommandBuffer(VkCommandBuffer co
 
 ELIXIR_SYSV VkResult elixir_vk_intercept_vkQueueSubmit(VkQueue queue, uint32_t submitCount,
                                                        const VkSubmitInfo* pSubmits, VkFence fence) {
-  vk::PrepareEtc2Submit(queue, submitCount, pSubmits);
-  const elixir::platform::GuestThreadResume resume;
-  const vk::CallTimer timer(vk::kTimedSubmit);
-  return ELIXIR_VK_HOST(vkQueueSubmit)(queue, submitCount, pSubmits, fence);
+  return vk::SubmitGuestWork(ELIXIR_VK_HOST(vkQueueSubmit), queue, submitCount, pSubmits, fence);
 }
 
 ELIXIR_SYSV VkResult elixir_vk_intercept_vkWaitForFences(VkDevice device, uint32_t fenceCount, const VkFence* pFences,
                                                          VkBool32 waitAll, uint64_t timeout) {
+  elixir::trace::Scope trace("vulkan.wait_for_fences");
   const elixir::platform::GuestThreadResume resume;
   const vk::CallTimer timer(vk::kTimedFenceWait);
   return ELIXIR_VK_HOST(vkWaitForFences)(device, fenceCount, pFences, waitAll, timeout);
 }
 
 ELIXIR_SYSV VkResult elixir_vk_intercept_vkQueueWaitIdle(VkQueue queue) {
+  elixir::trace::Scope trace("vulkan.queue_wait_idle");
   const elixir::platform::GuestThreadResume resume;
   const vk::CallTimer timer(vk::kTimedQueueIdle);
   return ELIXIR_VK_HOST(vkQueueWaitIdle)(queue);
 }
 
 ELIXIR_SYSV VkResult elixir_vk_intercept_vkDeviceWaitIdle(VkDevice device) {
+  elixir::trace::Scope trace("vulkan.device_wait_idle");
   const elixir::platform::GuestThreadResume resume;
   const vk::CallTimer timer(vk::kTimedDeviceIdle);
   return ELIXIR_VK_HOST(vkDeviceWaitIdle)(device);
@@ -2072,18 +2136,12 @@ ELIXIR_SYSV VkResult elixir_vk_intercept_vkDeviceWaitIdle(VkDevice device) {
 
 ELIXIR_SYSV VkResult elixir_vk_intercept_vkQueueSubmit2(VkQueue queue, uint32_t submitCount,
                                                         const VkSubmitInfo2* pSubmits, VkFence fence) {
-  vk::PrepareEtc2Submit(queue, submitCount, pSubmits);
-  const elixir::platform::GuestThreadResume resume;
-  const vk::CallTimer timer(vk::kTimedSubmit);
-  return ELIXIR_VK_HOST(vkQueueSubmit2)(queue, submitCount, pSubmits, fence);
+  return vk::SubmitGuestWork(ELIXIR_VK_HOST(vkQueueSubmit2), queue, submitCount, pSubmits, fence);
 }
 
 ELIXIR_SYSV VkResult elixir_vk_intercept_vkQueueSubmit2KHR(VkQueue queue, uint32_t submitCount,
                                                            const VkSubmitInfo2* pSubmits, VkFence fence) {
-  vk::PrepareEtc2Submit(queue, submitCount, pSubmits);
-  const elixir::platform::GuestThreadResume resume;
-  const vk::CallTimer timer(vk::kTimedSubmit);
-  return ELIXIR_VK_HOST(vkQueueSubmit2KHR)(queue, submitCount, pSubmits, fence);
+  return vk::SubmitGuestWork(ELIXIR_VK_HOST(vkQueueSubmit2KHR), queue, submitCount, pSubmits, fence);
 }
 
 ELIXIR_SYSV void elixir_vk_intercept_vkGetDeviceImageMemoryRequirements(

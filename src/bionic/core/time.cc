@@ -10,6 +10,7 @@
 #include "bionic/runtime.h"
 #include "bionic/threads.h"
 #include "bionic/wake_trace.h"
+#include "elixir_runtime/startup_trace.h"
 #include "platform/windows/guest_tls.h"
 
 namespace elixir::bionic {
@@ -167,6 +168,7 @@ int ReadClock(std::int32_t clock_id, guest::Timespec* out) noexcept {
 
 void PreciseSleep(std::int64_t nanoseconds) noexcept {
   if (nanoseconds <= 0) return;
+  elixir::trace::Scope wait_scope("thread.sleep", 2000);
   const std::int64_t deadline = MonotonicNanoseconds() + nanoseconds;
   const std::int64_t tail = WaitEndsExactly(nanoseconds) ? kExactWaitTailNs : 50000;
   HANDLE timer = SleepTimer();

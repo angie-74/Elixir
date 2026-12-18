@@ -3,6 +3,7 @@
 #include "bionic/net/dns_native.h"
 
 #include "bionic/net/net_internal.h"
+#include "elixir_runtime/startup_trace.h"
 
 #include <windns.h>
 
@@ -157,6 +158,7 @@ std::vector<DNS_CUSTOM_SERVER> TestServers() {
 }
 
 Outcome QueryOnce(const RawApi& api, const std::uint8_t* query, int query_len, bool tcp, DWORD wait_ms) {
+  elixir::trace::Scope trace_scope("network.dns_raw");
   Outcome outcome;
   std::vector<std::uint8_t> framed;
   if (tcp) {

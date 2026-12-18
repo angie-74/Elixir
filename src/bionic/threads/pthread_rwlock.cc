@@ -33,6 +33,7 @@
 #include <cstring>
 
 #include "bionic/threads/thread_internal.h"
+#include "elixir_runtime/startup_trace.h"
 
 namespace elixir::bionic::threads::internal {
 namespace {
@@ -119,6 +120,7 @@ int TimedRdlock(RwlockInternal* rwlock, bool realtime, const guest::Timespec* de
 
     int futex_result = 0;
     if (!CanAcquireReadLock(old_state, rwlock->writer_nonrecursive_preferred)) {
+      elixir::trace::Scope wait_scope("thread.reader_wait", 2000);
       futex_result = FutexWaitAbsolute(&rwlock->pending_reader_wakeup_serial, old_serial, realtime, deadline);
     }
     LockAcquire(&rwlock->pending_lock);
@@ -161,6 +163,7 @@ int TimedWrlock(RwlockInternal* rwlock, bool realtime, const guest::Timespec* de
 
     int futex_result = 0;
     if (!CanAcquireWriteLock(old_state)) {
+      elixir::trace::Scope wait_scope("thread.writer_wait", 2000);
       futex_result = FutexWaitAbsolute(&rwlock->pending_writer_wakeup_serial, old_serial, realtime, deadline);
     }
     LockAcquire(&rwlock->pending_lock);

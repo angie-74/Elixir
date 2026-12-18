@@ -218,7 +218,7 @@ struct Image::Impl {
   std::vector<Symbol> imports;
   std::unordered_map<U64, U64> dynamic;
   std::unordered_map<U16, Version> versions;
-  std::unordered_multimap<std::string, std::size_t> exports;
+  std::unordered_multimap<std::string_view, std::size_t> exports;
   std::vector<Record> symbols;
   std::vector<U64> initializers, finalizers;
   std::vector<U64> relr;
@@ -469,6 +469,7 @@ void Image::Impl::ReadSymbols() {
   const auto* rows = Read(Tag(6), count * sizeof(Dynsym));
   const auto* ver = Tag(0x6ffffff0) ? Read(Tag(0x6ffffff0), count * sizeof(U16)) : nullptr;
   symbols.resize(count);
+  exports.reserve(count);
   for (std::size_t i = 1; i < count; ++i) {
     auto& record = symbols[i];
     record.raw = Decode<Dynsym>(rows + sizeof(Dynsym) * i);
@@ -740,7 +741,7 @@ bool Image::Relocate(const LinkOptions& options, std::string* error) try {
 }
 
 Resolution Image::Lookup(std::string_view name, std::string_view version) const {
-  const auto range = impl_->exports.equal_range(std::string(name));
+  const auto range = impl_->exports.equal_range(name);
   const Record* weak = nullptr;
   for (auto it = range.first; it != range.second; ++it) {
     const auto& record = impl_->symbols[it->second];

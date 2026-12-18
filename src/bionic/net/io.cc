@@ -1,6 +1,7 @@
 // Copyright 2026 Elixir Project Authors
 // Licensed under the Apache License, Version 2.0
 #include "bionic/net/net_internal.h"
+#include "elixir_runtime/startup_trace.h"
 
 #include <cstring>
 
@@ -132,6 +133,7 @@ int WaitForIo(int fd, SocketState* state, SOCKET s, bool nonblocking_known, bool
   if (ShouldNotWait(fd, state, nonblocking_known, nonblocking, flags)) return guest::kEAGAIN;
   std::int64_t timeout_us = 0;
   if (!EffectiveTimeoutUs(state, sending, deadline, &timeout_us)) return guest::kEAGAIN;
+  elixir::trace::Scope wait_scope(sending ? "network.send_wait" : "network.receive_wait", 2000);
   return WaitSocket(s, sending ? POLLWRNORM : POLLRDNORM, timeout_us,
                     !sending && state != nullptr ? &state->shut_rd : nullptr);
 }

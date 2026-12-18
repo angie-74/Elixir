@@ -166,6 +166,7 @@ int DiscardAnonymousFast(Work& work, std::uintptr_t start, std::uintptr_t end, b
       return 0;
     }
     const std::uintptr_t hi = std::min(end, region.end);
+    if (region.prot & guest::kPROT_EXEC) work.CodeChanged(cursor, hi);
     pieces.push_back({cursor, hi, WinProtection(region.prot, false),
                       (region.prot & kProtRWX) != 0 && (region.flags & kFlagLazy) == 0, &region});
     cursor = hi;
@@ -268,13 +269,15 @@ int DoMadvise(std::uintptr_t start, std::uint64_t len_in, int advice) {
               TrimWorkingSet(run.lo, run.hi);
             } else if (VirtualFree(reinterpret_cast<void*>(run.lo), run.hi - run.lo, MEM_DECOMMIT)) {
               VirtualAlloc(reinterpret_cast<void*>(run.lo), run.hi - run.lo, MEM_COMMIT, run.protect);
+              if (run.protect & kExecutablePages) work->CodeChanged(run.lo, run.hi);
             }
             break;
           case kMADV_FREE:
             if (file_like) {
               error = kEINVAL;
             } else if (committed) {
-              VirtualAlloc(reinterpret_cast<void*>(run.lo), run.hi - run.lo, MEM_RESET, PAGE_NOACCESS);
+              if (VirtualAlloc(reinterpret_cast<void*>(run.lo), run.hi - run.lo, MEM_RESET, PAGE_NOACCESS) &&
+                  (run.protect & kExecutablePages)) work->CodeChanged(run.lo, run.hi);
             }
             break;
           case kMADV_REMOVE:
@@ -377,6 +380,7 @@ int DoMadvise(std::uintptr_t start, std::uint64_t len_in, int advice) {
         }
         if (region.backing == Backing::kPlaceholder) break;
         if (region.kind == Kind::kAnonPrivate) {
+          if (region.prot & kPROT_EXEC) work->CodeChanged(a, b);
           if (advice == kMADV_FREE) {
             for (const ForeignRun& run : QueryRuns(a, b)) {
               if (run.state == MEM_COMMIT) {
@@ -436,6 +440,7 @@ int DoMadvise(std::uintptr_t start, std::uint64_t len_in, int advice) {
           VirtualProtect(address, size, PAGE_READWRITE, &previous);
           std::memset(address, 0, size);
           VirtualProtect(address, size, previous, &previous);
+          if (region.prot & kPROT_EXEC) work->CodeChanged(run.lo, run.hi);
         }
         break;
       }

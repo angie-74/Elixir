@@ -1,6 +1,7 @@
 // Copyright 2026 Elixir Project Authors
 // Licensed under the Apache License, Version 2.0
 #include "bionic/net/net_internal.h"
+#include "elixir_runtime/startup_trace.h"
 
 #include <cerrno>
 #include <cstdio>
@@ -46,13 +47,16 @@ int PendingError(SOCKET s, bool* observed = nullptr) {
 }
 
 std::uint64_t NextTcpConnectAttempt(const SocketState& state) noexcept {
-  if (state.protocol != guest::kIPPROTO_TCP || Options().log_sink == nullptr) return 0;
+  if (state.protocol != guest::kIPPROTO_TCP || (Options().log_sink == nullptr && !elixir::trace::Enabled())) return 0;
   static std::atomic<std::uint64_t> next{1};
   return next.fetch_add(1, std::memory_order_relaxed);
 }
 
 void WriteTcpConnectTrace(std::uint64_t attempt, const char* phase, int guest_errno) noexcept {
   if (attempt == 0) return;
+  elixir::trace::Mark(guest_errno == guest::kEINPROGRESS ? "network.tcp_pending"
+                      : guest_errno == 0 ? "network.tcp_connected" : "network.tcp_failed");
+  if (Options().log_sink == nullptr) return;
   const DWORD last_error = GetLastError();
   const int host_errno = errno;
   const int saved_guest_errno = GuestErrno();
@@ -592,6 +596,7 @@ int ConnectImpl(int fd, const void* address, g_socklen length) {
     }
   };
   auto attempt = state.tcp_connect_attempt.load(std::memory_order_relaxed);
+  elixir::trace::Scope wait_scope("network.connect", 2000);
   if (connect(ref.s, host.get(), host.length) == 0) {
     state.phase.store(SockPhase::kConnected);
     state.bound.store(true);

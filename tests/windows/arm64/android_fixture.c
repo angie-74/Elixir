@@ -15,7 +15,11 @@ __attribute__((constructor)) static void start(void) {
     value += 5;
 }
 
+static pthread_key_t thread_key;
+
 static void* worker(void* p) {
+    if (pthread_getspecific(thread_key) || pthread_setspecific(thread_key, p)) return 0;
+    for (unsigned i = 0; i < 4096; ++i) if (pthread_getspecific(thread_key) != p) return 0;
     *((uint64_t*)p) = value;
     value += 9;
     return (void*)(uintptr_t)value;
@@ -25,7 +29,9 @@ __attribute__((visibility("default"))) uint64_t test_threads(void) {
     uint64_t seed = 0;
     pthread_t thread;
     void* returned = 0;
+    if (pthread_key_create(&thread_key, 0) || pthread_setspecific(thread_key, &value)) return 0;
     if (pthread_create(&thread, 0, worker, &seed) || pthread_join(thread, &returned)) return 0;
+    if (pthread_getspecific(thread_key) != &value || pthread_key_delete(thread_key)) return 0;
     return initialized && seed == 37 && (uintptr_t)returned == 46 && value == 42;
 }
 

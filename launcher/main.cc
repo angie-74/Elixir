@@ -441,13 +441,6 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
   std::optional<LinkRequest> link = has_link ? TakeLinkArgument(argc, argv) : std::nullopt;
   if (argv != nullptr) LocalFree(argv);
   SetBundleDirectory(options.paths.bundle_dir);
-  {
-    std::wstring bundle_error;
-    if (!EnsureBundledFiles(options.paths.bundle_dir, &bundle_error)) {
-      if (!flags.quiet) Tell(bundle_error);
-      return 1;
-    }
-  }
   options.launch_now = !link && flags.player;
   if (initial_page == L"installation") initial_page = L"install";
   ui::Page requested_page{};
@@ -482,6 +475,14 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     }
     CoUninitialize();
     return 0;
+  }
+
+  {
+    std::wstring bundle_error;
+    if (!EnsureBundledFiles(options.paths.bundle_dir, &bundle_error)) {
+      if (!flags.quiet) Tell(bundle_error);
+      return 1;
+    }
   }
 
   CleanupAfterUpdate(options.paths.exe_dir);

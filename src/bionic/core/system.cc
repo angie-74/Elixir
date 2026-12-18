@@ -20,6 +20,7 @@
 #include "bionic/runtime.h"
 #include "bionic/threads.h"
 #include "bionic/wake_trace.h"
+#include "elixir_runtime/startup_trace.h"
 #include "platform/windows/guest_tls.h"
 
 namespace elixir::bionic {
@@ -343,6 +344,7 @@ abi::g_long Futex(volatile std::int32_t* word, int op, std::int32_t value, abi::
       if (command == kWaitBitset && static_cast<std::uint32_t>(value3) != kMatchAny) {
         g_futex.masked_waits.fetch_add(1, std::memory_order_relaxed);
       }
+      elixir::trace::Scope wait_scope("thread.futex_wait", 2000);
       const std::int64_t started = MonotonicNanoseconds();
       const bool timed_out = threads::WaitOnWord(word, value, remaining_ns) == threads::WordWait::kTimedOut;
       const std::int64_t waited = MonotonicNanoseconds() - started;

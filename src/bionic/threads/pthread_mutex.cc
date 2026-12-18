@@ -35,6 +35,7 @@
 #include <cstring>
 
 #include "bionic/threads/thread_internal.h"
+#include "elixir_runtime/startup_trace.h"
 
 namespace elixir::bionic::threads::internal {
 namespace {
@@ -85,6 +86,7 @@ inline MutexInternal* Internal(guest::PthreadMutex* mutex) noexcept { return rei
 inline std::uint16_t LoadState(MutexInternal* mutex) noexcept { return __atomic_load_n(&mutex->state, __ATOMIC_RELAXED); }
 
 inline int StateWait(MutexInternal* mutex, std::uint16_t expected, bool realtime, const guest::Timespec* deadline) noexcept {
+  elixir::trace::Scope wait_scope("thread.mutex_wait", 2000);
   return FutexWaitAbsolute(&mutex->state, expected, realtime, deadline);
 }
 inline void StateWake(MutexInternal* mutex) noexcept { FutexWakeWord(&mutex->state, false); }
@@ -136,6 +138,7 @@ int PiMutexLockSlow(PiMutex& mutex, bool realtime, const guest::Timespec* deadli
       if (remaining <= 0) return guest::kETIMEDOUT;
     }
     waited = true;
+    elixir::trace::Scope wait_scope("thread.pi_mutex_wait", 2000);
     if (FutexWait(&mutex.owner_tid, value, remaining) == guest::kETIMEDOUT) return guest::kETIMEDOUT;
   }
 }
