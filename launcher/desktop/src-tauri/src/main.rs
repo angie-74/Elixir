@@ -1,11 +1,9 @@
 #![windows_subsystem = "windows"]
 
-mod catalog;
+mod headshots;
 mod media;
 mod native;
-mod market;
-mod friends;
-mod connections;
+mod stats;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -26,7 +24,8 @@ const MAX_LINE: usize = 1 << 20;
 #[derive(Clone, Serialize, Deserialize)]
 struct Layout {
     animations: bool,
-    news: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    news: Option<bool>,
     #[serde(default)]
     compact: bool,
     #[serde(default)]
@@ -208,22 +207,9 @@ fn main() -> ExitCode {
         native::open_external,
         native::pick_apk,
         native::import_flags,
-        catalog::catalog,
-        catalog::chart_categories,
-        catalog::profile_games,
-        connections::connections,
-        connections::sync_connections,
-        friends::friends,
-        friends::profiles,
-        friends::avatars,
-        friends::avatar,
-        friends::communities,
-        friends::community_images,
-        market::marketplace,
-        market::item_images,
-        catalog::game_stats,
+        headshots::avatars,
+        stats::game_stats,
         media::artwork,
-        media::news
     ];
     let result = tauri::Builder::default()
         .manage(bridge)
@@ -246,15 +232,6 @@ fn main() -> ExitCode {
                 .name("launcher-input".into())
                 .spawn(move || listen(handle, sender))?;
             Ok(())
-        })
-        .on_window_event(|window, event| {
-            if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {
-                for (label, sync) in window.app_handle().webview_windows() {
-                    if label.starts_with("roblox-sync-") {
-                        let _ = sync.destroy();
-                    }
-                }
-            }
         })
         .invoke_handler(move |invoke| {
             invoke.message.webview_ref().label() == "main" && commands(invoke)

@@ -1,9 +1,7 @@
-import {useEffect, useRef, useState, type ReactNode} from 'react'
-import {ArrowClockwise, ArrowRight, ArrowSquareOut, CaretLeft, CaretRight, Clock, GameController, GearSix, ThumbsUp, Users,
-  Info, Play, Timer, Trash, User, X, MagnifyingGlass, CalendarBlank, ArrowsDownUp} from '@phosphor-icons/react'
+import {useEffect, useRef, useState} from 'react'
+import {ArrowClockwise, ArrowSquareOut, CaretLeft, CaretRight, Clock, GameController, GearSix, ThumbsUp, Users,
+  Info, Play, Timer, Trash, User, X, MagnifyingGlass} from '@phosphor-icons/react'
 import {artwork, confirmAction, openLink, gameStats, type Data, type Game, type GameStats, type Experience} from './bridge'
-import {Stories} from './News'
-import type {Story} from './bridge'
 
 type GamesProps = {
   games: Game[]
@@ -82,7 +80,7 @@ function useStats(games:Game[]) {
   return stats
 }
 
-function Rail({games, game, select, go}: Pick<GamesProps, 'games'|'select'|'go'> & {game:Game}) {
+function Rail({games, game, select}: Pick<GamesProps, 'games'|'select'> & {game:Game}) {
   const stats = useStats(games)
   const rail = useRef<HTMLDivElement>(null)
   const [bounds, set] = useState({left:false, right:false})
@@ -104,7 +102,6 @@ function Rail({games, game, select, go}: Pick<GamesProps, 'games'|'select'|'go'>
           <button aria-label="Previous games" className="bare" onClick={() => scroll(-1)} disabled={!bounds.left}><CaretLeft/></button>
           <button aria-label="More games" className="bare" onClick={() => scroll(1)} disabled={!bounds.right}><CaretRight/></button>
         </>}
-        <button className="link-btn" onClick={() => go('Library')}>See all <CaretRight/></button>
       </div>
     </div>
     <div className="shelf" ref={rail} onKeyDown={e => {
@@ -115,7 +112,7 @@ function Rail({games, game, select, go}: Pick<GamesProps, 'games'|'select'|'go'>
         if (card instanceof HTMLButtonElement) {card.focus({preventScroll:true}); card.click()}
       }
     }}>
-      {games.slice(0, 20).map((item, i) =>
+      {games.map((item, i) =>
         <button className="poster" key={item.place} aria-label={item.title} title={item.title} aria-pressed={item.place === game.place}
           style={{animationDelay:Math.min(i, 9)*30 + 'ms'}}
           onClick={e => {
@@ -140,8 +137,8 @@ export function GameBackdrop({game}:{game?:Game}) {
   </div>
 }
 
-export function Home(props: GamesProps & {current?:Game; stories:Story[]; loading:boolean; showNews:boolean;children:ReactNode}) {
-  const {games, state, go, send, current:game, stories, loading, showNews} = props
+export function Home(props: GamesProps & {current?:Game}) {
+  const {state, go, send, current:game} = props
   const details = useRef<HTMLDivElement>(null)
   const label = game?.title.match(/^\[([^\]]+)\]\s*(.+)$/u)
   const title = label?.[2] || game?.title || 'Roblox'
@@ -173,20 +170,19 @@ export function Home(props: GamesProps & {current?:Game; stories:Story[]; loadin
       </section>
       {game && <Rail {...props} game={game}/>}
     </div>
-    <div className="below" ref={details}>
-      {game && <div className="details">
+    {game && <div className="below" ref={details}>
+      <div className="details">
         <Cover game={game}/>
         <div className="description"><h2>{game.title}</h2>
           <p>{game.creator || 'Roblox'} <span>·</span> {game.duration} played <span>·</span> {game.day}</p>
         </div>
         {game.rejoin && installed && <button disabled={state.busy} onClick={() => send('replay', {place:game.place, sameServer:true})}><ArrowClockwise/>Rejoin server</button>}
         <button disabled={state.busy} onClick={() => send('play')}><GameController/>Open Roblox</button>
-        <button onClick={() => go('Library')}>Activity <ArrowRight/></button>
-      </div>}
-      {props.children}
-      {showNews && <><div className="section-head"><h2>Latest news</h2><button className="link-btn" onClick={() => go('News')}>All news <CaretRight/></button></div>
-      <Stories stories={stories.slice(0,3)} loading={loading}/></>}
-    </div>
+        <button aria-label="Remove from history" title="Remove from history" onClick={async () => {
+          if (await confirmAction('Remove from history?',game.title,'Remove')) await send('history-remove',{place:game.place})
+        }}><Trash/></button>
+      </div>
+    </div>}
   </main>
 }
 
@@ -196,46 +192,4 @@ export function SearchField({value, onChange, placeholder, autoFocus=false}:
     <input value={value} placeholder={placeholder} aria-label={placeholder} autoFocus={autoFocus} onChange={e => onChange(e.target.value)}/>
     {value && <button className="bare" aria-label="Clear search" onClick={() => onChange('')}><X/></button>}
   </label>
-}
-
-export function Library({games, state, send, select, go}:GamesProps) {
-  const [query, set] = useState('')
-  const [managing, manage] = useState(false)
-  const [most, sort] = useState(false)
-  const list = games.filter(g => (g.title + ' ' + g.creator).toLowerCase().includes(query.trim().toLowerCase()))
-  if (most) list.sort((a,b) => b.seconds - a.seconds)
-  return <main className="subpage">
-    <div className="page-head">
-      <h1>Library</h1>
-      {managing && <button onClick={async () => {
-        if (await confirmAction('Clear activity history?', 'Remove all recent games and play times from this profile.', 'Clear history')) {
-          await send('history-clear'); manage(false)
-        }
-      }}><Trash/>Clear history</button>}
-      <button disabled={!games.length} onClick={() => manage(!managing)}>{managing ? 'Done' : 'Manage history'}</button>
-      <button onClick={() => send('activity')} title="Refresh activity" aria-label="Refresh activity"><ArrowClockwise/></button>
-    </div>
-    <div className="toolbar">
-      <SearchField value={query} onChange={set} placeholder="Search games or creators"/>
-      <button onClick={() => sort(!most)}><ArrowsDownUp/>{most ? 'Most played' : 'Recently played'}</button>
-    </div>
-    <div className="scroll panel-body" key={String(most) + query}>
-    <div className="library-list">
-      {list.map(g => <article className="game-row" key={g.place}>
-        <button className="game-title" onClick={() => { select(g.place); go('Home') }}>
-          <Cover game={g}/>
-          <div className="description"><h3>{g.title}</h3><p><CalendarBlank/>{g.playing ? 'Playing now' : g.day}<span>·</span>{g.duration}{g.creator && '  ·  ' + g.creator}</p></div>
-        </button>
-        {managing ? <button onClick={async () => {
-          if (await confirmAction('Remove from history?', g.title, 'Remove')) await send('history-remove',{place:g.place})
-        }}><Trash/>Remove</button> : <>
-          {g.rejoin && state.config.installed && <button disabled={state.busy} onClick={() => send('replay',{place:g.place,sameServer:true})}>Rejoin server</button>}
-          <PlayButton game={g} state={state} send={send}/>
-        </>}
-      </article>)}
-    </div>
-    {!list.length && <div className="empty">{query ? 'No matching games.' : state.config.integrations?.activity_history === false ?
-      'Activity history is off.' : 'Games you play will appear here.'}</div>}
-    </div>
-  </main>
 }

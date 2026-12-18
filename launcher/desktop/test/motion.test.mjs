@@ -1,22 +1,21 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {launch} from './helper.mjs'
+import {launchFlagEditor} from './helper.mjs'
 
-test('launcher animations, menu portals and scrolling stay enabled with Windows motion off', async t=>{
-  const page = await launch(t,{width:840,height:560,state:{activity:Array.from({length:20},(_,i)=>({place:String(i+1),universe:String(i+1),title:'Game '+i}))}})
-  const click = name=>page.getByRole('navigation',{name:'Main'}).getByText(name,{exact:true}).click()
-  await click('Library')
-  assert.equal(await page.locator('.library-list .game-row').first().evaluate(n=>getComputedStyle(n).animationName),'row-in')
-  assert.equal(await page.locator('.library-list .game-row').last().evaluate(n=>getComputedStyle(n).animationName),'none')
+test('launcher motion and setting menus stay animated when Windows motion is off',async t=>{
+  const page=await launchFlagEditor(t)
   await page.emulateMedia({reducedMotion:'reduce'})
-  const wheel=()=>page.locator('.panel-body').evaluate(n=>{const e=new WheelEvent('wheel',{bubbles:true,cancelable:true,deltaY:120});n.dispatchEvent(e);return e.defaultPrevented})
-  assert.equal(await wheel(),true)
-  assert.notEqual(await page.locator('.tab-panel').evaluate(n=>getComputedStyle(n).animationName),'none')
-  await click('Settings')
+  const animation=locator=>locator.evaluate(n=>getComputedStyle(n).animationName)
+  assert.notEqual(await animation(page.locator('.tab-panel')),'none')
+  assert.notEqual(await animation(page.locator('.cfg-page')),'none')
+  assert.equal(await page.locator('.cfg-body').evaluate(node=>{
+    const event=new WheelEvent('wheel',{bubbles:true,cancelable:true,deltaY:120})
+    node.dispatchEvent(event)
+    return event.defaultPrevented
+  }),true)
+  await page.getByRole('button',{name:'Graphics',exact:true}).click()
   await page.getByRole('combobox',{name:'Renderer'}).click()
-  assert.notEqual(await page.getByRole('listbox').evaluate(n=>getComputedStyle(n).animationName),'none')
+  assert.notEqual(await animation(page.getByRole('listbox')),'none')
   await page.keyboard.press('Escape')
-  await page.emulateMedia({reducedMotion:'no-preference'})
-  await click('Library')
-  assert.equal(await wheel(),true)
+  assert.ok(await page.getByRole('listbox').isHidden())
 })

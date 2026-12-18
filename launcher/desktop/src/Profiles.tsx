@@ -1,10 +1,49 @@
 import {useCallback, useEffect, useLayoutEffect, useRef, useState} from 'react'
-import {ArrowClockwise, CaretDown, Check, GameController, UserPlus, X} from '@phosphor-icons/react'
+import {ArrowClockwise, CaretDown, Check, GameController, User, UserPlus, X} from '@phosphor-icons/react'
 import {host,type Data} from './bridge'
-import {Headshot} from './Friends'
+import {invoke} from '@tauri-apps/api/core'
 import './profiles.css'
 
-export type Account = {
+const pictures = new Map<string,string>()
+const requested = new Set<string>()
+let batch: Promise<void> | undefined
+
+function requestHeadshot(id:string) {
+  if (pictures.has(id)) return Promise.resolve()
+  requested.add(id)
+  return batch ??= Promise.resolve().then(async () => {
+    const ids = [...requested]
+    requested.clear()
+    batch = undefined
+    for (let i = 0; i < ids.length; i += 40) await photos(ids.slice(i, i + 40))
+  })
+}
+
+async function photos(ids:string[]) {
+  const missing = ids.filter(id => !pictures.has(id))
+  if (!missing.length) return
+  const rows = await invoke<Array<{id:string;image:string}>>('avatars',{ids:missing})
+  for (const row of rows) {
+    if (pictures.size >= 80) pictures.delete(pictures.keys().next().value!)
+    pictures.set(row.id,row.image)
+  }
+}
+
+function Headshot({id}:{id?:string}) {
+  const [photo,set] = useState(id ? pictures.get(id) : undefined)
+  useEffect(() => {
+    let current = true
+    set(id ? pictures.get(id) : undefined)
+    if (id) requestHeadshot(id).then(() => { if (current) set(pictures.get(id)) }).catch(()=>{})
+    return () => {current=false}
+  },[id])
+  return photo ? <img alt="" src={photo} onError={() => {
+    if (id && pictures.get(id) === photo) pictures.delete(id)
+    set(undefined)
+  }}/> : <User size={17}/>
+}
+
+type Account = {
   id:string
   displayName:string
   username:string
@@ -12,7 +51,7 @@ export type Account = {
 }
 type Directory = {accounts:Account[];activeProfile:Account|null;signedInId?:string}
 
-export const accountName = (row:Account) => row.displayName || row.username || 'Roblox user ' + row.id
+const accountName = (row:Account) => row.displayName || row.username || 'Roblox user ' + row.id
 
 export function useAccounts(state:Data) {
   const [directory,set] = useState<Directory>({accounts:[],activeProfile:null})
@@ -71,9 +110,9 @@ export function useAccounts(state:Data) {
 }
 
 type Profiles = ReturnType<typeof useAccounts>
-type Props = {switchView:()=>void;profiles:Profiles;state:Data;view:()=>void;play:()=>void;add:()=>void}
+type Props = {profiles:Profiles;state:Data;play:()=>void;add:()=>void}
 
-export default function ProfilesMenu({profiles,state,view,play,add,switchView}:Props) {
+export default function ProfilesMenu({profiles,state,play,add}:Props) {
   const {selected,open,show,rows,choose,signedId,refresh,error,selectionError,saving,unavailable} = profiles
   const anchor = useRef<HTMLButtonElement>(null)
   const panel = useRef<HTMLDialogElement>(null)
@@ -104,7 +143,6 @@ export default function ProfilesMenu({profiles,state,view,play,add,switchView}:P
   },[open])
   async function selectProfile(id:string) {
     if (saving || !await choose(id)) return
-    switchView()
     show(false)
   }
   return <>
@@ -121,7 +159,6 @@ export default function ProfilesMenu({profiles,state,view,play,add,switchView}:P
           <button className="bare" aria-label="Refresh profiles" onClick={refresh}><ArrowClockwise/></button>
           <button className="bare" disabled={saving} aria-label="Close profiles" onClick={()=>show(false)}><X/></button>
         </div>
-        <p>Select an account for Play and Friends.</p>
         <div className="profile-rows scroll">
           {rows.map(row=>{
             const status = row.status === 'in-game' ? 'In game' : row.status === 'open' ? 'Open' : row.id===signedId ? 'Signed in' : ''
@@ -142,7 +179,6 @@ export default function ProfilesMenu({profiles,state,view,play,add,switchView}:P
           <p role="alert">{selectionError || error || 'That account is unavailable. Select another profile.'}</p> :
           !rows.length && <p>Sign in through Roblox to add an account here.</p>}
         {(selected || !installed || rows.length > 0 || state.running) && <div className="profile-actions">
-          {selected && <button className="profile-view" disabled={saving} onClick={()=>{show(false);view()}}>View profile</button>}
           <button className="profile-play" disabled={saving || state.busy || unavailable}
             onClick={()=>{show(false);play()}}><GameController size={17}/>{installed ? 'Open Roblox' : 'Install Roblox'}</button>
         </div>}

@@ -169,11 +169,11 @@ test('checkmarks draw and erase for keyboard and installation actions, then resp
   await check(page, 'Interface animations').click()
   await button(page, 'Save changes').click()
   await page.locator('.app[data-motion=false]').waitFor()
-  const news = check(page, 'Latest news on Home')
-  await news.press('Space')
-  assert.equal(await news.getAttribute('aria-checked'), 'false')
-  assert.ok(await news.evaluate(node => node.getAnimations({ subtree: true }).length === 0 &&
-    parseFloat(getComputedStyle(node.querySelector('path')).strokeDashoffset) > 1))
+  await section(page, 'Performance')
+  await priority.press('Space')
+  assert.equal(await priority.getAttribute('aria-checked'), 'true')
+  assert.ok(await priority.evaluate(node => node.getAnimations({ subtree: true }).length === 0 &&
+    parseFloat(getComputedStyle(node.querySelector('path')).strokeDashoffset) === 0))
 })
 
 test('translucent choices stay in view, scroll to keyboard focus and dismiss without closing Settings', async t => {

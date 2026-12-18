@@ -61,7 +61,7 @@ main.scroll {height:100%}
   color:#f1f1f4; font-size:13px; font-weight:600;
 }
 .tabs {position:relative; gap:0; isolation:isolate}
-.tabs button {height:34px; width:clamp(69px,6.1vw,89px); border-radius:30px; color:#ffffffdb}
+.tabs button {height:34px; width:clamp(80px,7.2vw,96px); border-radius:30px; color:#ffffffdb}
 .tabs button[aria-current] {color:#101014}
 .thumb {
   border-radius:25px; background:#ffffffe6; height:34px;
@@ -106,7 +106,7 @@ button.pill:hover {background-color:rgb(33 33 39 / .66); color:white; box-shadow
 .panel-close:hover {color:white; background:#ffffff23}
 .panel-close:hover svg {transform:rotate(90deg)}
 .settings-frame {height:100%}
-.tab-panel > :is(.settings-frame,.subpage,.social) {animation:panel-content .22s var(--ease)}
+.tab-panel > .settings-frame {animation:panel-content .22s var(--ease)}
 @keyframes panel-content {
   from {opacity:.45; translate:0 8px}
 }
@@ -150,7 +150,7 @@ button.pill:hover {background-color:rgb(33 33 39 / .66); color:white; box-shadow
 .hero h1.medium {font-size:clamp(43px,min(5.4vw,8.2vh),102px)}
 .hero h1.long {font-size:clamp(36px,min(4.6vw,7vh),90px); max-width:75%}
 .edition {font-size:clamp(12px,1.05vw,18px); font-weight:670; letter-spacing:.15em; margin:0 0 5px 3px; text-transform:uppercase}
-.stats,.stats span,.hero-actions,.section-head,.rail-actions,.details,.description p,.page-head,.toolbar,.game-row,.game-title,.story>span,.search-field,.toast,.choices {
+.stats,.stats span,.hero-actions,.section-head,.rail-actions,.details,.description p,.search-field,.toast,.choices {
   display:flex; align-items:center;
 }
 .stats {gap:16px; margin:clamp(8px,1.7vh,24px) 0 clamp(20px,3.2vh,44px); color:#ffffffbe; font-size:clamp(13px,1.05vw,17px); font-weight:530}
@@ -175,7 +175,6 @@ button.pill:hover {background-color:rgb(33 33 39 / .66); color:white; box-shadow
 .section-head {justify-content:space-between; margin-bottom:12px}
 .recent h2 {font-size:15.5px; color:#f4f4f5}
 .rail-actions {gap:4px}
-.rail-actions .link-btn {margin-left:10px}
 .shelf {
   display:flex; gap:var(--gap); padding:15px var(--pad) 22px; margin:-15px calc(-1 * var(--pad)) -22px;
   overflow:auto hidden; scroll-behavior:smooth; scrollbar-width:none; scroll-snap-type:x proximity; scroll-padding-inline:var(--pad);
@@ -187,78 +186,54 @@ button.pill:hover {background-color:rgb(33 33 39 / .66); color:white; box-shadow
   flex-direction:column; background:#26262c; border-radius:inherit; color:#c4c4c9; text-align:center}
 .cover span {font-size:12px; padding:0 9px; text-wrap:balance; font-weight:600}
 .cover img {width:100%; height:100%; object-fit:cover; transition:transform .38s var(--ease); animation:fade .28s}
+.recent h2 small {font-weight:460; color:#ffffffb0; margin-left:8px; font-size:12px}
+.poster{
+  flex-direction:column; align-items:flex-start; justify-content:flex-start;
+  gap:0; text-align:left; min-width:0; border-radius:14px;
+}
+.poster:nth-child(-n+9) {animation:rise .26s var(--ease) backwards}
+.poster:nth-child(n+10) img {animation:none}
+.poster .cover {
+  aspect-ratio:1; height:auto; width:100%; border-radius:14px;
+  box-shadow:0 5px 14px #0003; transition:transform .25s var(--ease),filter .22s,outline-color .2s;
+}
+.poster:is(:hover,:focus-visible) .cover {transform:translateY(-4px)}
+.poster:active .cover {transform:translateY(-1px); transition-duration:.09s}
+.poster strong,.metrics {
+  display:block; max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+}
+.poster strong {font-size:13px; font-weight:610; margin:11px 0 3px}
+.metrics {color:#c6c6cb; font-weight:490; font-size:12px; min-height:18px}
+.metrics>span {display:inline-flex; align-items:center; gap:4px}
+.metrics>span+span {margin-left:10px}
+.metrics svg {font-size:14px}
 .poster[aria-pressed=false] .cover {filter:brightness(.88)}
 .poster .cover {outline:2px solid transparent; outline-offset:3px}
 .poster[aria-pressed=true] .cover {outline-color:white}
 .poster[aria-pressed=true] strong {animation:pick-in .23s var(--ease)}
 @keyframes pick-in {from {opacity:.62; translate:0 2px}}
 .poster:hover .cover {filter:brightness(1)}
-.poster:hover img,.game-title:hover img {transform:scale(1.045)}
+.poster:hover img {transform:scale(1.045)}
 .below {padding:0 var(--pad) 46px; position:relative}
 .details {gap:14px; padding:24px 0; margin-bottom:14px}
-.details .cover, .game-row .cover {width:58px; height:58px; border-radius:11px}
+.details .cover {width:58px; height:58px; border-radius:11px}
 .description {flex:1; min-width:0}
 .description p {margin-top:5px; font-size:13px; gap:7px; white-space:nowrap; overflow:hidden}
 .description h2, .description h3 {white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
-.stage.no-game {min-height:68%; padding-bottom:6vh}
+.stage.no-game {justify-content:center; padding-block:90px}
 .empty-art {height:100%; overflow:hidden; background:radial-gradient(ellipse at 73% 57%,#a8a8a8 0,#595959 29%,#303030 49%,#101010 86%)}
 .empty-art img {position:absolute; width:min(44vw,65vh); top:54%; left:73%; transform:translate(-50%,-50%) rotate(8deg); filter:drop-shadow(24px 40px 40px #0008); opacity:.8}
-.subpage {height:100%; display:flex; flex-direction:column; padding:0 var(--panel-pad)}
-.page-head {gap:10px; min-height:80px; padding-right:48px}
-.page-head h1 {font-size:26px; margin-right:auto; font-weight:660; letter-spacing:-.035em}
-.toolbar {margin:0 0 20px; gap:10px}
-.panel-body {
-  flex:1; min-height:0; margin:0 calc(0px - var(--panel-pad)); padding:6px var(--panel-pad) 26px;
-  mask-image:linear-gradient(transparent,#000 6px,#000 calc(100% - 16px),transparent);
-}
-.tab-panel .story, .tab-panel .game-row {background:#ffffff0c; border-color:#ffffff10}
-.tab-panel .story:hover, .tab-panel .game-row:hover {background:#ffffff16}
 .tab-panel .search-field {background:#0003}
-@media(max-height:660px) {
-  .page-head {min-height:66px}
-  .toolbar {margin-bottom:12px}
-}
-@media(max-width:940px) {
-  .tab-panel .stories {grid-template-columns:repeat(2,minmax(0,1fr))}
-}
-:is(.page-head, .toolbar, .details, .game-row, .choices, .toast, .boot)>button:not(.game-title,.play-button,.bare) {
+:is(.details, .choices, .toast, .boot)>button:not(.play-button,.bare) {
   background:var(--panel); border:1px solid var(--line); border-radius:22px; padding:9px 16px;
   font-size:13px; font-weight:560; min-height:37px;
 }
-:is(.page-head, .toolbar, .details, .game-row, .choices, .toast, .boot)>button:not(.game-title,.play-button,.bare):enabled:hover {background:var(--hover); transform:translateY(-1px)}
-:is(.page-head, .toolbar, .details, .game-row, .choices, .toast)>button svg {font-size:16px}
-.toolbar.filters {flex-wrap:wrap}
-.toolbar.filters button[aria-pressed=true],.choices button:first-child {background:var(--text); color:#121212}
-.toolbar.filters button[aria-pressed=true]:hover,.choices button:first-child:hover {background:#e3e3e6}
-.library-list {display:grid; gap:10px}
-.game-row:nth-child(-n+6) {animation:row-in .22s var(--ease) backwards}
-.game-row:nth-child(2) {animation-delay:24ms}
-.game-row:nth-child(3) {animation-delay:48ms}
-.game-row:nth-child(n+4):nth-child(-n+6) {animation-delay:72ms}
+:is(.details, .choices, .toast, .boot)>button:not(.play-button,.bare):enabled:hover {background:var(--hover); transform:translateY(-1px)}
+:is(.details, .choices, .toast)>button svg {font-size:16px}
+.choices button:first-child {background:var(--text); color:#121212}
+.choices button:first-child:hover {background:#e3e3e6}
 @keyframes row-in {from {opacity:.4; translate:0 6px}}
-.game-row {gap:12px; border-radius:16px; background:var(--panel); border:1px solid #ffffff09; padding:12px 18px 12px 12px; transition:background-color .2s,border-color .2s}
-.game-row:is(:hover,:focus-within) {border-color:#ffffff24}
-.game-row .cover {transition:transform .24s var(--ease)}
-.game-row:is(:hover,:focus-within) .cover {transform:scale(1.035)}
-.game-title {gap:16px; text-align:left; justify-content:start; flex:1; min-width:0}
-.game-row .play-button {height:37px; font-size:13px; min-width:95px; box-shadow:none; padding:0 18px}
 .empty {text-align:center; color:var(--muted); font-size:14px; padding:36px}
-.stories {display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:14px}
-.story {
-  border:1px solid var(--line); border-radius:16px; flex-direction:column; justify-content:flex-start;
-  align-items:stretch; text-align:left; gap:14px; padding:19px; background:#19191c;
-  min-height:130px;
-}
-.story:nth-child(-n+6) {animation:rise .25s var(--ease) backwards}
-.toolbar.filters button[aria-pressed=true] {animation:active-choice .22s var(--ease)}
-.story:hover {background:#222226; transform:translateY(-3px); box-shadow:0 9px 23px #0003}
-.story>span {gap:8px; font-size:12px; font-weight:600; color:#d5d5da}
-.story>span>svg:last-child {margin-left:auto; font-size:17px; color:#87878c}
-.story:hover>span>svg:last-child {transform:translate(2px,-2px); color:white}
-.story strong {line-height:1.45; font-size:15px; font-weight:590; overflow-wrap:anywhere; color:#fff}
-.source {width:19px; height:19px; border-radius:5px; flex-shrink:0}
-.status-mark,.bell-mark {background:#207c69; padding:2px; color:white}
-.bell-mark {background:#c65d1a}
 .search-field {flex:1; gap:10px; color:var(--muted); padding:0 15px; background:#19191c; border:1px solid #ffffff1f; border-radius:14px; transition:border-color .24s}
 .search-field:focus-within {border-color:#ffffff70}
 .search-field:focus-within > svg {color:#fff; transform:scale(1.08)}
@@ -317,9 +292,8 @@ dialog::backdrop {background:#04040599; backdrop-filter:blur(6px); animation:fad
   .topbar {gap:7px}
   .profile {padding:5px; width:42px; justify-content:center}
   .profile b {display:none}
-  .toolbar.filters {gap:6px}
-  .toolbar.filters button {padding-inline:12px}
-  .story {padding:15px; min-height:118px}
+  .poster .metrics>span+span {margin-left:7px}
+  .poster .metrics {font-size:11px}
 }
 @media(max-height:650px) {
   .stage {gap:24px; padding-top:85px}

@@ -854,7 +854,6 @@ export default function Settings({ state, section, onSection, notify, refresh, l
       case 'Display': return <>
         <Section title="Launcher">
           {toggle('Interface animations', 'layout.animations', 'Animate navigation, artwork and scrolling independently of Windows.')}
-          {toggle('Latest news on Home', 'layout.news', 'Show headlines below recently played games.')}
         </Section>
         <Section title="Game window">
           <Row label="Horizontal stretch" hint="Widen the picture within the window.">
@@ -899,6 +898,13 @@ export default function Settings({ state, section, onSection, notify, refresh, l
         </Section>
         <Section title="Activity">
           {toggle('Activity history', 'integrations.activity_history', 'Keep a local record of recent games.')}
+          {!!state.activity?.length && <Row label="Recently played">
+            <button type="button" className="cfg-button" disabled={acting} onClick={async () => {
+              if (await confirmAction('Clear activity history?', 'Remove all recent games and play times from this profile.', 'Clear history')) {
+                try { await host('history-clear'); await refresh() } catch (e) { notify(describe(e)) }
+              }
+            }}>Clear history</button>
+          </Row>}
         </Section>
         <Shortcuts notify={notify} />
       </>

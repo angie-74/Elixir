@@ -8,7 +8,7 @@
 }
 .profile-menu::backdrop {background:#0002; backdrop-filter:none}
 .profile-sheet {padding:16px; display:flex; flex-direction:column; gap:12px}
-.profile-heading,.profile-rows button,.account-summary {display:flex; align-items:center}
+.profile-heading,.profile-rows button {display:flex; align-items:center}
 .profile-heading h2 {font-size:16px; margin-right:auto}
 .profile-heading .bare {font-size:15px}
 .profile-sheet p {font-size:12px; line-height:1.5; color:#bebec6}
@@ -38,16 +38,10 @@
 .profile-label {display:grid; min-width:0; gap:3px; flex:1}
 .profile-label strong,.profile-label small {white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .profile-rows button>small {white-space:nowrap}
-.profile-rows small,.account-summary small {font-size:11px; font-weight:500; color:#bebec5}
-.profile-play,.profile-view {font-size:13px; font-weight:620; min-height:38px; border-radius:24px; background:#ffffff10}
-.profile-view:hover {background:#ffffff1f}
+.profile-rows small {font-size:11px; font-weight:500; color:#bebec5}
+.profile-play {font-size:13px; font-weight:620; min-height:38px; border-radius:24px; background:#ffffff10}
 .profile-play {background:#f4f4f6; color:#101014}
 .profile-play:hover {background:white}
-.account-summary {flex:1; min-width:0; text-align:left; justify-content:flex-start; gap:12px}
-.account-summary .profile-label {flex:none; max-width:55%}
-.account-summary>small {font-size:12px; margin-left:auto}
-.profile-switch {padding:9px 12px; color:#dedee1; font-weight:550; font-size:12px; border-radius:18px; background:#ffffff0c}
-.profile-switch:hover {background:#ffffff1c}
 @keyframes profiles-open {from{transform:scale(.96) translateY(-5px);opacity:0}}
 @media(max-width:1080px) {
   .profile.pill {padding:5px}

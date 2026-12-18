@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { launch } from './helper.mjs'
 
-test('Library, News and Settings keep the selected Home backdrop mounted at 840×560', async t => {
+test('Settings preserves the selected backdrop across every dismissal method at 840×560', async t => {
   const activity = ['First game', 'Coastline'].map((title, i) => ({
     title, place: String(100 + i), universe: String(200 + i), creator: 'Studio', seconds: 60,
     duration: '1 min', day: 'Today', playing: false, rejoin: false,
@@ -20,15 +20,16 @@ test('Library, News and Settings keep the selected Home backdrop mounted at 840�
     assert.equal(await image.count(), 1)
     assert.ok(await image.evaluate((current, first) => current === first && current.isConnected, original))
   }
-  for (const name of ['Library', 'News', 'Settings']) {
+  for (const close of ['escape','button','outside']) {
+    const name = 'Settings'
     await tab(name).click()
     const panel = page.getByRole('dialog', { name, exact: true })
     await panel.waitFor({ state: 'visible' })
     const back = panel.getByRole('button', { name: 'Back to Home', exact: true })
     await back.waitFor({ state: 'visible' })
     await sameBackdrop()
-    if (name === 'Library') await page.keyboard.press('Escape')
-    else if (name === 'News') await back.click()
+    if (close === 'escape') await page.keyboard.press('Escape')
+    else if (close === 'button') await back.click()
     else await page.mouse.click(6, 300)
     await panel.waitFor({ state: 'hidden' })
     assert.equal(await tab('Home').getAttribute('aria-current'), 'page')
@@ -53,7 +54,7 @@ test('header pills and tab panel share the same blur without covering content or
     await page.setViewportSize({ width, height })
     const header = await bar.boundingBox()
     assert.ok((await page.locator('.hero').boundingBox()).y >= header.y + header.height)
-    await bar.getByRole('button', { name: 'Library', exact: true }).click()
+    await bar.getByRole('button', { name: 'Settings', exact: true }).click()
     const panel = page.locator('.tab-panel')
     await panel.waitFor({ state: 'visible' })
     const glass = await surface(panel)

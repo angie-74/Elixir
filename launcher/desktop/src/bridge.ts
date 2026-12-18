@@ -14,19 +14,16 @@ export type Game = {
 }
 export type Experience = Pick<Game, 'universe' | 'place' | 'title' | 'creator'>
 export type GameStats = {universe:string; playing?:number; rating?:number}
-export type CatalogGame = Experience & GameStats & {description?:string}
-export type Story = {source: string; title: string; url: string; urgent: boolean}
 export type Choice = {label: string; cancel?: boolean; page?: string}
 export type Question = {title: string; body: string; actions: Choice[]; reply: (index: number) => void}
 
-export type Layout = {animations:boolean; news:boolean; compact?:boolean; pins?:string[]; profilePins?:Record<string,string[]>}
+export type Layout = {animations:boolean; compact?:boolean}
 export const saveLayout = (layout:Layout) => invoke<void>('save_layout',{layout})
 export const startup = () => invoke<{page: string; version: string; layout?:Layout}>('startup')
 export const chrome = (action: string) => invoke<void>('window_action', {action})
 export const chooseApk = () => invoke<string | null>('pick_apk')
 export const chooseJson = () => invoke<string | null>('import_flags')
 export const openLink = (url: string) => invoke<void>('open_external', {url})
-export const news = (refresh=false) => invoke<Story[]>('news',{refresh})
 
 export async function host(action: string, extra: Data = {}): Promise<Data> {
   const result = await invoke<Data>('host', {request: {...extra, action}})
@@ -44,10 +41,6 @@ export async function confirmAction(title: string, body: string, label: string) 
   return await ask(title, body, [{label}, {label:'Cancel', cancel:true}]) === 0
 }
 
-export type ChartCategory = {id:string;name:string}
-export const categories = () => invoke<ChartCategory[]>('chart_categories')
-export const catalog = (query:string, refresh:boolean, category:string) => invoke<CatalogGame[]>('catalog',{query,refresh,category})
-export const profileGames = (user:string, favorites:boolean) => invoke<CatalogGame[]>('profile_games',{user,favorites})
 export const gameStats = (universes:string[]) => invoke<GameStats[]>('game_stats',{universes})
 
 const images = new Map<string, Promise<string | null>>()
@@ -56,7 +49,7 @@ export function artwork(game: Experience, kind: 'banner' | 'icon') {
   const key = kind + ':' + (universe || '0') + ':' + place
   const cached = images.get(key)
   if (cached) return cached
-  const result = invoke<string | null>('artwork', {universe:universe || '0', place, kind:'duration' in game ? kind : 'catalog-' + kind})
+  const result = invoke<string | null>('artwork', {universe:universe || '0', place, kind})
     .catch(() => null)
     .then(url => {
       if (!url && images.get(key) === result) images.delete(key)

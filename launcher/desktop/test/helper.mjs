@@ -4,7 +4,7 @@ import {extname} from 'node:path'
 import {chromium} from 'playwright-core'
 import assert from 'node:assert/strict'
 
-export async function launch(t, {width=1200, height=768, state={}, replies={}, stories=[], media={}, layout, initialPage='home'}={}) {
+export async function launch(t, {width=1200, height=768, state={}, replies={}, media={}, layout, initialPage='home'}={}) {
   const mime = {'.js':'text/javascript','.css':'text/css','.html':'text/html','.png':'image/png','.woff2':'font/woff2','.ico':'image/x-icon'}
   const server = createServer(async (req, res) => {
     try {
@@ -23,14 +23,13 @@ export async function launch(t, {width=1200, height=768, state={}, replies={}, s
   const page = await browser.newPage({viewport:{width,height}})
   page.setDefaultTimeout(5000)
   page.on('pageerror', e => errors.push(e.message))
-  await page.addInitScript(({state, initialPage, media, stories, layout}) => {
+  await page.addInitScript(({state, initialPage, media, layout}) => {
     window.requests = []
     window.state = {activity:[], config:{installed:{version_name:'1.0'}}, ...state}
     window.__TAURI_INTERNALS__ = {
       async invoke(command, args) {
-        if (command === 'startup') return {version:'0.1.64',page:initialPage,layout}
+        if (command === 'startup') return {version:'0.1.65',page:initialPage,layout}
         if (command === 'artwork') return media[args.kind + args.universe] || null
-        if (command === 'news') return stories
         if (command === 'import_flags') return window.importFlags ?? null
         if (command === 'pick_apk') return window.apkPath ?? null
         if (command === 'host') {
@@ -41,15 +40,13 @@ export async function launch(t, {width=1200, height=768, state={}, replies={}, s
           return structuredClone(typeof reply === 'function' ? await reply(request,window.state) : reply ?? window.state)
         }
         window.requests.push({command, ...args})
-        if (['catalog','game_stats','chart_categories','profiles','friends','connections','sync_connections','avatars','profile_games',
-          'marketplace','item_images','avatar','communities','community_images'].includes(command)) {
+        if (command === 'avatars' || command === 'game_stats') {
           const reply = window.replies[command]
-          const fallback = command === 'avatar' ? {image:null,items:[]} : command === 'friends' ? null : []
-          return structuredClone(typeof reply === 'function' ? await reply(args,window.state) : reply ?? fallback)
+          return structuredClone(typeof reply === 'function' ? await reply(args,window.state) : reply ?? [])
         }
       }
     }
-  },{state, initialPage, media, stories, layout})
+  },{state, initialPage, media, layout})
   let fixture = 'window.replies = {};'
   for (const [action, reply] of Object.entries(replies)) {
     const source = typeof reply === 'function' ? reply.toString() : JSON.stringify(reply)
@@ -58,5 +55,21 @@ export async function launch(t, {width=1200, height=768, state={}, replies={}, s
   await page.addInitScript({content:fixture})
   await page.goto('http://127.0.0.1:' + server.address().port)
   await page.waitForSelector('main')
+  return page
+}
+
+export async function launchFlagEditor(t) {
+  const available=Array.from({length:32},(_,i)=>({name:'DFIntTest'+i,type:'int',group:'Quality'}))
+  const page=await launch(t,{width:840,height:560,replies:{
+    'flags-read':{enabled:true,revision:'test',flags:{},available,presets:[]},
+    'global-read':{quality:0,fps:-1,sensitivity:1},
+  }})
+  await page.getByRole('navigation',{name:'Main'}).getByRole('button',{name:'Settings'}).click()
+  await page.getByRole('button',{name:'Fast Flags',exact:true}).click()
+  await page.locator('#flag-search').waitFor()
+  await page.waitForFunction(()=>{
+    const pane=document.querySelector('.cfg-body')
+    return pane && pane.scrollHeight-pane.clientHeight>=120
+  })
   return page
 }

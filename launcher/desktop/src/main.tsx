@@ -1,20 +1,17 @@
 import {useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode} from 'react'
 import {createRoot} from 'react-dom/client'
-import {ArrowUpRight, ArrowRight, CornersOut, DownloadSimple, MagnifyingGlass, Minus, X} from '@phosphor-icons/react'
+import {ArrowRight, CornersOut, DownloadSimple, MagnifyingGlass, Minus, X} from '@phosphor-icons/react'
 import '@fontsource-variable/inter/index.css'
 import './style.css'
-import {GameBackdrop, Home, Library, Cover, SearchField} from './Games'
-import {Charts, ChartShelf, GameDetails} from './Catalog'
-import Friends, {Pins, usePinned, profilePins, type Destination} from './Friends'
+import {GameBackdrop, Home, Cover, SearchField} from './Games'
 import ProfilesMenu, {useAccounts} from './Profiles'
 import {LaunchProgress} from './Progress'
 import {smoothWheel} from './scroll'
-import News, {Source} from './News'
 import Settings, {hasUnsavedSettings, pages, saveSettings} from './Settings'
-import {ask, chrome, host, news, openLink, startup, type Data, type Game, type CatalogGame, type Story, type Question, type Layout} from './bridge'
+import {ask, chrome, host, startup, type Data, type Game, type Question, type Layout} from './bridge'
 
-const tabs = ['Home','Library','Charts','Friends','News','Settings']
-const aliases:Record<string,string> = {activity:'Library', install:'Installation', updates:'Installation',
+const tabs = ['Home','Settings']
+const aliases:Record<string,string> = {activity:'Home', install:'Installation', updates:'Installation',
   'global-settings':'Graphics', 'fast-flags':'Flags', shortcuts:'Integrations', 'crash-logs':'About'}
 
 function Dialog({children, close, name}: {children:ReactNode;close:()=>void;name:string}) {
@@ -41,20 +38,16 @@ function QuestionActions({question,answer}:{question:Question;answer:(index:numb
   </>
 }
 
-function Search({games,stories,select,go,close,explore}:{
-  explore:(term:string)=>void
-  games:Game[];stories:Story[];select:(id:string)=>void;go:(page:string)=>void;close:()=>void
+function Search({games,select,go,close}:{
+  games:Game[];select:(id:string)=>void;go:(page:string)=>void;close:()=>void
 }) {
   const [query, set] = useState('')
   const match = (text:string) => text.toLowerCase().includes(query.trim().toLowerCase())
   const items = [
     ...games.filter(g => match(g.title + ' ' + g.creator)).slice(0,6).map(g =>
-      ({label:g.title, icon:<Cover game={g}/>, kind:'Library', run:()=>{select(g.place); go('Home')}})),
+      ({label:g.title, icon:<Cover game={g}/>, kind:'Recent', run:()=>{select(g.place); go('Home')}})),
     ...pages.filter(([,title]) => match(title)).map(([id,title,Icon]) =>
       ({label:title as string, icon:<Icon/>, kind:'Settings', run:()=>go(id)})),
-    {label:query.trim() ? 'Search Roblox for “' + query.trim() + '”' : 'Search Roblox games', icon:<MagnifyingGlass/>,kind:'Charts',run:()=>explore(query.trim())},
-    ...stories.filter(s => match(s.title + ' ' + s.source)).map(s =>
-      ({label:s.title, icon:<Source name={s.source}/>, kind:'News', run:()=>openLink(s.url)}))
   ]
   const [index, highlight] = useState(0)
   const list = useRef<HTMLDivElement>(null)
@@ -71,11 +64,11 @@ function Search({games,stories,select,go,close,explore}:{
         highlight(Math.max(0, Math.min(items.length - 1, index + (e.key === 'ArrowUp' ? -1 : 1))))
       }
     }}>
-      <SearchField value={query} onChange={s => {set(s);highlight(0)}} placeholder="Search games, settings and news"/>
+      <SearchField value={query} onChange={s => {set(s);highlight(0)}} placeholder="Search recent games and settings"/>
       <div className="results scroll" ref={list}>
         {items.map(({label,kind,icon},i) => <button key={kind + label + i} className={index===i ? 'highlight' : ''}
           onMouseMove={() => highlight(i)} onClick={() => run(i)}>
-          {icon}<strong>{label}</strong><small>{kind}</small>{kind === 'News' ? <ArrowUpRight/> : <ArrowRight/>}
+          {icon}<strong>{label}</strong><small>{kind}</small><ArrowRight/>
         </button>)}
         {!items.length && <p className="empty">No matches found.</p>}
       </div>
@@ -102,17 +95,10 @@ function App() {
   const [section, setSection] = useState('Graphics')
   const [version, setVersion] = useState('')
   const [selection, select] = useState('')
-  const [layout,setLayout] = useState<Layout>({news:true,animations:true})
-  const [destination,navigate] = useState<Destination>({section:'connections'})
+  const [layout,setLayout] = useState<Layout>({animations:true})
   const profiles = useAccounts(state)
-  const account = profiles.selected
   const showProfiles = profiles.show
-  const pinned = usePinned(profilePins(layout, account?.id))
-  const [stories,setStories] = useState<Story[]>([])
-  const [loading,setLoading] = useState(true)
   const [search, setSearch] = useState(false)
-  const [query, changeQuery] = useState('')
-  const [picked, pick] = useState<CatalogGame>()
   const [questions, queue] = useState<Question[]>([])
   const [toast, setToast] = useState('')
   const [dismissed, dismiss] = useState('')
@@ -124,10 +110,6 @@ function App() {
     timer.current = window.setTimeout(() => setToast(''), 5200)
   }, [])
   const report = useCallback((err:unknown) => notify(err instanceof Error ? err.message : String(err)), [notify])
-  const reload = useCallback(async (refresh=true) => {
-    setLoading(true)
-    try {setStories(await news(refresh))} catch (err) {report(err)} finally {setLoading(false)}
-  }, [report])
   const go = useCallback(async (target:string) => {
     const name = target.toLowerCase()
     const route = aliases[name] || [...tabs,...pages.map(([id]) => id)].find(t => t.toLowerCase() === name)
@@ -139,7 +121,6 @@ function App() {
       if (answer === 0) try {await saveSettings()} catch {return}
     }
     setSearch(false)
-    pick(undefined)
     if (route !== next) setSection(route)
     show(next)
     if (next === 'Home') document.querySelector('.home')?.scrollTo({top:0})
@@ -183,19 +164,17 @@ function App() {
       const question = (e as CustomEvent<Question>).detail
       setSearch(false)
       profiles.show(false)
-      pick(undefined)
       queue(old => [...old,question])
     }
     function onError(e:PromiseRejectionEvent) {e.preventDefault(); report(e.reason)}
     window.addEventListener('elixir-question',onQuestion)
     window.addEventListener('unhandledrejection',onError)
     void start()
-    void reload(false)
     return () => {
       window.removeEventListener('elixir-question',onQuestion)
       window.removeEventListener('unhandledrejection',onError)
     }
-  },[start,reload,report])
+  },[start,report])
   useEffect(() => {
     if (layout.animations) return smoothWheel()
   }, [layout.animations, page, section])
@@ -233,7 +212,7 @@ function App() {
       if (document.querySelector('dialog[open]')) return
       if (e.ctrlKey && ['f','k'].includes(e.key)) {
         e.preventDefault()
-        const field = document.querySelector<HTMLInputElement>('#flag-search, .charts .search-field input, .social .search-field input')
+        const field = document.querySelector<HTMLInputElement>('#flag-search')
         if (field && e.key === 'f') field.select()
         else setSearch(true)
       }
@@ -241,36 +220,17 @@ function App() {
       if (e.ctrlKey && e.key === 's') { e.preventDefault(); void saveSettings().catch(report) }
       if (e.key === 'F5' || (e.key === 'r' && e.ctrlKey)) {
         e.preventDefault()
-        if (page === 'Friends') document.querySelector<HTMLButtonElement>('.refresh-social')?.click()
-        else if (page === 'Charts') document.querySelector<HTMLButtonElement>('.charts .refresh-games')?.click()
-        else {
-          if (page !== 'News') void send('activity')
-          if (page !== 'Library') void reload()
-        }
+        void send('activity')
       }
     }
     window.addEventListener('keydown',key)
     return () => window.removeEventListener('keydown',key)
-  },[page,send,go,report,reload])
+  },[send,go,report])
 
-  function explore(value:string) {
-    changeQuery(value)
-    void go('Charts')
-  }
-  function playPicked() {
-    if (!picked) return
-    pick(undefined)
-    void send('play-place',{place:picked.place})
-  }
   const games:Game[] = state.activity || []
   const current = games.find(g => g.place === selection) || games[0]
-  function openSocial(section:string,user?:string) {
-    navigate({section,user})
-    void go('Friends')
-  }
   const props = {games,state,go,send,select}
   const question = questions[0]
-  const installed = !!state.config?.installed?.version_name
   async function addAccount() {
     await send('add-account')
     await profiles.refresh()
@@ -285,10 +245,10 @@ function App() {
       <button title={'Elixir ' + version} aria-label="About Elixir" className="brand" onClick={() => go('About')}><img src="/elixir.png" alt="" draggable={false}/></button>
       <nav className="tabs pill" aria-label="Main">
         <span className="thumb" style={{width:'calc((100% - 8px) / ' + tabs.length + ')',transform:'translateX(' + tabs.indexOf(page)*100 + '%)'}}/>
-        {tabs.map(tab => <button key={tab} aria-current={page===tab?'page':undefined} onClick={() => tab === 'Friends' ? openSocial('connections') : go(tab)}>{tab}</button>)}
+        {tabs.map(tab => <button key={tab} aria-current={page===tab?'page':undefined} onClick={() => go(tab)}>{tab}</button>)}
       </nav>
       <div className="drag" data-tauri-drag-region=""/>
-      <ProfilesMenu switchView={()=>{if (page==='Friends') navigate({section:'connections'})}} profiles={profiles} state={state} view={()=>openSocial('people',account?.id)} play={openRoblox} add={addAccount}/>
+      <ProfilesMenu profiles={profiles} state={state} play={openRoblox} add={addAccount}/>
       <button className="pill utility" aria-label="Installation" title="Installation and updates" onClick={() => go('Installation')}><DownloadSimple size={18}/></button>
       <button className="pill utility" aria-label="Search" title="Search  Ctrl+K" onClick={() => setSearch(true)}><MagnifyingGlass size={18}/></button>
       <div className="pill window-controls">
@@ -298,19 +258,9 @@ function App() {
       </div>
     </header>
     {!ready ? <div className="boot" role="status">{failure ? <>{failure}<button onClick={start}>Retry</button></> : <img alt="Starting Elixir" src="/elixir.png"/>}</div> :
-      page === 'Home' ? <Home {...props} showNews={layout.news} current={current} stories={stories} loading={loading}>
-        <Pins pinned={pinned} visit={user=>openSocial('people',user)}/>
-        <ChartShelf pick={pick} explore={() => explore('')}/>
-      </Home> :
+      page === 'Home' ? <Home {...props} current={current}/> :
       <TabPanel name={page} back={() => go('Home')}>
-      {page === 'Library' ? <Library {...props}/> :
-      page === 'Charts' ? <Charts pick={pick} query={query} change={changeQuery}/> :
-      page === 'Friends' ? <Friends key={account?.id || 'local'} layout={layout} onLayout={setLayout} target={destination} navigate={navigate}
-        account={account} switchProfile={()=>profiles.show(true)}
-        pinned={pinned} pick={pick} localUser={account?.id || (!profiles.choice ? state.lastProfileId : undefined)} busy={!!state.busy}
-        installed={installed} openClient={openRoblox}/> :
-      page === 'News' ? <News stories={stories} loading={loading} refresh={reload}/> :
-      <main className="settings-frame"><Settings state={state} layout={layout} onLayout={setLayout} section={section} onSection={setSection} notify={notify} refresh={refresh}/></main>}
+        <main className="settings-frame"><Settings state={state} layout={layout} onLayout={setLayout} section={section} onSection={setSection} notify={notify} refresh={refresh}/></main>
       </TabPanel>}
     {state.busy ? <LaunchProgress message={state.status || message || 'Working…'} value={state.progress}
       cancel={state.canCancelLaunch ? () => {void send('launch-cancel')} : undefined}/> : message &&
@@ -318,10 +268,7 @@ function App() {
         <span>{message}</span>
         <button className="bare" aria-label="Dismiss" onClick={() => {setToast(''); dismiss(state.status)}}><X/></button>
       </aside>}
-    {picked && <Dialog name={picked.title} close={() => pick(undefined)}>
-      <GameDetails game={picked} state={state} close={() => pick(undefined)} play={playPicked}/>
-    </Dialog>}
-    {search && <Search explore={explore} games={games} stories={stories} select={select} go={go} close={() => setSearch(false)}/>}
+    {search && <Search games={games} select={select} go={go} close={() => setSearch(false)}/>}
     {question && <Dialog name={question.title} close={() => answer(question.actions.findIndex(a => a.cancel))}>
       <h2>{question.title}</h2><p>{question.body}</p>
       <QuestionActions question={question} answer={answer}/>

@@ -130,23 +130,6 @@ fn allowed_link(raw: &str) -> Option<Url> {
             .is_some_and(|s| {
                 s.bytes().all(|b| b.is_ascii_digit()) && s.parse::<u64>().unwrap_or(0) > 0
             }),
-        "devforum.roblox.com" => {
-            url.path() == "/" || url.path().starts_with("/t/") || url.path().starts_with("/c/")
-        }
-        "status.roblox.com" => {
-            url.path() == "/"
-                || url.path().starts_with("/pages/incident/")
-                || url.path().starts_with("/pages/maintenance/")
-                || url.path().starts_with("/incidents/")
-        }
-        "about.roblox.com" | "corp.roblox.com" => {
-            url.path() == "/newsroom" || url.path().starts_with("/newsroom/")
-        }
-        "news.google.com" => {
-            url.path().starts_with("/rss/articles/")
-                || url.path().starts_with("/articles/")
-                || url.path() == "/search"
-        }
         _ => false,
     };
     valid.then_some(url)
@@ -279,9 +262,6 @@ mod tests {
         for link in [
             "https://www.roblox.com/games/123",
             "https://github.com/angie-74/Elixir",
-            "https://devforum.roblox.com/t/test/91",
-            "https://about.roblox.com/newsroom/article",
-            "https://status.roblox.com/incidents/abc123",
         ] {
             assert!(allowed_link(link).is_some(), "{link}");
         }
@@ -291,8 +271,8 @@ mod tests {
             "https://www.roblox.com/games/0",
             "https://www.roblox.com/home",
             "https://github.com/angie-74/Elixir/releases/latest/download/Elixir.exe",
-            "https://devforum.roblox.com.example.org/t/test",
-            "https://name@devforum.roblox.com/t/target",
+            "https://www.roblox.com.example.org/games/123",
+            "https://name@www.roblox.com/games/123",
             "https://www.roblox.com:12345/games/123",
         ] {
             assert!(allowed_link(link).is_none(), "{link}");

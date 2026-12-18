@@ -22,21 +22,15 @@ Elixir runs the x86_64 Android client directly on x64 Windows. Use **Settings �
 
 ## Desktop launcher
 
-Home shows the selected game and a **Continue** row from Elixir history on this PC. Select a cover and press **Play**. **Library** lists your activity, play time and available servers.
+**Home** shows recent games from this PC in the **Continue** row. Select a cover and press **Play**. **Details** shows play time and lets you rejoin a recent server when available. Press **Ctrl+K** to search recent games and settings.
 
-**Charts** shows live categories including Top Trending, Up-and-Coming and Fun with Friends. Search for a game, select its cover to see the details, then press **Play**. Press **Ctrl+K** for local games, news and settings or choose **Search Roblox** to send a query to Roblox.
-
-Open **Roblox profiles** at the top of Elixir and select a name. The checkmark shows which account **Play**, **Rejoin server**, **Open Roblox**, and **Friends** use. Elixir remembers the selected Roblox ID on this PC, including when a browser link starts the launcher. Check the @username if two names match. To add an account, select **Sign in with Roblox** or **Sign in with another account** and finish signing in inside Roblox.
+Open **Roblox profiles** at the top of Elixir and select a name. The checkmark shows which account **Play**, **Rejoin server**, and **Open Roblox** use. Elixir remembers the selected Roblox ID on this PC, including when a browser link starts the launcher. Check the @username if two names match. To add an account, select **Sign in with Roblox** or **Sign in with another account** and finish signing in inside Roblox.
 
 To play on two accounts, reopen Elixir while Roblox is running, select a different saved profile, and press **Play**. Elixir opens another window for that account or uses its existing window. If you’re already playing in that window, you can choose **Join** or **Stay**. Public game links use the same selection. If the profile becomes unavailable, select another account before playing.
 
-**Friends → Connections** loads the last list for your selected account, then refreshes it automatically when you open the page and every three minutes while it’s visible. [Roblox requires sign-in to list connections](https://devforum.roblox.com/t/official-list-of-deprecated-web-endpoints/62889/128). If prompted, use **Sign in on Roblox** with the account you selected in Elixir. This sign-in is separate from the game.
+To remove one game from Continue, open **Details** and select **Remove from history**. To clear all recent games or turn off activity history, open **Settings → Integrations**.
 
-Each profile has its own browser sign-in and list of connection IDs on this PC. Elixir checks the account before loading names and pictures. Search the whole list or page through it. A cancelled sign-in or failed refresh leaves the previous list in place.
-
-Use **Find people** to look up and pin profiles by username or Roblox ID. Open Roblox to manage requests and messages. You can also browse public avatars, communities and Marketplace items in Elixir.
-
-In **Settings → Display**, save **Interface animations** to control launcher motion and smooth scrolling independently of Windows. You can also hide news on Home. Use **Settings → Installation** to manage Roblox versions. The **Fast Flags** page
+In **Settings → Display**, save **Interface animations** to control launcher motion and smooth scrolling independently of Windows. Use **Settings → Installation** to manage Roblox versions. The **Fast Flags** page
 includes presets, a searchable editor and JSON import. **Mods** manages local assets.
 
 ## Discord Rich Presence

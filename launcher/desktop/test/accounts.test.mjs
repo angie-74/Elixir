@@ -51,25 +51,10 @@ test('first sign-in is explicit and never asks for a password in Elixir',async t
   assert.deepEqual(await actions(page),[{action:'add-account'}])
 })
 
-test('switching profiles changes launch selection and keeps pinned connections separate',async t=>{
-  const page=await withProfiles(t,{layout:{news:true,animations:true,profilePins:{'101':['300']}},replies:{
-    friends:({user})=>({id:user,name:'public_'+user,displayName:'Visitor',count:24}),
-    profiles:({ids})=>ids.map(id=>({id,name:'public_'+id,displayName:'Visitor'})),
-  }})
-  await profile(page).getByText('One').waitFor()
-  await button(page,'Friends').click()
-  await page.getByText('24 connections on Roblox').waitFor()
-  await page.locator('.connection-card').getByText('@public_300').waitFor()
-  assert.equal(await button(page,'Import').count(),0)
-  await button(page,'Switch profile').click()
-  await row(page,other).click()
-  await profile(page).getByText('Two').waitFor()
-  await page.getByText('No pinned profiles yet').waitFor()
-  assert.equal(await page.locator('.connection-card').count(),0)
-  await profile(page).click()
-  await row(page,primary).click()
-  await profile(page).getByText('One').waitFor()
-  await page.locator('.connection-card').waitFor()
+test('switching profiles twice changes the native selection without launching',async t=>{
+  const page=await withProfiles(t)
+  await select(page,other)
+  await select(page,primary)
   assert.deepEqual(await actions(page),[selection(other.id),selection(primary.id)])
 })
 
@@ -218,40 +203,31 @@ test('a long list scrolls inside the profile menu and retains the selected ID',a
   assert.deepEqual(await actions(page),[selection(accounts.at(-1).id)])
 })
 
-test('one profile choice applies to direct opens, replay, rejoin and chart launches',async t=>{
-  const page=await withProfiles(t,{width:840,height:560,state:{running:true,activity:[game]},replies:{catalog:[game]}})
+test('one profile choice applies to direct opens, replay and rejoin',async t=>{
+  const page=await withProfiles(t,{width:840,height:560,state:{running:true,activity:[game]}})
   await select(page,other)
   await button(page,'Play').click()
+  await button(page,'Details').click()
   await button(page,'Open Roblox').click()
-  await button(page,'Library').click()
   await button(page,'Rejoin server').click()
-  await button(page,'Friends').click()
-  await button(page,'Open Roblox').click()
-  await button(page,'Charts').click()
-  await button(page,game.title).click()
-  await button(page.getByRole('dialog',{name:game.title}),'Play').click()
-  await page.waitForFunction(()=>window.requests.some(r=>r.action==='play-place'))
   assert.deepEqual(await actions(page),[
     selection(other.id),
     {action:'replay',place:game.place},
     {action:'play'},
     {action:'replay',place:game.place,sameServer:true},
-    {action:'play'},
-    {action:'play-place',place:game.place},
   ])
   assert.equal(await page.locator('dialog[open]').count(),0)
 })
 
-test('profile headshots and View profile use exact IDs even beyond JavaScript integer precision',async t=>{
+test('profile headshots and selection use exact IDs even beyond JavaScript integer precision',async t=>{
   const first={...primary,id:'9007199254740992'}
   const saved={...other,id:'9007199254740993'}
   const noPhoto={id:'303',displayName:'No photo',username:'unpictured',status:'saved'}
   const page=await withProfiles(t,{state:{activeProfile:first,accounts:[first,saved,noPhoto]},replies:{
-    avatars:[{id:saved.id,image:'/newsroom.png'},{id:first.id,image:'/elixir.png'}],
-    friends:({user})=>({id:user,name:'user_two',displayName:'Two',count:8}),
+    avatars:[{id:saved.id,image:'/elixir.png#saved'},{id:first.id,image:'/elixir.png'}],
   }})
   await profile(page).click()
-  for (const [person,src] of [[first,'/elixir.png'],[saved,'/newsroom.png']]) {
+  for (const [person,src] of [[first,'/elixir.png'],[saved,'/elixir.png#saved']]) {
     const photo=row(page,person).locator('img')
     await photo.waitFor()
     assert.equal(await photo.getAttribute('src'),src)
@@ -262,9 +238,8 @@ test('profile headshots and View profile use exact IDs even beyond JavaScript in
   await row(page,saved).click()
   await profile(page).getByText('Two').waitFor()
   await profile(page).click()
-  await button(menu(page),'View profile').click()
-  await page.getByRole('textbox',{name:'Username or user ID'}).waitFor()
-  await page.waitForFunction(id=>window.requests.some(r=>r.command==='friends' && r.user===id),saved.id)
+  assert.equal(await button(menu(page),'View profile').count(),0)
+  assert.equal(await row(page,saved).getAttribute('aria-pressed'),'true')
   assert.deepEqual(await actions(page),[selection(saved.id)])
 })
 
