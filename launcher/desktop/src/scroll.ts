@@ -1,4 +1,5 @@
 export function smoothWheel() {
+  const reduced = window.matchMedia('(prefers-reduced-motion: reduce)')
   let active: HTMLElement | undefined
   let frame = 0
   let target = 0
@@ -13,7 +14,7 @@ export function smoothWheel() {
 
   function step(now:number) {
     const pane = active
-    if (!pane?.isConnected || Math.abs(previous - pane.scrollTop) > 1) return stop()
+    if (reduced.matches || !pane?.isConnected || Math.abs(previous - pane.scrollTop) > 1) return stop()
     const distance = target - previous
     const elapsed = Math.max(1, Math.min(now - lastTime, 64))
     const next = Math.abs(distance) < 2 ? target : previous + distance * (1 - Math.exp(-elapsed / 58))
@@ -28,7 +29,7 @@ export function smoothWheel() {
   }
 
   function wheel(event:WheelEvent) {
-    if (event.ctrlKey || event.shiftKey || event.defaultPrevented || !event.deltaY || event.deltaX) return
+    if (reduced.matches || event.ctrlKey || event.shiftKey || event.defaultPrevented || !event.deltaY || event.deltaX) return
     if (event.deltaMode === 0 && Math.abs(event.deltaY) < 40) return stop()
     for (const pane of event.composedPath()) {
       if (!(pane instanceof HTMLElement)) continue

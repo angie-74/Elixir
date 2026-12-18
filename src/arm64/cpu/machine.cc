@@ -138,14 +138,102 @@ extern "C" int arm_cas(u64 address, const void* expected, const void* data, unsi
   }
 }
 
+template<class T>
+bool GuardedTransfer(void* out, const void* in) {
+  __try {
+    static auto* volatile copy = &Transfer<T>;
+    copy(out, in);
+    return true;
+  } __except (MemoryFilter(GetExceptionCode())) {
+    return false;
+  }
+}
+
+#define FIXED_TRANSFER(BYTES, T) \
+  extern "C" bool arm_read_##BYTES(u64 address, void* out) { \
+    return address >= 65536 && GuardedTransfer<T>(out, reinterpret_cast<const void*>(address)); \
+  } \
+  extern "C" bool arm_write_##BYTES(u64 address, const void* input) { \
+    return address >= 65536 && GuardedTransfer<T>(reinterpret_cast<void*>(address), input); \
+  }
+FIXED_TRANSFER(1, std::uint8_t)
+FIXED_TRANSFER(2, std::uint16_t)
+FIXED_TRANSFER(4, std::uint32_t)
+FIXED_TRANSFER(8, u64)
+FIXED_TRANSFER(16, Vec)
+#undef FIXED_TRANSFER
+
+template<class T>
+__declspec(noinline) u64 FetchValue(u64 address) {
+  T value;
+  std::memcpy(&value, reinterpret_cast<const void*>(address), sizeof(T));
+  return value;
+}
+
+template<class T>
+u64 Fetch(u64 address) {
+  if (address < 65536) return UINT64_MAX;
+  __try {
+    static auto* volatile load = &FetchValue<T>;
+    return load(address);
+  } __except (MemoryFilter(GetExceptionCode())) {
+    return UINT64_MAX;
+  }
+}
+
+extern "C" u64 arm_fetch_1(u64 address) { return Fetch<std::uint8_t>(address); }
+extern "C" u64 arm_fetch_2(u64 address) { return Fetch<std::uint16_t>(address); }
+extern "C" u64 arm_fetch_4(u64 address) { return Fetch<std::uint32_t>(address); }
+
+struct RunArgs {
+  void* cpu;
+  std::uintptr_t block;
+  const void* slots;
+  std::uint64_t ret;
+  std::uint64_t epoch;
+  std::uint64_t generation;
+  unsigned budget;
+  unsigned fault_offset;
+  std::uint64_t fault_address;
+};
+
+static_assert(offsetof(RunArgs, fault_offset) == 52 && offsetof(RunArgs, fault_address) == 56 && sizeof(RunArgs) == 64);
+
+static int DispatchFault(EXCEPTION_POINTERS* info, std::uintptr_t entry, RunArgs* args,
+                         std::size_t size) noexcept {
+  const auto& record = *info->ExceptionRecord;
+  const auto& context = *info->ContextRecord;
+  if ((record.ExceptionCode != EXCEPTION_ACCESS_VIOLATION && record.ExceptionCode != EXCEPTION_IN_PAGE_ERROR) ||
+      record.NumberParameters < 2 || record.ExceptionInformation[0] > 1 ||
+      context.Rip - entry >= size || context.Rbx != reinterpret_cast<std::uintptr_t>(args->cpu))
+    return EXCEPTION_CONTINUE_SEARCH;
+  if (context.Rip - entry < 256 || (context.Rdx >> 32) > 252 || (context.Rdx >> 32 & 3) != 0)
+    return EXCEPTION_CONTINUE_SEARCH;
+  args->fault_offset = static_cast<unsigned>(context.Rdx >> 32);
+  args->fault_address = context.Rax;
+  return EXCEPTION_EXECUTE_HANDLER;
+}
+
+extern "C" __declspec(noinline) bool arm_dispatch(std::uintptr_t entry, RunArgs* args, std::size_t size) {
+  __try {
+    reinterpret_cast<void (*)(RunArgs*)>(entry)(args);
+    return true;
+  } __except (DispatchFault(GetExceptionInformation(), entry, args, size)) {
+    return false;
+  }
+}
+
 extern "C" u64 arm_clock() {
   return static_cast<u64>(std::chrono::duration_cast<std::chrono::nanoseconds>(
       std::chrono::steady_clock::now().time_since_epoch()).count());
 }
 
+extern "C" bool arm_leaf(Invocation* call, unsigned immediate, Registers* regs) noexcept {
+  return call->leaf && call->leaf(call->context, immediate, *regs);
+}
+
 extern "C" bool arm_service(Invocation* call, unsigned immediate, Registers* regs) noexcept {
   try {
-    if (call->leaf && call->leaf(call->context, immediate, regs->pc, regs->sp, regs->x[0])) return true;
     trace::Scope host_service("arm.host", 1500);
     if (!call->service) {
       call->error = "Unhandled ARM64 SVC " + std::to_string(immediate);
@@ -164,7 +252,7 @@ extern "C" bool arm_service(Invocation* call, unsigned immediate, Registers* reg
 extern "C" bool arm_tracing() { return trace::Enabled(); }
 
 extern "C" void arm_metrics(u64 blocks, u64 compiled, u64 compile_us, u64 lock_us, u64 bytes) {
-  trace::Counter("jit.dispatched", blocks);
+  trace::Counter("jit.entries", blocks);
   trace::Counter("jit.compiled", compiled);
   trace::Counter("jit.compile_us", compile_us);
   trace::Counter("jit.lock_us", lock_us);
@@ -175,6 +263,7 @@ extern "C" unsigned arm_run(Registers*, Invocation*, u64, u64*);
 extern "C" void arm_stop();
 extern "C" void arm_invalidate(u64, std::size_t);
 extern "C" void arm_release();
+extern "C" bool arm_cache_stats(u64* values);
 
 bool Invoke(Registers& regs, Service service, void* context, std::string& error, LeafService leaf) {
   error.clear();
@@ -196,6 +285,16 @@ bool Invoke(Registers& regs, Service service, void* context, std::string& error,
     error = text;
   }
   return false;
+}
+
+std::string CacheReport() {
+  u64 values[5]{};
+  if (!arm_cache_stats(values)) return {};
+  char text[224];
+  std::snprintf(text, sizeof(text), "ARM64 translation cache: %llu MiB used, %llu committed, %llu limit; "
+                                    "%llu resets for capacity, %llu for modified code",
+                values[0] >> 20, values[1] >> 20, values[2] >> 20, values[3], values[4]);
+  return text;
 }
 
 void StopAll() noexcept { arm_stop(); }

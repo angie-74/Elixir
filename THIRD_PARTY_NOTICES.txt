@@ -785,3 +785,22 @@ Roblox Newsroom, https://about.roblox.com/icons/apple-icon.png
 Roblox Developer Forum, https://cdn.foundation.roblox.com/current/RobloxStudio.ico
 Google News, https://news.google.com/
 The respective owners retain their rights in the icons.
+
+Digitalis and AOSP Berberis
+---------------------------
+
+DigitalisX64/digitalis, Copyright (C) 2026 utzcoz.
+Digitalis builds on Android Open Source Project Berberis, Copyright Google LLC.
+Licensed under the Apache License, Version 2.0. See LICENSE.
+
+Elixir implements selected ARM64 integer, vector and permutation translations
+in Rust for its Windows x64 runtime. The modified implementation lives in
+src/arm64/cpu/rust/arithmetic.rs and src/arm64/cpu/rust/packed.rs.
+
+Project https://github.com/DigitalisX64/digitalis
+Upstream implementation https://github.com/DigitalisX64/platform_frameworks_libs_binary_translation/tree/a9749e0ab28e3ca1825e8bfa848e4081888f328c/lite_translator/arm64_to_x86_64
+Source files
+- lite_translator_integer_ctrl.inc
+- lite_translator_int_carry_excl.inc
+- lite_translator_simd_three_same.inc
+- lite_translator_simd_three_diff_perm.inc

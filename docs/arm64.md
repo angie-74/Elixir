@@ -17,6 +17,16 @@ Elixir verifies the APK signatures, version and engine architecture. A split ins
 
 Both installations can coexist. The active architecture selects the installed release, download list, update preference, and rollback record. Each installation keeps its own libraries and assets. Both choices use the same Elixir profile and existing account folders. Additional windows keep their existing per-instance data folders.
 
+## Unofficial local APKs
+
+**Settings → Installation → Allow unofficial APKs** is off by default. Enable it only for a standalone APK from a publisher you trust. Choose the matching architecture, select **Choose APK**, review the signer and SHA-256 file digest, then confirm **Install APK**.
+
+Elixir still checks the Android package name, selected engine, version and APK signature. A [valid Android signature](https://developer.android.com/studio/publish/app-signing) establishes who signed a file only if you can independently identify the certificate. Elixir labels other signers **Unofficial**. Added assets and changed native libraries remain in the package. Native code can use your Windows permissions and access local data, including data from your other Elixir installations. A separate installation folder provides no security isolation.
+
+Approval applies to one file. If its bytes change, select it again. A local copy gets a directory with a digest suffix, and can coexist with the official release of the same version. To return to an official build, use **Install official** when available, select another official release or use rollback. Disabling the option affects future imports and leaves already installed files in place. Automatic downloads, split APKs, APKM and XAPK packages still require the official publisher.
+
+Run the [local APK tests](../tests/windows/local-apk/README.md) to check the installer with generated packages without launching APK code.
+
 ## Files
 
 For a normal installation the data root is `%LOCALAPPDATA%\Elixir`. A portable setup uses the launcher's `data` folder.
@@ -39,6 +49,10 @@ Threads share a bounded translation cache. Each thread keeps its own registers a
 
 ARM is experimental. Some instruction extensions and Android interfaces are unsupported. If a build fails during translation, keep the error code and the guest location from the session log. Switch to **x86_64** if you need the direct execution path.
 
+The Rust translator adapts integer and SIMD translation techniques from [Digitalis](https://github.com/DigitalisX64/digitalis), an Android port of the Berberis translation framework. It emits x64 operations for extended arithmetic, bit counts, byte reversal, extraction, vector multiply and accumulate, comparisons and lane permutations. The implementation uses Elixir's register layout, Windows calling conventions and [x64 unwind tables](https://learn.microsoft.com/en-us/cpp/build/exception-handling-x64). It falls back to the corresponding instruction handlers when the host lacks a required CPU feature. See [third-party notices](../THIRD_PARTY_NOTICES.txt) for attribution and source revisions.
+
+A 512 MiB virtual reservation grows in 2 MiB steps. The memory limit applies per game process. If incremental mappings are unavailable, Elixir uses a smaller fixed cache. The runtime tracks translated guest pages to avoid resets for unrelated mapping changes. Session logs report code usage, committed memory, capacity resets and resets for modified code.
+
 ## Building and testing
 
 The Windows build needs Rust for the x86_64-pc-windows-msvc target. CMake compiles the translator as a static library with optimization level 3, fat link-time optimization and one code generation unit. The Rust translator uses the standard library and Windows APIs. To build only the direct Android path, configure with `-DELIXIR_ARM64=OFF`.
@@ -53,8 +67,8 @@ Run `tools/measure_startup.ps1` in PowerShell. Pass the game client, installed v
 ./tools/measure_startup.ps1 -Client $client -AppDirectory $app -GuestRuntime $libraries -ClientSettings $settings -VersionCode $version -Abi arm64-v8a -Pairs 3
 ```
 
-Each pair launches a fresh profile and then reopens it in another process. The OS file cache and display driver caches can stay warm across runs. The timer starts just before process creation. The harness checks the first-frame log every 80 ms. It reports the median and nearest-rank P95. Small samples make P95 sensitive to a single slow launch. Local logs and test data remain in the printed temporary directory. Keep those files private.
+Each pair launches a fresh profile and then reopens it in another process. The OS file cache and display driver caches can stay warm across runs. The timer starts just before process creation. The harness checks the first-frame log every 80 ms. It reports the median and nearest-rank P95. Small samples make P95 sensitive to a single slow launch. The Throttle column distinguishes a normal release from a safety timeout, a still-active throttle and a missing signal. ThrottleMs measures the interval between the first activation and deactivation in the Roblox log. A frame may be presented before deactivation. Local logs and test data remain in the printed temporary directory. Keep those files private.
 
-Use `-Trace` for separate diagnostic runs, or set `ELIXIR_STARTUP_TRACE=1` when starting the client. The game data directory receives `startup-<pid>.csv`. Timestamps and durations are in microseconds relative to runtime entry. Look for `vulkan.first_present` for the first successful presentation and `frame.reported` for the main loop's observation. Scopes on different threads can overlap, and nested scopes include child time. The cycle column is a delta for timed scopes without a minimum threshold. A zero in that column can mean no measurement. Process counters are cumulative. JIT counters are per-thread batches and can omit a partial final batch. Tracing adds overhead and disables chaining of newly compiled short loops while recording. Discard truncated traces marked `trace.overflow`. Thread stall sampling is separately available through `ELIXIR_STALL_PROFILER=1`.
+Use `-Trace` for separate diagnostic runs, or set `ELIXIR_STARTUP_TRACE=1` when starting the client. The game data directory receives `startup-<pid>.csv`. Timestamps and durations are in microseconds relative to runtime entry. Look for `vulkan.first_present` for the first successful presentation and `frame.reported` for the main loop's observation. Scopes on different threads can overlap, and nested scopes include child time. The cycle column is a delta for timed scopes without a minimum threshold. A zero in that column can mean no measurement. Process counters are cumulative. JIT counters are per-thread batches and can omit a partial final batch. Tracing keeps block linking enabled. The `jit.entries` counter measures entries into generated code. One entry can execute several linked blocks. Use untraced runs to compare launch speed. Discard truncated traces marked `trace.overflow`. Thread stall sampling is separately available through `ELIXIR_STALL_PROFILER=1`.
 
 The Vulkan cache directory uses a format version and checks vendor, device, driver, UUID and file integrity before use. Compatible empty guest caches can reuse previously compiled pipelines. Guest-supplied data and caches with special creation flags stay under the application's control. The shader caching setting controls disk persistence.

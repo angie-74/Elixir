@@ -19,9 +19,9 @@ struct Registers {
 };
 
 using Service = bool (*)(void* context, std::uint32_t immediate, Registers& regs, std::string& error);
-using LeafService = bool (*)(void* context, std::uint32_t immediate, std::uint64_t pc, std::uint64_t sp,
-                             std::uint64_t& x0) noexcept;
+using LeafService = bool (*)(void* context, std::uint32_t immediate, Registers& regs) noexcept;
 bool Invoke(Registers& regs, Service service, void* context, std::string& error, LeafService leaf = nullptr);
+std::string CacheReport();
 void StopAll() noexcept;
 void Invalidate(std::uint64_t address, std::size_t bytes);
 void ReleaseThread() noexcept;

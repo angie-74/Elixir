@@ -2,13 +2,15 @@
 .poster,.catalog-card {
   flex-direction:column; align-items:flex-start; justify-content:flex-start;
   gap:0; text-align:left; min-width:0; border-radius:14px;
-  animation:rise .34s var(--ease) backwards;
 }
+.poster:nth-child(-n+9),.catalog-card:nth-child(-n+8) {animation:rise .26s var(--ease) backwards}
+.poster:nth-child(n+10) img,.catalog-card:nth-child(n+9) img {animation:none}
 .poster .cover,.catalog-card .cover {
   aspect-ratio:1; height:auto; width:100%; border-radius:14px;
-  box-shadow:0 5px 14px #0003; transition:transform .25s var(--ease),filter .22s;
+  box-shadow:0 5px 14px #0003; transition:transform .25s var(--ease),filter .22s,outline-color .2s;
 }
-.poster:hover .cover,.catalog-card:hover .cover {transform:translateY(-4px)}
+.poster:is(:hover,:focus-visible) .cover,.catalog-card:is(:hover,:focus-visible) .cover {transform:translateY(-4px)}
+.poster:active .cover,.catalog-card:active .cover {transform:translateY(-1px); transition-duration:.09s}
 .catalog-card:hover img {transform:scale(1.045)}
 .poster strong,.catalog-card strong,.metrics {
   display:block; max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
@@ -34,7 +36,8 @@
 .chart-row .catalog-grid {grid-template-columns:repeat(6,minmax(0,1fr))}
 .chart-row .catalog-grid > :nth-child(n+7) {display:none}
 .charts .catalog-card .cover {background:#ffffff10}
-.loading-games span {background:#ffffff0d; aspect-ratio:1; border-radius:14px; animation:fade .9s ease-in-out infinite alternate}
+.loading-games {animation:fade .48s var(--ease)}
+.loading-games span {background:#ffffff0d; aspect-ratio:1; border-radius:14px}
 .catalog-empty {display:flex; gap:14px; padding:32px 0; justify-content:center; align-items:center; font-size:14px; color:var(--muted); overflow-wrap:anywhere}
 .catalog-empty button {color:white}
 .dialog-inner:has(.experience) {padding:0}

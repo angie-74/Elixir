@@ -2,15 +2,50 @@ use crate::{Cpu, Op};
 use std::sync::atomic::{fence, Ordering};
 
 unsafe extern "C" {
-    fn arm_read(addr: u64, out: *mut u128, bytes: u32) -> bool;
-    fn arm_write(addr: u64, data: *const u128, bytes: u32) -> bool;
+    pub(super) fn arm_fetch_1(addr: u64) -> u64;
+    pub(super) fn arm_fetch_2(addr: u64) -> u64;
+    pub(super) fn arm_fetch_4(addr: u64) -> u64;
+    pub(super) fn arm_read_1(addr: u64, out: *mut u8) -> bool;
+    pub(super) fn arm_write_1(addr: u64, data: *const u8) -> bool;
+    pub(super) fn arm_read_2(addr: u64, out: *mut u8) -> bool;
+    pub(super) fn arm_write_2(addr: u64, data: *const u8) -> bool;
+    pub(super) fn arm_read_4(addr: u64, out: *mut u8) -> bool;
+    pub(super) fn arm_write_4(addr: u64, data: *const u8) -> bool;
+    pub(super) fn arm_read_8(addr: u64, out: *mut u8) -> bool;
+    pub(super) fn arm_write_8(addr: u64, data: *const u8) -> bool;
+    pub(super) fn arm_read_16(addr: u64, out: *mut u8) -> bool;
+    pub(super) fn arm_write_16(addr: u64, data: *const u8) -> bool;
     fn arm_cas(addr: u64, expected: *const u128, data: *const u128, bytes: u32) -> i32;
+}
+
+#[inline(always)]
+unsafe fn load_bytes(addr: u64, out: *mut u8, bytes: u32) -> bool {
+    match bytes {
+        1 => arm_read_1(addr, out),
+        2 => arm_read_2(addr, out),
+        4 => arm_read_4(addr, out),
+        8 => arm_read_8(addr, out),
+        16 => arm_read_16(addr, out),
+        _ => false,
+    }
+}
+
+#[inline(always)]
+unsafe fn store_bytes(addr: u64, data: *const u8, bytes: u32) -> bool {
+    match bytes {
+        1 => arm_write_1(addr, data),
+        2 => arm_write_2(addr, data),
+        4 => arm_write_4(addr, data),
+        8 => arm_write_8(addr, data),
+        16 => arm_write_16(addr, data),
+        _ => false,
+    }
 }
 
 #[inline]
 fn read(c: &mut Cpu, addr: u64, size: u32) -> Option<u128> {
     let mut out = 0u128;
-    if unsafe { arm_read(addr, &mut out, size) } {
+    if unsafe { load_bytes(addr, (&mut out as *mut u128).cast(), size) } {
         Some(out)
     } else {
         c.fault(addr);
@@ -20,16 +55,16 @@ fn read(c: &mut Cpu, addr: u64, size: u32) -> Option<u128> {
 
 #[inline]
 fn invalidate(c: &mut Cpu, addr: u64, size: u32) {
-    if let Some((base, bytes, _)) = c.exclusive {
+    if let crate::Reservation::Held((base, bytes, _)) = c.exclusive {
         if addr.wrapping_sub(base) < bytes as u64 || base.wrapping_sub(addr) < size as u64 {
-            c.exclusive = None;
+            c.exclusive = crate::Reservation::Empty;
         }
     }
 }
 
 #[inline]
 fn write(c: &mut Cpu, addr: u64, size: u32, value: u128) -> bool {
-    if unsafe { arm_write(addr, &value, size) } {
+    if unsafe { store_bytes(addr, (&value as *const u128).cast(), size) } {
         invalidate(c, addr, size);
         true
     } else {
@@ -124,7 +159,21 @@ extern "C" fn pair<const SCALE: u32, const VECTOR: bool, const LOAD: bool, const
     let addr = if mode == 1 { base } else { next };
     let second = addr.wrapping_add(bytes as u64);
     let grouped = bytes <= 8 && addr & (2 * bytes - 1) as u64 == 0;
-    if LOAD {
+    if !VECTOR && SCALE == 3 && grouped && t < 30 && t2 == t + 1 {
+        let src = c.r.x.as_mut_ptr().wrapping_add(t as usize).cast::<u8>();
+        let ok = if LOAD {
+            unsafe { arm_read_16(addr, src) }
+        } else {
+            unsafe { arm_write_16(addr, src) }
+        };
+        if !ok {
+            c.fault(addr);
+            return;
+        }
+        if !LOAD {
+            invalidate(c, addr, 16);
+        }
+    } else if LOAD {
         let (first, last) = if grouped {
             let Some(chunk) = read(c, addr, bytes * 2) else {
                 return;
@@ -200,18 +249,44 @@ extern "C" fn immediate<
     };
     let next = base.wrapping_add(offset);
     let addr = if !SCALED && mode == 1 { base } else { next };
-    if LOAD {
-        let Some(value) = read(c, addr, BYTES) else {
-            return;
+    let mut discard = 0u64;
+    let dst = if VECTOR {
+        std::ptr::addr_of_mut!(c.r.v[t as usize]).cast::<u8>()
+    } else if t != 31 {
+        std::ptr::addr_of_mut!(c.r.x[t as usize]).cast::<u8>()
+    } else {
+        std::ptr::addr_of_mut!(discard).cast::<u8>()
+    };
+    if !VECTOR && BYTES < 8 && LOAD {
+        let value = unsafe {
+            match BYTES {
+                1 => arm_fetch_1(addr),
+                2 => arm_fetch_2(addr),
+                4 => arm_fetch_4(addr),
+                _ => unreachable!(),
+            }
         };
-        if VECTOR {
-            c.r.v[t as usize] = value;
-        } else {
-            c.set(t, value as u64);
+        if value == u64::MAX {
+            c.fault(addr);
+            return;
         }
-    } else if !write(c, addr, BYTES, target(c, t, VECTOR)) {
-        return;
+        c.set(t, value);
+    } else if LOAD {
+        if !unsafe { load_bytes(addr, dst, BYTES) } {
+            c.fault(addr);
+            return;
+        }
+        if VECTOR && BYTES < 16 {
+            c.r.v[t as usize] &= mask(BYTES);
+        }
+    } else {
+        if !unsafe { store_bytes(addr, dst, BYTES) } {
+            c.fault(addr);
+            return;
+        }
+        invalidate(c, addr, BYTES);
     }
+
     if !SCALED && mode & 1 != 0 {
         c.set_sp(base_register, next);
     }
@@ -517,7 +592,7 @@ extern "C" fn exclusive(c: &mut Cpu, i: u32) {
             fence(Ordering::Acquire);
         }
         if !ordered {
-            c.exclusive = Some((addr, bytes, value));
+            c.exclusive = crate::Reservation::Held((addr, bytes, value));
         }
         if two {
             set_pair(c, t, t2, width, value);
@@ -536,8 +611,10 @@ extern "C" fn exclusive(c: &mut Cpu, i: u32) {
         if ordered {
             write(c, addr, bytes, data);
         } else {
-            let success = match c.exclusive.take() {
-                Some((base, length, old)) if addr == base && length == bytes => {
+            let success = match std::mem::take(&mut c.exclusive) {
+                crate::Reservation::Held((base, length, old))
+                    if addr == base && length == bytes =>
+                {
                     let Some(result) = cas(c, addr, bytes, old, data) else {
                         return;
                     };
@@ -645,9 +722,9 @@ mod tests {
             c.r.sp = ptr + offset;
             c.r.x[0] = 0x1111222233334444;
             c.r.x[1] = 0x5555666677778888;
-            c.exclusive = Some((c.r.sp + 8, 8, 0));
+            c.exclusive = crate::Reservation::Held((c.r.sp + 8, 8, 0));
             run(&mut c, 0xa900_07e0);
-            assert!(c.exclusive.is_none());
+            assert!(c.exclusive == crate::Reservation::Empty);
             c.r.x[0] = 0;
             c.r.x[1] = 0;
             run(&mut c, 0xa940_07e0);
@@ -701,6 +778,20 @@ mod tests {
             assert_eq!(words, [u64::MAX, !bits, u64::MAX]);
             run(&mut c, load | 31);
             assert_eq!(c.r.sp, words.as_ptr() as u64);
+        }
+    }
+
+    #[test]
+    fn unsigned_loads_allow_all_bits_set_and_write_back_once() {
+        let data = [u64::MAX; 2];
+        for (size, expected) in [(0, 0xff), (1, 0xffff), (2, 0xffff_ffff)] {
+            let mut c = Cpu::default();
+            let base = data.as_ptr() as u64;
+            c.r.x[1] = base;
+            c.r.x[0] = u64::MAX;
+            run(&mut c, 0x3840_4420 | size << 30);
+            assert_eq!(c.r.x[0], expected);
+            assert_eq!(c.r.x[1], base + 4);
         }
     }
 
@@ -815,7 +906,13 @@ mod tests {
 
     #[test]
     fn failed_access_preserves_writeback_and_destination() {
-        for (ins, base) in [(0x3cc1_0420, 0), (0xf85f_8c20, 8)] {
+        for (ins, base) in [
+            (0x3cc1_0420, 0),
+            (0xf85f_8c20, 8),
+            (0x3840_4420, 0),
+            (0x7840_4420, 0),
+            (0xb840_4420, 0),
+        ] {
             let mut c = Cpu::default();
             c.r.x[1] = base;
             c.r.x[0] = 33;

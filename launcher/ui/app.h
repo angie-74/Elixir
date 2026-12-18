@@ -514,8 +514,8 @@ class App final : public AccessibilityHost {
   void SelectCrashLog(int index);
   void DeleteSelectedCrashLog();
   void ChooseApk();
-  void StartValidation();
-  void StartInstall();
+  void StartValidation(bool allow_unofficial = false);
+  void StartInstall(std::string approved_sha256 = {});
   void Play();
   void StartLauncherServices();
   void ChooseLaunchAction(LaunchMenuAction action);

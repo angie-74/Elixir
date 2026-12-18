@@ -4,6 +4,9 @@
 // The main loop is Mocktail's (src/legacy/legacy_runtime.cc, Apache-2.0).
 // Modified by Elixir.
 #include "elixir_runtime/startup_trace.h"
+#if defined(ELIXIR_HAS_ARM64)
+#include "arm64/cpu/machine.h"
+#endif
 #include "elixir_runtime/guest_symbol.h"
 #include "elixir_runtime/game_session.h"
 
@@ -544,6 +547,10 @@ GameSessionEnd GameSession::Run(const std::atomic<bool>& stop, std::uint64_t tim
       const ProcessUse use = ReadProcessUse();
       Log("session: " + ProcessUseReport(use_at_report, use, now - last_report));
       use_at_report = use;
+#if defined(ELIXIR_HAS_ARM64)
+      const auto cache = elixir::arm64::cpu::CacheReport();
+      if (!cache.empty()) Log("session: " + cache);
+#endif
       const std::string card = graphics.TakeReport();
       if (!card.empty()) Log("session: " + card);
       const std::string futex = bionic::FutexStatisticsReport();

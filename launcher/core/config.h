@@ -88,6 +88,7 @@ struct InstalledApp {
   std::string install_dir;
   std::string installed_at;
   std::string source_file;
+  std::string local_sha256;
   bool present() const { return !package.empty(); }
 };
 
@@ -108,6 +109,7 @@ struct RobloxSourceSettings {
   std::string previous_snapshot;
   std::string abi = "x86_64";
   AlternateAndroidInstall alternate;
+  bool allow_unofficial_apks = false;
 };
 
 struct LauncherConfig {

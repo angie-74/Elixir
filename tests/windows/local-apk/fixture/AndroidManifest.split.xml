@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Copyright 2026 Elixir Project Authors
+  Licensed under the Apache License, Version 2.0
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="com.roblox.client"
+    android:versionCode="4242"
+    split="config.x86_64"
+    android:isFeatureSplit="false">
+  <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="34" />
+  <application android:hasCode="false" />
+</manifest>

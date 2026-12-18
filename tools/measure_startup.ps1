@@ -52,6 +52,21 @@ function Measure-ElixirClient([string]$Kind, [int]$Pair, [string]$Data) {
     $reader.Dispose()
   }
   $text = [IO.File]::ReadAllText($log)
+  $active = [regex]::Match($text,'Z,([0-9]+\.[0-9]+),[^\r\n]*RenderJob::setStartupThrottle: true')
+  $restored = [regex]::Match($text,'Z,([0-9]+\.[0-9]+),[^\r\n]*RenderJob::setStartupThrottle: false')
+  $throttle = 'unobserved'
+  $duration = $null
+  if ($text.Contains('startup throttle safety timeout triggered')) {
+    $throttle = 'timeout'
+  } elseif ($active.Success -and $restored.Success -and $restored.Index -gt $active.Index) {
+    $throttle = 'released'
+  } elseif ($active.Success) {
+    $throttle = 'pending'
+  }
+  if ($active.Success -and $restored.Success -and $restored.Index -gt $active.Index) {
+    $culture = [Globalization.CultureInfo]::InvariantCulture
+    $duration = [math]::Round(1000 * ([double]::Parse($restored.Groups[1].Value,$culture) - [double]::Parse($active.Groups[1].Value,$culture)))
+  }
   $row = [pscustomobject]@{
     Pair = $Pair
     Profile = $Kind
@@ -60,6 +75,8 @@ function Measure-ElixirClient([string]$Kind, [int]$Pair, [string]$Data) {
     LibraryMs = [regex]::Match($text,'loaded libroblox.so in (\d+)').Groups[1].Value
     NativeInitMs = [regex]::Match($text,'steps in (\d+) ms').Groups[1].Value
     WindowToFrameMs = [regex]::Match($text,'first frame presented (\d+)').Groups[1].Value
+    Throttle = $throttle
+    ThrottleMs = $duration
     CpuToFrameMs = $cpu
     PeakWorkingMiB = [math]::Round($peak/1MB)
   }

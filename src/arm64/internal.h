@@ -84,7 +84,7 @@ class Machine {
 
  private:
   static GateKind ClassifyGate(std::string_view name) noexcept;
-  static bool TryThreadKey(void*, std::uint32_t id, Word pc, Word sp, Word& key) noexcept;
+  static bool TryRegisterCall(void*, std::uint32_t id, Registers& regs) noexcept;
   static bool Service(void* context, std::uint32_t id, Registers& regs, std::string& error);
   static void Reverse(void*, Word address, CallFrame&, const Word*);
   bool Dispatch(const Gate& gate, Registers& regs, CallFrame& frame, std::string& error);

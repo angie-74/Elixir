@@ -19,7 +19,7 @@ impl Emitter {
         } else {
             self.width_prefix(wide);
             self.bytes(&[0x8b, 0x8b]);
-            self.dword(index * 8);
+            self.reg_offset(index * 8);
         }
     }
 
@@ -117,12 +117,12 @@ impl Emitter {
         if test_bit {
             let bit = ((i >> 19) & 31) | ((i >> 26) & 32);
             self.bytes(&[0xf6, 0x83]);
-            self.dword(reg * 8 + bit / 8);
+            self.reg_offset(reg * 8 + bit / 8);
             self.bytes(&[1 << (bit & 7)]);
         } else {
             self.width_prefix(i >> 31 != 0);
             self.bytes(&[0x83, 0xbb]);
-            self.dword(reg * 8);
+            self.reg_offset(reg * 8);
             self.bytes(&[0]);
         }
         self.branch_choice(pc, delta, if nonzero { NE } else { EQ });
@@ -209,6 +209,170 @@ impl Emitter {
         fused
     }
 
+    fn conditional_select(&mut self, i: u32, wide: bool, d: u32, n: u32, m: u32) {
+        let cond = i >> 12 & 15;
+        if d == 31 {
+            return;
+        }
+        if cond >= 14 {
+            self.load(n, wide, false);
+        } else {
+            self.load(m, wide, false);
+            if i >> 30 & 1 != 0 {
+                self.width_prefix(wide);
+                self.bytes(&[0xf7, 0xd0]);
+            }
+            if i >> 10 & 1 != 0 {
+                self.width_prefix(wide);
+                self.bytes(&[0xff, 0xc0]);
+            }
+            self.bytes(&[0x49, 0x89, 0xc0]);
+            let cc = self.condition_code(cond);
+            if n == 31 {
+                self.mov_imm(0);
+            } else {
+                self.load(n, wide, false);
+            }
+            self.bytes(&[0x49, 0x0f, 0x40 | (cc ^ 1), 0xc0]);
+        }
+        self.store(d * 8);
+    }
+
+    fn multiply_add(&mut self, i: u32, wide: bool, d: u32, n: u32, m: u32) {
+        if d == 31 {
+            return;
+        }
+        let addend = i >> 10 & 31;
+        if n == 31 || m == 31 {
+            self.load(addend, wide, false);
+        } else {
+            self.load(n, wide, false);
+            self.width_prefix(wide);
+            self.bytes(&[0x0f, 0xaf, 0x83]);
+            self.reg_offset(m * 8);
+            if i >> 15 & 1 != 0 {
+                self.width_prefix(wide);
+                self.bytes(&[0xf7, 0xd8]);
+            }
+            if addend != 31 {
+                self.width_prefix(wide);
+                self.bytes(&[0x03, 0x83]);
+                self.reg_offset(addend * 8);
+            }
+        }
+        self.store(d * 8);
+    }
+
+    fn one_source(&mut self, opcode: u32, wide: bool, n: u32, d: u32) -> bool {
+        if !matches!(opcode, 1..=4 | 6 | 7)
+            || (opcode == 3 && !wide)
+            || (opcode == 7 && !std::is_x86_feature_detected!("popcnt"))
+        {
+            return false;
+        }
+        if d == 31 {
+            return true;
+        }
+        self.load(n, wide, false);
+        match opcode {
+            1 => {
+                self.width_prefix(wide);
+                self.bytes(&[0x89, 0xc1]);
+                self.width_prefix(wide);
+                self.bytes(&[0xc1, 0xe9, 8]);
+                if wide {
+                    self.bytes(&[0x48, 0xba]);
+                    self.bytes(&0x00ff_00ff_00ff_00ffu64.to_le_bytes());
+                    self.bytes(&[0x48, 0x21, 0xd0, 0x48, 0x21, 0xd1]);
+                } else {
+                    self.bytes(&[0x25]);
+                    self.dword(0x00ff_00ff);
+                    self.bytes(&[0x81, 0xe1]);
+                    self.dword(0x00ff_00ff);
+                }
+                self.width_prefix(wide);
+                self.bytes(&[0xc1, 0xe0, 8]);
+                self.width_prefix(wide);
+                self.bytes(&[0x09, 0xc8]);
+            }
+            2 | 3 => {
+                self.width_prefix(wide);
+                self.bytes(&[0x0f, 0xc8]);
+                if wide && opcode == 2 {
+                    self.bytes(&[0x48, 0xc1, 0xc8, 32]);
+                }
+            }
+            4 if !std::is_x86_feature_detected!("lzcnt") => {
+                self.bytes(&[0xb9]);
+                self.dword(u32::MAX);
+                self.width_prefix(wide);
+                self.bytes(&[0x0f, 0xbd, 0xc0, 0x0f, 0x44, 0xc1, 0xb9]);
+                self.dword(if wide { 63 } else { 31 });
+                self.bytes(&[0x29, 0xc1, 0x89, 0xc8]);
+            }
+            6 if !std::is_x86_feature_detected!("bmi1") => {
+                self.bytes(&[0xb9]);
+                self.dword(if wide { 64 } else { 32 });
+                self.width_prefix(wide);
+                self.bytes(&[0x0f, 0xbc, 0xc0, 0x0f, 0x44, 0xc1]);
+            }
+            _ => {
+                self.bytes(&[0xf3]);
+                self.width_prefix(wide);
+                self.bytes(&[
+                    0x0f,
+                    match opcode {
+                        4 => 0xbd,
+                        6 => 0xbc,
+                        _ => 0xb8,
+                    },
+                    0xc0,
+                ]);
+            }
+        }
+        self.store(d * 8);
+        true
+    }
+
+    fn extended_arithmetic(&mut self, i: u32, wide: bool, d: u32, n: u32, m: u32) {
+        let extension = i >> 13 & 7;
+        let shift = i >> 10 & 7;
+        let subtract = i >> 30 & 1 != 0;
+        let flags = i >> 29 & 1 != 0;
+        self.load(n, wide, true);
+        if m == 31 {
+            self.bytes(&[0x31, 0xc9]);
+        } else {
+            match extension {
+                0 | 1 => self.bytes(&[0x0f, 0xb6 + (extension as u8), 0x8b]),
+                4 | 5 => {
+                    self.width_prefix(wide);
+                    self.bytes(&[0x0f, 0xbe + ((extension - 4) as u8), 0x8b]);
+                }
+                6 if wide => self.bytes(&[0x48, 0x63, 0x8b]),
+                _ => {
+                    self.width_prefix(wide && extension & 3 == 3);
+                    self.bytes(&[0x8b, 0x8b]);
+                }
+            }
+            self.reg_offset(m * 8);
+            if shift > 0 {
+                self.width_prefix(wide);
+                self.bytes(&[0xc1, 0xe1, shift as u8]);
+            }
+        }
+        self.width_prefix(wide);
+        self.bytes(&[if subtract { 0x29 } else { 0x01 }, 0xc8]);
+        if d != 31 {
+            self.store(d * 8);
+        } else if !flags {
+            self.store(SP);
+        }
+        if flags {
+            self.pending_nzcv = Some(subtract);
+        }
+    }
+
     pub(super) fn arithmetic(&mut self, pc: u64, i: u32) -> bool {
         if self.consume_nzcv(pc, i) {
             return true;
@@ -220,6 +384,56 @@ impl Emitter {
         let subtract = i & (1 << 30) != 0;
         let flags = i & (1 << 29) != 0;
 
+        if i & 0x7fff_0000 == 0x5ac0_0000 {
+            return self.one_source(i >> 10 & 63, wide, n, d);
+        }
+        if i & 0x1fe0_0000 == 0x0b20_0000 && i >> 10 & 7 <= 4 {
+            self.extended_arithmetic(i, wide, d, n, m);
+            return true;
+        }
+        if i & 0x7fa0_0000 == 0x1380_0000 && (i >> 22 & 1) == (i >> 31) {
+            let shift = i >> 10 & 63;
+            if !wide && shift >= 32 {
+                return false;
+            }
+            if d == 31 {
+                return true;
+            }
+            self.load(m, wide, false);
+            if shift != 0 {
+                if m == n {
+                    self.width_prefix(wide);
+                    self.bytes(&[0xc1, 0xc8, shift as u8]);
+                } else {
+                    self.load_rhs(n, wide);
+                    self.width_prefix(wide);
+                    self.bytes(&[0x0f, 0xac, 0xc8, shift as u8]);
+                }
+            }
+            self.store(d * 8);
+            return true;
+        }
+        if i & 0x3fe0_0800 == 0x1a80_0000 {
+            self.conditional_select(i, wide, d, n, m);
+            return true;
+        }
+        if i & 0x7fe0_0000 == 0x1b00_0000 {
+            self.multiply_add(i, wide, d, n, m);
+            return true;
+        }
+        if i & 0x7f80_0000 == 0x7280_0000 && (wide || i & (1 << 22) == 0) {
+            if d != 31 {
+                self.bytes(&[0x66, 0xc7, 0x83]);
+                self.reg_offset(d * 8 + ((i >> 21) & 3) * 2);
+                self.bytes(&((i >> 5) as u16).to_le_bytes());
+                if !wide {
+                    self.bytes(&[0xc7, 0x83]);
+                    self.reg_offset(d * 8 + 4);
+                    self.dword(0);
+                }
+            }
+            return true;
+        }
         if i & 0x1c00_0000 == 0x1400_0000 {
             return self.integer_branch(pc, i);
         }
@@ -285,7 +499,7 @@ impl Emitter {
         if shift == 0 && !invert && m != 31 {
             self.width_prefix(wide);
             self.bytes(&[opcode, 0x83]);
-            self.dword(m * 8);
+            self.reg_offset(m * 8);
         } else {
             self.load_rhs(m, wide);
             if shift != 0 {
@@ -312,5 +526,89 @@ impl Emitter {
             self.write_nzcv(None);
         }
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{cache, Cpu};
+
+    #[test]
+    fn scalar_fast_paths_match_arm_semantics() {
+        let mut instructions = vec![];
+        for sf in [0, 1u32 << 31] {
+            for opcode in [1, 2, 3, 4, 6, 7] {
+                if sf == 0 && opcode == 3 {
+                    continue;
+                }
+                instructions.push(sf | 0x5ac0_0000 | opcode << 10);
+            }
+            for shift in 0..if sf != 0 { 64 } else { 32 } {
+                instructions.push(sf | 0x1380_0000 | (sf >> 9) | shift << 10);
+            }
+            for variant in 0..4 {
+                for extension in 0..8 {
+                    for shift in 0..5 {
+                        instructions
+                            .push(sf | 0x0b20_0000 | variant << 29 | extension << 13 | shift << 10);
+                    }
+                }
+            }
+        }
+        let mut code = Vec::new();
+        for base in instructions {
+            for (d, n, m) in [
+                (0, 1, 2),
+                (1, 1, 2),
+                (2, 1, 2),
+                (0, 2, 2),
+                (31, 31, 0),
+                (15, 16, 31),
+                (31, 31, 31),
+            ] {
+                let i = base
+                    | d
+                    | n << 5
+                    | if base & 0x7fff_0000 == 0x5ac0_0000 {
+                        0
+                    } else {
+                        m << 16
+                    };
+                code.push([i, 0xd65f_03c0]);
+            }
+        }
+        let _guard = cache::TEST_EXECUTION.lock().unwrap();
+        let cache = cache::current().unwrap();
+        let mut hot = cache::Hot::new();
+        let mut seed = 0x179c37a4ce553b15u64;
+        for row in &code {
+            let i = row[0];
+            let pc = row.as_ptr() as u64;
+            let block = hot.get(&cache, pc).ok().unwrap();
+            for input in [0, 1, u64::MAX, 1 << 63, 1 << 31, 0x0080ff00, seed] {
+                let mut state = Cpu::default();
+                state.r.pc = pc;
+                state.r.sp = 0xffff_ffff_0000_0200;
+                state.r.pstate = 0x106789ab;
+                seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+                state.r.x.fill(seed);
+                state.set(i >> 5 & 31, input);
+                state.r.x[30] = 0x10000;
+                let mut expected = Cpu {
+                    r: state.r,
+                    ..Cpu::default()
+                };
+                integer::decode(i).unwrap()(&mut expected, i);
+                unsafe {
+                    hot.run(block, &mut state, 0x10000, 1);
+                }
+                assert_eq!(state.r.x, expected.r.x, "{i:08x}");
+                assert_eq!(state.r.sp, expected.r.sp, "{i:08x}");
+                assert_eq!(state.r.pstate, expected.r.pstate, "{i:08x}");
+                assert_eq!(state.stop, 0);
+            }
+        }
+        cache::invalidate(code.as_ptr() as u64, code.len() * 8);
     }
 }

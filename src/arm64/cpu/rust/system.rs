@@ -50,13 +50,18 @@ pub fn decode(_: u32) -> Option<Op> {
 extern "C" fn run(c: &mut Cpu, i: u32) {
     if i & 0xffe0_001f == 0xd400_0001 {
         c.r.pc = c.r.pc.wrapping_add(4);
+        let number = i >> 5 & 0xffff;
+        c.exclusive = crate::Reservation::Empty;
+        if !c.invocation.is_null() && unsafe { crate::arm_leaf(c.invocation, number, &mut c.r) } {
+            return;
+        }
         c.stop = 1;
-        c.detail = (i >> 5 & 0xffff) as u64;
+        c.detail = number as u64;
         return;
     }
     match i & 0xffff_f0ff {
         0xd503_305f => {
-            c.exclusive = None;
+            c.exclusive = crate::Reservation::Empty;
             return;
         }
         0xd503_309f | 0xd503_30bf | 0xd503_30df => {

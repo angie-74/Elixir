@@ -49,6 +49,7 @@ struct ApkMetadata {
   std::vector<std::string> splits;
   std::string signer_sha256;
   std::string signer_status;
+  std::string local_sha256;
   bool signature_verified = false;
   std::vector<std::wstring> apk_files;
   std::string install_dir;
@@ -78,7 +79,7 @@ using ApkProgressCallback = std::function<void(const ApkProgress&)>;
 
 ApkResult ValidateApk(const ApkComponent& component, const std::wstring& input, const std::wstring& work_dir,
                       const ApkProgressCallback& progress, const std::atomic<bool>* cancel,
-                      std::string_view abi = "x86_64");
+                      std::string_view abi = "x86_64", bool allow_unofficial = false);
 
 ApkResult ValidateApkFiles(const ApkComponent& component, const std::vector<std::wstring>& apks,
                            const ApkProgressCallback& progress, const std::atomic<bool>* cancel,
@@ -87,10 +88,12 @@ ApkResult ValidateApkFiles(const ApkComponent& component, const std::vector<std:
 std::vector<std::wstring> CompanionApkFiles(const std::wstring& chosen, std::string_view abi = "x86_64");
 
 ApkResult InstallApk(const ApkComponent& component, const ApkMetadata& validated, const std::wstring& apps_dir,
-                     const ApkProgressCallback& progress, const std::atomic<bool>* cancel);
+                     const ApkProgressCallback& progress, const std::atomic<bool>* cancel,
+                     std::string_view approved_sha256 = {});
 
 ApkResult EnsureInstalledAssets(const ApkComponent& component, const std::wstring& install_dir,
-                                const std::atomic<bool>* cancel = nullptr);
+                                const std::atomic<bool>* cancel = nullptr,
+                                std::string_view local_sha256 = {}, std::string_view signer = {});
 
 void CleanupApkWorkDirectory(const std::wstring& work_dir);
 

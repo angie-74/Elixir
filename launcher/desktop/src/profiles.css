@@ -20,7 +20,12 @@
 .profile-rows button[aria-pressed=true] {background:#ffffff16}
 .profile-rows button:hover {background:#ffffff21}
 .profile-rows button:focus-visible {outline-offset:0; outline:1px solid #ffffff68}
-.profile-rows button[aria-pressed=true] > svg:last-child {margin-left:auto; font-size:16px}
+.profile-rows button[aria-pressed=true] > svg:last-child {margin-left:auto; font-size:16px; animation:profile-check .24s var(--ease)}
+@keyframes profile-check {from {opacity:0; scale:.6} 65% {scale:1.08}}
+.profile-rows .profile-picture {transition:transform .22s var(--ease)}
+.profile-rows button:is(:hover,:focus-visible) .profile-picture {transform:scale(1.07)}
+.profile-rows button:is(:hover,:focus-visible) .profile-label {transform:translateX(2px)}
+.profile-rows .profile-label {transition:transform .2s var(--ease)}
 .profile-picture {height:36px; width:36px; background:#ffffff12; border-radius:50%; flex:none; display:grid;place-items:center;overflow:hidden}
 .profile-picture img {width:100%;height:100%;object-fit:cover}
 .profile-label {display:grid; min-width:0; gap:3px; flex:1}

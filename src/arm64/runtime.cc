@@ -222,17 +222,27 @@ bool Machine::Call(Registers& regs, std::string& error, const Word* extra, unsig
   if (count) std::memcpy(reinterpret_cast<void*>(regs.sp), extra, count * sizeof(Word));
   ++s.depth;
   s.cursor = regs.sp;
-  const bool ok = cpu::Invoke(regs, Service, this, error, key_return ? TryThreadKey : nullptr);
+  const bool ok = cpu::Invoke(regs, Service, this, error, TryRegisterCall);
   s.cursor = saved;
   --s.depth;
   return ok;
 }
 
-bool Machine::TryThreadKey(void* context, std::uint32_t id, Word pc, Word sp, Word& key) noexcept {
+bool Machine::TryRegisterCall(void* context, std::uint32_t id, Registers& regs) noexcept {
   auto& self = *static_cast<Machine*>(context);
-  if (id != kService || pc != self.key_return || (sp & 15) || sp < 65536 ||
-      self.stopping.load(std::memory_order_relaxed)) return false;
-  key = reinterpret_cast<Word>(abi::CallGuest<void*(std::int32_t)>(self.key_lookup, static_cast<std::int32_t>(key)));
+  if (id != kService || (regs.sp & 15) || regs.sp < 65536 || self.stopping.load(std::memory_order_relaxed)) return false;
+  if (self.key_return && regs.pc == self.key_return) {
+    regs.x[0] = reinterpret_cast<Word>(
+        abi::CallGuest<void*(std::int32_t)>(self.key_lookup, static_cast<std::int32_t>(regs.x[0])));
+  } else {
+    const auto delta = regs.pc - 4 - reinterpret_cast<Word>(self.stubs.data());
+    const auto idx = delta / sizeof(self.stubs[0]);
+    if (delta % sizeof(self.stubs[0]) || idx >= self.stub_count.load(std::memory_order_acquire)) return false;
+    const auto& gate = self.gates[idx];
+    if (!gate.registers) return false;
+    gate.registers(gate.fn, regs.x.data());
+  }
+  regs.pc = regs.x[30];
   return true;
 }
 
@@ -248,10 +258,6 @@ bool Machine::Service(void* context, std::uint32_t id, Registers& regs, std::str
     return false;
   }
   const auto& gate = self.gates[idx];
-  if (gate.registers && regs.sp >= 65536 && !(regs.sp & 15)) {
-    gate.registers(gate.fn, regs.x.data());
-    return true;
-  }
   Word available = 0;
   if (regs.sp >= stack.base && regs.sp <= stack.end) {
     available = stack.end - regs.sp;

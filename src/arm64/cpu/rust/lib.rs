@@ -11,7 +11,9 @@ use std::ffi::c_void;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 type Op = extern "C" fn(&mut Cpu, u32);
-type Block = unsafe extern "C" fn(&mut Cpu);
+#[derive(Clone, Copy)]
+#[repr(transparent)]
+struct Block(std::num::NonZeroUsize);
 
 #[derive(Clone, Copy, Default)]
 #[repr(C, align(16))]
@@ -26,6 +28,14 @@ struct Registers {
     pstate: u32,
 }
 
+#[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(C, u8)]
+enum Reservation {
+    #[default]
+    Empty,
+    Held((u64, u32, u128)),
+}
+
 #[derive(Default)]
 #[repr(C)]
 struct Cpu {
@@ -33,7 +43,8 @@ struct Cpu {
     stop: u32,
     detail: u64,
     epoch: u64,
-    exclusive: Option<(u64, u32, u128)>,
+    invocation: *mut c_void,
+    exclusive: Reservation,
 }
 
 const _: () = {
@@ -86,6 +97,7 @@ impl Cpu {
 }
 
 extern "C" {
+    fn arm_leaf(call: *mut c_void, imm: u32, regs: *mut Registers) -> bool;
     fn arm_service(call: *mut c_void, imm: u32, regs: *mut Registers) -> bool;
 }
 
@@ -98,6 +110,7 @@ thread_local! {
 
 fn execute(c: &mut Cpu, call: *mut c_void, ret: u64, epoch: u64) -> u32 {
     c.epoch = epoch;
+    c.invocation = call;
     let mut previous = std::sync::Weak::<cache::Cache>::new();
     loop {
         if STOP.load(Ordering::Acquire) != epoch {
@@ -140,7 +153,7 @@ fn execute(c: &mut Cpu, call: *mut c_void, ret: u64, epoch: u64) -> u32 {
             };
             for _ in 0..32 {
                 match hot.get(code, c.r.pc) {
-                    Ok(block) => unsafe { block(c) },
+                    Ok(block) => unsafe { hot.run(block, c, ret, 32) },
                     Err(cache::Error::Fault) => {
                         c.fault(c.r.pc);
                         break 'dispatch;
@@ -170,7 +183,7 @@ fn execute(c: &mut Cpu, call: *mut c_void, ret: u64, epoch: u64) -> u32 {
         if c.stop != 1 {
             return c.stop;
         }
-        c.exclusive = None;
+        c.exclusive = Reservation::Empty;
         if !unsafe { arm_service(call, c.detail as u32, &mut c.r) } {
             return 1;
         }

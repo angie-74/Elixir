@@ -1,3 +1,7 @@
+#[path = "pages.rs"]
+mod pages;
+#[path = "unwind.rs"]
+mod unwind;
 use crate::{emit, Block};
 use std::collections::HashMap;
 use std::ffi::c_void;
@@ -8,6 +12,7 @@ use std::sync::{Arc, Mutex};
 type Handle = *mut c_void;
 #[link(name = "kernel32")]
 extern "system" {
+    fn VirtualAlloc(base: *mut u8, size: usize, kind: u32, protect: u32) -> *mut u8;
     fn CreateFileMappingW(
         file: Handle,
         attrs: Handle,
@@ -31,6 +36,9 @@ struct Arena {
     execute: *mut u8,
     size: usize,
     used: AtomicUsize,
+    registered: bool,
+    committed: AtomicUsize,
+    growth: Mutex<()>,
 }
 unsafe impl Send for Arena {}
 unsafe impl Sync for Arena {}
@@ -38,32 +46,64 @@ unsafe impl Sync for Arena {}
 impl Arena {
     fn new(size: usize) -> Option<Self> {
         unsafe {
-            let file = CreateFileMappingW(INVALID, null_mut(), 0x40, 0, size as u32, null());
+            let reserved = size > (128 << 20);
+            let flags = if reserved { 0x0400_0040 } else { 0x40 };
+            let file = CreateFileMappingW(INVALID, null_mut(), flags, 0, size as u32, null());
             if file.is_null() {
                 return None;
             }
             let write = MapViewOfFile(file, 2, 0, 0, size).cast();
             let execute = MapViewOfFile(file, 0x24, 0, 0, size).cast();
             CloseHandle(file);
-            let arena = Self {
+            let mut arena = Self {
                 write,
                 execute,
                 size,
-                used: AtomicUsize::new(0),
+                used: AtomicUsize::new(unwind::HEADER),
+                registered: false,
+                committed: AtomicUsize::new(if reserved { 0 } else { size }),
+                growth: Mutex::new(()),
             };
-            if write.is_null() || execute.is_null() {
-                None
-            } else {
-                Some(arena)
+            if write.is_null()
+                || execute.is_null()
+                || !arena.grow(unwind::HEADER)
+                || !unwind::register(write, execute, size)
+            {
+                return None;
             }
+            arena.registered = true;
+            Some(arena)
         }
     }
 
+    fn grow(&self, end: usize) -> bool {
+        if end <= self.committed.load(Ordering::Acquire) {
+            return true;
+        }
+        self.commit_more(end)
+    }
+    #[cold]
+    fn commit_more(&self, end: usize) -> bool {
+        let _guard = self.growth.lock().unwrap();
+        let start = self.committed.load(Ordering::Acquire);
+        if end <= start {
+            return true;
+        }
+        let next = end.next_multiple_of(2 << 20).min(self.size);
+        if next < end {
+            return false;
+        }
+        if unsafe { VirtualAlloc(self.write.add(start), next - start, 0x1000, 0x04) }.is_null() {
+            return false;
+        }
+        self.committed.store(next, Ordering::Release);
+        true
+    }
     fn append(&self, bytes: &[u8]) -> Result<Block, Error> {
         let offset = self
             .used
             .fetch_add(bytes.len().next_multiple_of(16), Ordering::Relaxed);
-        if offset + bytes.len() > self.size {
+        if offset + bytes.len() > self.size || !self.grow(offset + bytes.len()) {
             return Err(Error::Full);
         }
         unsafe {
@@ -72,7 +112,9 @@ impl Arena {
             if FlushInstructionCache(INVALID, entry, bytes.len()) == 0 {
                 return Err(Error::Fault);
             }
-            Ok(std::mem::transmute::<*mut u8, Block>(entry))
+            Ok(Block(
+                std::num::NonZeroUsize::new(entry as usize).ok_or(Error::Fault)?,
+            ))
         }
     }
 }
@@ -82,7 +124,7 @@ impl Drop for Arena {
             if !self.write.is_null() {
                 UnmapViewOfFile(self.write.cast());
             }
-            if !self.execute.is_null() {
+            if !self.execute.is_null() && (!self.registered || unwind::unregister(self.execute)) {
                 UnmapViewOfFile(self.execute.cast());
             }
         }
@@ -94,13 +136,19 @@ pub enum Error {
     Full,
 }
 
+#[cfg(test)]
+pub(crate) static TEST_EXECUTION: Mutex<()> = Mutex::new(());
+
+static FULL: AtomicU64 = AtomicU64::new(0);
+static MODIFIED: AtomicU64 = AtomicU64::new(0);
+
 pub(crate) static GENERATION: AtomicU64 = AtomicU64::new(1);
 static SHARED: Mutex<Option<Arc<Cache>>> = Mutex::new(None);
 
 pub struct Cache {
     id: u64,
     arena: Arena,
-    pages: Box<[AtomicU64]>,
+    pages: pages::Pages,
     blocks: [Mutex<HashMap<u64, Block>>; SHARDS],
 }
 
@@ -110,18 +158,6 @@ pub fn generation() -> u64 {
 pub fn matches(cache: &Cache, id: u64) -> bool {
     cache.id == id
 }
-impl Cache {
-    fn page(&self, number: u64) -> (&AtomicU64, u64) {
-        (
-            &self.pages[(number as usize >> 6) & (self.pages.len() - 1)],
-            1 << (number & 63),
-        )
-    }
-    fn track(&self, address: u64) {
-        let (mask, bit) = self.page(address >> 12);
-        mask.fetch_or(bit, Ordering::SeqCst);
-    }
-}
 pub fn invalidate(address: u64, size: usize) {
     if size == 0 {
         return;
@@ -130,37 +166,57 @@ pub fn invalidate(address: u64, size: usize) {
     let Some(cache) = shared.as_ref() else {
         return;
     };
-    let first = address >> 12;
-    let last = address.saturating_add(size as u64 - 1) >> 12;
-    if last - first > 256
-        || (first..=last).any(|page| {
-            let (mask, bit) = cache.page(page);
-            mask.load(Ordering::SeqCst) & bit != 0
-        })
-    {
-        retire(cache);
+    if cache.pages.intersects(address, size) {
+        rotate(cache, &MODIFIED);
     }
 }
 pub fn retire(cache: &Cache) {
-    let _ = GENERATION.compare_exchange(
-        cache.id,
-        cache.id.wrapping_add(1),
-        Ordering::AcqRel,
-        Ordering::Relaxed,
-    );
+    rotate(cache, &FULL);
+}
+fn rotate(cache: &Cache, counter: &AtomicU64) {
+    if GENERATION
+        .compare_exchange(
+            cache.id,
+            cache.id.wrapping_add(1),
+            Ordering::AcqRel,
+            Ordering::Relaxed,
+        )
+        .is_ok()
+    {
+        counter.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+#[no_mangle]
+unsafe extern "C" fn arm_cache_stats(out: *mut u64) -> bool {
+    let Ok(shared) = SHARED.try_lock() else {
+        return false;
+    };
+    let Some(cache) = shared.as_ref() else {
+        return false;
+    };
+    let values = [
+        cache.arena.used.load(Ordering::Relaxed) as u64,
+        cache.arena.committed.load(Ordering::Relaxed) as u64,
+        cache.arena.size as u64,
+        FULL.load(Ordering::Relaxed),
+        MODIFIED.load(Ordering::Relaxed),
+    ];
+    std::ptr::copy_nonoverlapping(values.as_ptr(), out, values.len());
+    true
 }
 pub fn current() -> Option<Arc<Cache>> {
     let mut shared = SHARED.lock().unwrap();
     let id = generation();
     if shared.as_ref().is_none_or(|cache| cache.id != id) {
         *shared = None;
-        let arena = [128, 64, 32, 16]
+        let arena = [512, 128, 64, 32, 16]
             .into_iter()
             .find_map(|mb| Arena::new(mb << 20))?;
         *shared = Some(Arc::new(Cache {
             id,
             arena,
-            pages: (0..4096).map(|_| AtomicU64::new(0)).collect(),
+            pages: pages::Pages::new(),
             blocks: std::array::from_fn(|_| Mutex::new(HashMap::new())),
         }));
     }
@@ -181,10 +237,27 @@ struct Metrics {
     bytes: u64,
 }
 
+#[derive(Clone, Copy, Default)]
+#[repr(C)]
+struct Slot {
+    pc: u64,
+    body: Option<Block>,
+}
+const _: () = {
+    assert!(std::mem::size_of::<Slot>() == 16);
+    assert!(std::mem::offset_of!(Slot, body) == 8);
+};
+
+#[inline(always)]
+pub(crate) fn index(pc: u64) -> usize {
+    ((pc as usize >> 2) ^ (pc as usize >> 15)) & (SLOTS - 1)
+}
 pub struct Hot {
     tracing: bool,
     metrics: Metrics,
-    slots: Vec<(u64, Option<Block>)>,
+    slots: Vec<Slot>,
+    entry: usize,
+    arena_size: usize,
     id: u64,
     compiler: emit::Emitter,
 }
@@ -215,8 +288,28 @@ impl Hot {
             tracing: unsafe { arm_tracing() },
             metrics: Metrics::default(),
             slots: Vec::new(),
+            entry: 0,
+            arena_size: 0,
             id: 0,
             compiler: emit::Emitter::default(),
+        }
+    }
+    #[inline(always)]
+    pub unsafe fn run(&self, block: Block, c: &mut crate::Cpu, ret: u64, budget: u32) {
+        let mut args = unwind::RunArgs {
+            cpu: std::ptr::from_mut(c).cast(),
+            block: block.0.get(),
+            slots: self.slots.as_ptr(),
+            ret,
+            epoch: c.epoch,
+            generation: self.id,
+            budget: budget.max(1),
+            fault_offset: 0,
+            fault_address: 0,
+        };
+        if !unwind::arm_dispatch(self.entry, &mut args, self.arena_size) {
+            c.r.pc = c.r.pc.wrapping_add(args.fault_offset as u64);
+            c.fault(args.fault_address);
         }
     }
     pub fn reset(&mut self) {
@@ -233,13 +326,15 @@ impl Hot {
         }
         if self.id != cache.id {
             self.slots.clear();
-            self.slots.resize(SLOTS, (0, None));
+            self.slots.resize(SLOTS, Slot::default());
             self.id = cache.id;
+            self.entry = cache.arena.execute as usize;
+            self.arena_size = cache.arena.size;
         }
-        let index = ((pc as usize >> 2) ^ (pc as usize >> 15)) & (SLOTS - 1);
+        let index = index(pc);
         let slot = &mut self.slots[index];
-        if slot.0 == pc {
-            if let Some(block) = slot.1 {
+        if slot.pc == pc {
+            if let Some(block) = slot.body {
                 return Ok(block);
             }
         }
@@ -249,7 +344,10 @@ impl Hot {
         if generation() != cache.id {
             return Err(Error::Full);
         }
-        *slot = (pc, Some(block));
+        *slot = Slot {
+            pc,
+            body: Some(block),
+        };
         Ok(block)
     }
 }
@@ -272,11 +370,11 @@ impl emit::Emitter {
             return Ok(block);
         }
         let compile = metrics.as_ref().map(|_| std::time::Instant::now());
-        cache.track(pc);
+        cache.pages.track(pc);
         if pc & 4095 > 4096 - 256 {
-            cache.track(pc.wrapping_add(255));
+            cache.pages.track(pc.wrapping_add(255));
         }
-        self.chain_id = if metrics.is_none() { cache.id } else { 0 };
+        self.chain_id = cache.id;
         let bytes = self.translate(pc)?;
         let block = cache.arena.append(bytes)?;
         table.insert(pc, block);
@@ -286,5 +384,54 @@ impl emit::Emitter {
             m.compile_ns += begin.elapsed().as_nanos() as u64;
         }
         Ok(block)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cache_commits_only_the_needed_chunks() {
+        let arena = Arena::new(512 << 20).expect("reserve translation cache");
+        assert_eq!(arena.committed.load(Ordering::Acquire), 2 << 20);
+        assert!(!arena.grow(arena.size + 1));
+        assert_eq!(arena.committed.load(Ordering::Acquire), 2 << 20);
+        let offset = (2 << 20) - 16;
+        arena.used.store(offset, Ordering::Relaxed);
+        let block = arena.append(&[0x90; 32]).ok().unwrap();
+        assert_eq!(arena.committed.load(Ordering::Acquire), 4 << 20);
+        assert_eq!(block.0.get(), arena.execute as usize + offset);
+        unsafe {
+            assert_eq!(
+                std::slice::from_raw_parts(arena.execute.add(offset), 32),
+                &[0x90; 32]
+            );
+        }
+        assert!(arena.grow(4096));
+        assert_eq!(arena.committed.load(Ordering::Acquire), 4 << 20);
+    }
+
+    #[test]
+    fn concurrent_publishers_keep_one_reservation() {
+        let arena = Arena::new(512 << 20).unwrap();
+        arena.used.store((2 << 20) - 32, Ordering::Relaxed);
+        std::thread::scope(|scope| {
+            for byte in 1..=8 {
+                let cache = &arena;
+                scope.spawn(move || {
+                    let input = [byte; 64];
+                    let block = cache.append(&input).ok().unwrap();
+                    let offset = block.0.get() - cache.execute as usize;
+                    unsafe {
+                        assert_eq!(
+                            std::slice::from_raw_parts(cache.execute.add(offset), 64),
+                            &input
+                        );
+                    }
+                });
+            }
+        });
+        assert_eq!(arena.committed.load(Ordering::Acquire), 4 << 20);
     }
 }

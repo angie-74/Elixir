@@ -368,3 +368,78 @@ test('Architecture is locked while a game is open and hidden on builds without t
   await button(page, 'Install Roblox 2.21').waitFor()
   assert.equal(await combo(page, 'Architecture').count(), 0)
 })
+
+test('local APK policy requires consent, confirms the exact file and offers an official reinstall', async t => {
+  const abi = 'arm64-v8a'
+  const digest = '0123456789abcdef'.repeat(4)
+  const signer = 'fedcba9876543210'.repeat(4)
+  const page = await settings(t, {
+    'install-read': (_, state) => state.info,
+    'install-local-policy': ({ enabled }, state) => {
+      state.info.allowLocalApks = enabled
+      return state.info
+    },
+    'install-validate': (_, state) => {
+      Object.assign(state.info, { file: 'signed.apk', validated: '2.7', validatedCode: 7, validatedUnofficial: true })
+      return state.info
+    },
+    'install-local': (_, state) => {
+      Object.assign(state.info, { code: 7, installed: '2.7', installedUnofficial: true, validatedCode: 0 })
+      return state.info
+    },
+    'install-version': (_, state) => {
+      state.info.installedUnofficial = false
+      return state.info
+    },
+  }, { info: { abi, armAvailable: true, versions: [{ code: 7, name: '2.7', date: '2026-12-01' }],
+    canValidate: true, canDownload: true, launcherStage: 'current', validatedSha256: digest, validatedSigner: signer } })
+  await section(page, 'Installation')
+  const policy = check(page, 'Allow unofficial APKs')
+  assert.equal(await policy.isChecked(), false)
+  await policy.click()
+  await dialog(page, 'Cancel')
+  assert.deepEqual(await calls(page, 'install-local-policy'), [])
+  await policy.click()
+  await dialog(page, 'Allow unofficial APKs')
+  await sent(page, 'install-local-policy')
+  assert.deepEqual((await calls(page, 'install-local-policy'))[0], { action: 'install-local-policy', abi, enabled: true })
+  await page.evaluate(() => { window.apkPath = 'C:\\fixtures\\signed.apk' })
+  await button(page, 'Choose APK').click()
+  await page.getByText('Unofficial APK', { exact: true }).waitFor()
+  await page.getByText(/Signer fedcba9876543210/).waitFor()
+  await button(page, 'Install file').click()
+  const warning = page.locator('dialog[open]')
+  assert.match(await warning.innerText(), /Windows permissions and access local data/)
+  assert.ok((await warning.innerText()).includes(digest))
+  await dialog(page, 'Cancel')
+  assert.deepEqual(await calls(page, 'install-local'), [])
+  await button(page, 'Install file').click()
+  await dialog(page, 'Install APK')
+  await sent(page, 'install-local')
+  assert.deepEqual((await calls(page, 'install-local'))[0], { action: 'install-local', code: 7, abi, approvedSha256: digest })
+  await page.getByText('Roblox 2.7  ·  Unofficial').waitFor()
+  await policy.click()
+  await page.getByText(/unofficial APK is still installed/).waitFor()
+  assert.equal(await policy.isChecked(), false)
+  assert.equal((await calls(page, 'install-local-policy'))[1].enabled, false)
+  await button(page, 'Install official Roblox 2.7').click()
+  await sent(page, 'install-version')
+  assert.deepEqual((await calls(page, 'install-version'))[0], { action: 'install-version', code: 7, abi })
+  await button(page, 'Install Roblox 2.7').waitFor()
+  assert.ok(await button(page, 'Install Roblox 2.7').isDisabled())
+})
+
+test('unofficial files stay disabled without a valid SHA-256 digest or when permission is off', async t => {
+  const info = { launcherStage: 'current', versionsLoading: true, canValidate: true, validatedUnofficial: true,
+    file: 'sample.apk', validatedCode: 7, validated: '2.7', validatedSha256: 'ab'.repeat(32) }
+  const page = await settings(t, {
+    'install-read': info, 'install-local-policy': { ...info, allowLocalApks: true, validatedSha256: 'incomplete' },
+  })
+  await section(page, 'Installation')
+  assert.ok(await button(page, 'Install file').isDisabled())
+  await check(page, 'Allow unofficial APKs').click()
+  await dialog(page, 'Allow unofficial APKs')
+  await page.getByText(/Choose the APK again/).waitFor()
+  assert.ok(await button(page, 'Install file').isDisabled())
+  assert.deepEqual(await calls(page, 'install-local'), [])
+})

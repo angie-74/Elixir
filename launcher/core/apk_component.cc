@@ -29,6 +29,63 @@ constexpr wchar_t kNotOfficial[] = ELIXIR_TR(L"This isn’t an official Roblox f
 constexpr wchar_t kInstallFailed[] = ELIXIR_TR(L"Try again.");
 constexpr wchar_t kWrongAbi[] = ELIXIR_TR(L"This Roblox file doesn’t contain the selected architecture.");
 
+class LocalApk {
+ public:
+  LocalApk() = default;
+  LocalApk(const LocalApk&) = delete;
+  LocalApk& operator=(const LocalApk&) = delete;
+  ~LocalApk() { Close(); }
+
+  void Close() {
+    if (file_ != INVALID_HANDLE_VALUE) {
+      CloseHandle(file_);
+      file_ = INVALID_HANDLE_VALUE;
+    }
+    if (!pin_.empty()) {
+      DeleteFileW(pin_.c_str());
+      pin_.clear();
+    }
+  }
+
+  bool Hold(const std::wstring& path, std::wstring* error) {
+    file_ = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
+                        FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    BY_HANDLE_FILE_INFORMATION info{};
+    if (file_ == INVALID_HANDLE_VALUE || GetFileType(file_) != FILE_TYPE_DISK ||
+        !GetFileInformationByHandle(file_, &info) ||
+        (info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT))) {
+      *error = T(L"Choose a regular APK file that isn’t being edited.");
+      return false;
+    }
+    return Sha256File(path, &digest, error);
+  }
+
+  bool Pin(ApkComponent& installer, const std::wstring& path, const std::wstring& pin,
+           std::string_view expected, std::string_view signer, std::wstring* error) {
+    if (!IsSha256Hex(expected) || !IsSha256Hex(signer) || !Hold(path, error) ||
+        !Sha256Equal(digest, expected)) {
+      *error = T(L"The APK changed. Choose the file again and check its SHA-256.");
+      return false;
+    }
+    Json manifest = Json::MakeObject();
+    manifest.Set("schema_version", 1);
+    manifest.Set("package", kRobloxPackage);
+    Json keys = Json::MakeArray();
+    keys.Push(std::string(signer));
+    manifest.Set("trusted_sha256", std::move(keys));
+    if (!AtomicWriteFile(pin, manifest.Dump(), AtomicWriteBackup::kNone, error)) return false;
+    pin_ = pin;
+    installer.trust_manifest = pin_;
+    return true;
+  }
+
+  std::string digest;
+
+ private:
+  HANDLE file_ = INVALID_HANDLE_VALUE;
+  std::wstring pin_;
+};
+
 struct ToolRun {
   bool started = false;
   bool cancelled = false;
@@ -261,7 +318,7 @@ std::string PrimaryAbi(const std::vector<std::string>& abis) {
 
 ApkResult ValidateApk(const ApkComponent& component, const std::wstring& input, const std::wstring& work_dir,
                       const ApkProgressCallback& progress, const std::atomic<bool>* cancel,
-                      std::string_view abi) {
+                      std::string_view abi, bool allow_unofficial) {
   ApkResult result;
   if (!apk::FindApkAbi(abi)) {
     result.error = T(kWrongAbi);
@@ -299,7 +356,26 @@ ApkResult ValidateApk(const ApkComponent& component, const std::wstring& input, 
     result.error = T(L"That file isn’t Roblox. Choose another file.");
     return result;
   }
+  LocalApk local;
+  const bool local_choice = allow_unofficial && extension == L".apk" && apks.size() == 1;
+  if (local_choice && !local.Hold(input, &result.error)) return result;
   ApkResult files = ValidateApkFiles(component, apks, progress, cancel, abi);
+  if (!files.ok && local_choice && files.reports.size() == 1 && !(cancel && cancel->load())) {
+    const auto& file = files.reports.front();
+    if (file.package == kRobloxPackage && file.split.empty() && file.version_code > 0 && file.manifest_error.empty() &&
+        file.signature_verified && !file.trusted && file.certificates.size() == 1 && IsSha256Hex(file.certificates.front()) &&
+        file.trust_error.rfind("APK is not signed by a certificate pinned in ", 0) == 0) {
+      if (!files.metadata.HasSelectedEngine() || !Contains(file.abis, abi)) {
+        files.error = T(kWrongAbi);
+      } else {
+        files.metadata.signer_status = "Unofficial APK";
+        files.metadata.signature_verified = true;
+        files.metadata.local_sha256 = local.digest;
+        files.error.clear();
+        files.ok = true;
+      }
+    }
+  }
   files.log = result.log + files.log;
   return files;
 }
@@ -440,7 +516,7 @@ ApkResult ValidateApkFiles(const ApkComponent& component, const std::vector<std:
       continue;
     }
     auto certificates = ParseVerifyCertificates(run.out);
-    if (certificates.empty()) {
+    if (certificates.size() != 1 || !IsSha256Hex(certificates.front())) {
       all_verified = false;
     } else if (i == 0) {
       metadata.signer_sha256 = certificates.front();
@@ -463,7 +539,8 @@ ApkResult ValidateApkFiles(const ApkComponent& component, const std::vector<std:
 }
 
 ApkResult InstallApk(const ApkComponent& component, const ApkMetadata& validated, const std::wstring& apps_dir,
-                     const ApkProgressCallback& progress, const std::atomic<bool>* cancel) {
+                     const ApkProgressCallback& progress, const std::atomic<bool>* cancel,
+                     std::string_view approved_sha256) {
   ApkResult result;
   result.metadata = validated;
   if (!component.configured || !component.found) {
@@ -471,8 +548,22 @@ ApkResult InstallApk(const ApkComponent& component, const ApkMetadata& validated
     result.error = component.explanation;
     return result;
   }
+  if (cancel && cancel->load()) {
+    result.error = L"Cancelled.";
+    return result;
+  }
   if (!validated.signature_verified || validated.apk_files.empty()) {
-    result.error = T(L"Only an official Roblox file can be installed.");
+    result.error = T(L"Choose a Roblox file with a valid APK signature.");
+    return result;
+  }
+  const bool local = !validated.local_sha256.empty();
+  if (validated.package != kRobloxPackage || validated.version_code <= 0) {
+    result.error = T(kNotRoblox);
+    return result;
+  }
+  if (local && (validated.apk_files.size() != 1 || !validated.splits.empty() || !IsSha256Hex(approved_sha256) ||
+                !Sha256Equal(validated.local_sha256, approved_sha256))) {
+    result.error = T(L"Confirm the selected unofficial APK before installing it.");
     return result;
   }
   const auto* target = apk::FindApkAbi(validated.abi);
@@ -480,13 +571,17 @@ ApkResult InstallApk(const ApkComponent& component, const ApkMetadata& validated
     result.error = T(kWrongAbi) + L" " + T(L"Choose another file.");
     return result;
   }
-  const std::wstring destination = AppInstallDirectory(apps_dir, validated.package, validated.version_code, validated.abi);
+  std::wstring destination = AppInstallDirectory(apps_dir, validated.package, validated.version_code, validated.abi);
+  if (local) destination += L"-local-" + Utf8ToWide(validated.local_sha256.substr(0, 20));
   const std::wstring staging = destination + L".installing-" + UtcFileStamp();
   if (!EnsureDirectory(staging, &result.error)) {
     result.error = InstallFailure(result.error);
     return result;
   }
+  LocalApk approved;
+  ApkComponent installer = component;
   const auto fail = [&](std::wstring message) {
+    approved.Close();
     result.error = std::move(message);
     DeleteDirectoryTree(staging);
     return result;
@@ -501,22 +596,30 @@ ApkResult InstallApk(const ApkComponent& component, const ApkMetadata& validated
                                            L".apk";
     const std::wstring copy = JoinPath(staging, name);
     Report(progress, 5 + static_cast<int>(25 * i / validated.apk_files.size()), "Copying Roblox");
+    if (cancel && cancel->load()) return fail(L"Cancelled.");
     if (!CopyFileW(validated.apk_files[i].c_str(), copy.c_str(), TRUE)) return fail(InstallFailure(GetLastError()));
     copies.push_back(copy);
   }
 
+  if (local && !approved.Pin(installer, copies.front(), JoinPath(staging, L".apk-signer.json"),
+                             approved_sha256, validated.signer_sha256, &result.error))
+    return fail(result.error);
+
   std::wstring native_source;
   for (std::size_t i = 0; i < copies.size(); ++i) {
     Report(progress, 35 + static_cast<int>(20 * i / copies.size()), "Checking Roblox");
-    const ToolRun run = RunTool(component, {L"inspect", copies[i], L"--abi", Utf8ToWide(validated.abi)}, &result.log, cancel);
+    if (cancel && cancel->load()) return fail(L"Cancelled.");
+    const ToolRun run = RunTool(installer, {L"inspect", copies[i], L"--abi", Utf8ToWide(validated.abi)}, &result.log, cancel);
     ApkFileReport report;
     std::string parse_error;
     if (!run.started || run.exit_code != 0) return fail(ToolFailure(run, T(kInstallFailed)));
     if (!ParseInspectReport(run.out, &report, &parse_error)) return fail(T(kComponentBroken));
-    if (report.package != validated.package || report.version_code != validated.version_code) {
+    if (report.package != validated.package || report.version_code != validated.version_code ||
+        (local && (!report.split.empty() || report.version_name != validated.version_name))) {
       return fail(T(L"The file changed after it was checked. Try again."));
     }
-    if (!report.trusted || !report.signature_verified || !Contains(report.certificates, validated.signer_sha256)) {
+    if (!report.trusted || !report.signature_verified || report.certificates.size() != 1 ||
+        !Contains(report.certificates, validated.signer_sha256)) {
       return fail(T(kNotOfficial));
     }
     const bool engine = target == &apk::kApkArm64 ? report.has_arm64_engine : report.has_x86_64_engine;
@@ -528,14 +631,16 @@ ApkResult InstallApk(const ApkComponent& component, const ApkMetadata& validated
   if (native_source.empty()) return fail(T(kWrongAbi));
 
   Report(progress, 60, "Unpacking Roblox");
+  if (cancel && cancel->load()) return fail(L"Cancelled.");
   {
-    const ToolRun run = RunTool(component, {L"extract", native_source, JoinPath(staging, L"lib"), L"--abi",
+    const ToolRun run = RunTool(installer, {L"extract", native_source, JoinPath(staging, L"lib"), L"--abi",
                                             Utf8ToWide(validated.abi)}, &result.log, cancel);
     if (!run.started || run.exit_code != 0) return fail(ToolFailure(run, T(kInstallFailed)));
   }
   Report(progress, 70, "Unpacking Roblox’s content");
+  if (cancel && cancel->load()) return fail(L"Cancelled.");
   {
-    const ToolRun run = RunTool(component, {L"extract", copies.front(), JoinPath(staging, L"assets"), L"--prefix",
+    const ToolRun run = RunTool(installer, {L"extract", copies.front(), JoinPath(staging, L"assets"), L"--prefix",
                                             L"assets/"},
                                 &result.log, cancel);
     if (!run.started || run.exit_code != 0) return fail(ToolFailure(run, T(kInstallFailed)));
@@ -546,6 +651,7 @@ ApkResult InstallApk(const ApkComponent& component, const ApkMetadata& validated
   for (const std::wstring& copy : copies) {
     if (copy == native_source || copy == copies.front()) continue;
     Report(progress, 80, "Checking Roblox");
+    if (cancel && cancel->load()) return fail(L"Cancelled.");
     const ToolRun run = RunTool(component, {L"verify", copy}, &result.log, cancel);
     if (!run.started || run.exit_code != 0) return fail(ToolFailure(run, T(kInstallFailed)));
   }
@@ -556,6 +662,7 @@ ApkResult InstallApk(const ApkComponent& component, const ApkMetadata& validated
   record.Set("abi", validated.abi);
   record.Set("version_name", validated.version_name);
   record.Set("signer_sha256", validated.signer_sha256);
+  if (local) record.Set("local_sha256", validated.local_sha256);
   Json abis = Json::MakeArray();
   for (const std::string& abi : validated.abis) abis.Push(abi);
   record.Set("abis", abis);
@@ -570,11 +677,17 @@ ApkResult InstallApk(const ApkComponent& component, const ApkMetadata& validated
     return fail(InstallFailure(write_error));
   }
 
+  approved.Close();
   Report(progress, 92, "Finishing up");
+  if (cancel && cancel->load()) return fail(L"Cancelled.");
   std::wstring previous;
   if (PathIsDirectory(destination)) {
     previous = destination + L".old-" + UtcFileStamp();
     if (!MoveFileExW(destination.c_str(), previous.c_str(), 0)) return fail(InstallFailure(GetLastError()));
+  }
+  if (cancel && cancel->load()) {
+    if (!previous.empty()) MoveFileExW(previous.c_str(), destination.c_str(), 0);
+    return fail(L"Cancelled.");
   }
   if (!MoveFileExW(staging.c_str(), destination.c_str(), 0)) {
     const DWORD code = GetLastError();
@@ -593,7 +706,8 @@ ApkResult InstallApk(const ApkComponent& component, const ApkMetadata& validated
 }
 
 ApkResult EnsureInstalledAssets(const ApkComponent& component, const std::wstring& install_dir,
-                                const std::atomic<bool>* cancel) {
+                                const std::atomic<bool>* cancel, std::string_view local_sha256,
+                                std::string_view signer) {
   ApkResult result;
   const std::wstring assets = JoinPath(install_dir, L"assets");
   if (PathIsDirectory(assets)) {
@@ -611,7 +725,11 @@ ApkResult EnsureInstalledAssets(const ApkComponent& component, const std::wstrin
     return result;
   }
   const std::wstring staging = assets + L".extracting-" + UtcFileStamp();
-  const ToolRun run = RunTool(component, {L"extract", base, staging, L"--prefix", L"assets/"}, &result.log, cancel);
+  LocalApk approved;
+  ApkComponent installer = component;
+  if (!local_sha256.empty() && !approved.Pin(installer, base, staging + L".signer.json", local_sha256, signer, &result.error))
+    return result;
+  const ToolRun run = RunTool(installer, {L"extract", base, staging, L"--prefix", L"assets/"}, &result.log, cancel);
   if (!run.started || run.exit_code != 0) {
     DeleteDirectoryTree(staging);
     result.error = ToolFailure(run, T(L"Roblox couldn’t be prepared. Install it again."));

@@ -1,6 +1,6 @@
 .profile span {overflow:hidden}
 .profile img,.avatar img {width:100%; height:100%; object-fit:cover}
-.social {height:100%; display:grid; grid-template-columns:clamp(183px,18vw,220px) minmax(0,1fr); animation:enter .22s var(--ease)}
+.social {height:100%; display:grid; grid-template-columns:clamp(183px,18vw,220px) minmax(0,1fr)}
 .social-nav {display:flex; flex-direction:column; padding:0 12px 18px; gap:4px; background:#0002; border-right:1px solid var(--line)}
 .social-nav h2,.social-heading {height:80px; flex:none; display:flex; align-items:center}
 .social-nav h2 {padding:0 12px; font-size:19px}
@@ -57,7 +57,8 @@
 .social-index button svg {transition:transform .25s var(--ease)}
 .social-index button:hover svg {transform:translateY(-1px) scale(1.09)}
 .social-nav button[aria-current] svg {animation:social-select .32s var(--ease)}
-.social-heading h2,.social-page,.connection-grid,.people-body,.asset-list,.public-games .catalog-grid,.community p {animation:enter .21s var(--ease)}
+.social-heading h2,.social-page,.community p {animation:cfg-page-in .21s var(--ease)}
+.people-body,.connection-grid,.public-games .catalog-grid {animation:fade .2s var(--ease)}
 .social-page {min-width:0; min-height:0}
 .open-client {margin-top:auto; padding:18px 5px 0}
 .open-client p {font-size:12px; line-height:1.55; padding:0 6px 10px; color:#bcbcc3}
@@ -119,7 +120,8 @@
 .market-filters label {display:flex; align-items:center; gap:10px; font-size:13px; color:#eeeef0; cursor:pointer}
 .market-body {padding-top:6px}
 .asset-list {display:grid; grid-template-columns:repeat(auto-fill,minmax(128px,1fr)); gap:19px 14px}
-.asset-card {min-width:0; flex-direction:column; align-items:stretch; gap:0; text-align:left; animation:rise .25s var(--ease) backwards}
+.asset-card {min-width:0; flex-direction:column; align-items:stretch; gap:0; text-align:left}
+.asset-card:nth-child(-n+8) {animation:rise .25s var(--ease) backwards}
 .asset-card strong,.asset-card>span:last-child {white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
 .asset-card strong {font-size:13px; font-weight:600; margin:9px 0 2px}
 .asset-card>span:last-child {color:var(--muted); font-size:12px}

@@ -1,5 +1,7 @@
 #include "arm64/cpu/machine.h"
 
+#include <windows.h>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cstring>
@@ -67,9 +69,9 @@ TEST(Arm64Cpu, LeafServicePreservesStateAndFallsBackForOtherCalls) {
   frame.regs.v[17] = {77, 88};
   frame.regs.tpidr = 18;
   const Word sp = frame.regs.sp;
-  auto leaf = [](void* opaque, std::uint32_t id, Word pc, Word stack, Word& x0) noexcept {
-    if (id != 1 || pc != reinterpret_cast<Word>(code + 1) || stack != *static_cast<const Word*>(opaque)) return false;
-    x0 *= 2;
+  auto leaf = [](void* opaque, std::uint32_t id, Registers& regs) noexcept {
+    if (id != 1 || regs.pc != reinterpret_cast<Word>(code + 1) || regs.sp != *static_cast<const Word*>(opaque)) return false;
+    regs.x[0] *= 2;
     return true;
   };
   auto general = [](void*, std::uint32_t id, Registers& r, std::string&) {
@@ -133,12 +135,67 @@ TEST(Arm64Cpu, ReportsErrorsAndSupportsRepeatedCalls) {
   EXPECT_TRUE(error.empty());
 }
 
+TEST(Arm64Cpu, MemoryFaultPreservesPrecisePcAndWriteback) {
+  auto* pages = static_cast<unsigned char*>(VirtualAlloc(nullptr, 8192, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE));
+  ASSERT_NE(pages, nullptr);
+  DWORD previous = 0;
+  ASSERT_TRUE(VirtualProtect(pages + 4096, 4096, PAGE_NOACCESS, &previous));
+  const auto address = reinterpret_cast<Word>(pages + 4092);
+  std::array<std::uint32_t, 66> code{};
+  const auto entry = reinterpret_cast<Word>(code.data());
+  for (unsigned count : {0, 1, 7, 31, 63}) {
+    for (unsigned op : {0xf8408401u, 0xf8008401u}) {
+      code.fill(0x91000463);
+      code[count] = op;
+      code[count + 1] = 0xd65f03c0;
+      Invalidate(entry, sizeof(code));
+      Frame frame(code.data());
+      frame.regs.x[0] = address;
+      frame.regs.x[1] = 0x0123456789abcdefull;
+      std::string error;
+      EXPECT_FALSE(Invoke(frame.regs, nullptr, nullptr, error));
+      EXPECT_NE(error.find("memory error"), error.npos);
+      EXPECT_EQ(frame.regs.pc, entry + count * 4);
+      EXPECT_EQ(frame.regs.x[0], address);
+      EXPECT_EQ(frame.regs.x[1], 0x0123456789abcdefull);
+      EXPECT_EQ(frame.regs.x[3], count);
+    }
+  }
+  Invalidate(entry, sizeof(code));
+  EXPECT_TRUE(VirtualFree(pages, 0, MEM_RELEASE));
+}
+
+TEST(Arm64Cpu, ConditionalFallthroughCommitsOnlyExecutedInstructions) {
+  static constexpr std::uint32_t code[] = {0xb4000060, 0xf9400022, 0x91000442, 0xd65f03c0};
+  Word data = 101;
+  std::string error;
+  for (unsigned n = 0; n < 200; ++n) {
+    Frame frame(code);
+    frame.regs.x[0] = n & 1;
+    frame.regs.x[1] = (n & 1) ? reinterpret_cast<Word>(&data) : 0;
+    ASSERT_TRUE(Invoke(frame.regs, nullptr, nullptr, error)) << error;
+    EXPECT_EQ(frame.regs.x[2], (n & 1) ? 102u : 0u);
+  }
+}
+
+TEST(Arm64Cpu, DirectStoreRespectsExclusiveReservation) {
+  static constexpr std::uint32_t code[] = {0xc85f7c01, 0xf9000003, 0xc8027c01, 0xd65f03c0};
+  Word data = 25;
+  Frame frame(code);
+  frame.regs.x[0] = reinterpret_cast<Word>(&data);
+  frame.regs.x[3] = 25;
+  std::string error;
+  ASSERT_TRUE(Invoke(frame.regs, nullptr, nullptr, error)) << error;
+  EXPECT_EQ(frame.regs.x[2], 1u);
+  EXPECT_EQ(data, 25u);
+}
+
 TEST(Arm64Cpu, ExceptionClearsExclusiveReservation) {
   static constexpr std::uint32_t instructions[] = {0xc85f7c01, 0xd4000021, 0xc8027c01, 0xd65f03c0};
   Word data = 42;
   Frame frame(instructions);
   frame.regs.x[0] = reinterpret_cast<Word>(&data);
-  auto leaf = [](void*, std::uint32_t id, Word, Word, Word&) noexcept { return id == 1; };
+  auto leaf = [](void*, std::uint32_t id, Registers&) noexcept { return id == 1; };
   std::string error;
   ASSERT_TRUE(Invoke(frame.regs, nullptr, nullptr, error, leaf)) << error;
   EXPECT_EQ(frame.regs.x[2], 1u);

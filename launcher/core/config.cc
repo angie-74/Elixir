@@ -186,6 +186,7 @@ Json ConfigToJson(const LauncherConfig& config) {
     out.Set("version_name", app.version_name);
     out.Set("signer_sha256", app.signer_sha256);
     out.Set("signer_status", app.signer_status);
+    if (!app.local_sha256.empty()) out.Set("local_sha256", app.local_sha256);
     out.Set("abi", app.abi);
     out.Set("install_dir", app.install_dir);
     out.Set("installed_at", app.installed_at);
@@ -194,6 +195,7 @@ Json ConfigToJson(const LauncherConfig& config) {
 
   Json& roblox = root.Set("roblox", Json::MakeObject());
   roblox.Set("auto_update", config.roblox.auto_update);
+  roblox.Set("allow_unofficial_apks", config.roblox.allow_unofficial_apks);
   roblox.Set("check_for_new_version", config.roblox.check_for_new_version);
   roblox.Set("last_check", config.roblox.last_check);
   if (config.roblox.previous.present()) {
@@ -348,6 +350,7 @@ LauncherConfig ConfigFromJson(const Json& json, std::vector<std::string>* warnin
     reader.String(section, name, "version_name", &app.version_name);
     reader.String(section, name, "signer_sha256", &app.signer_sha256);
     reader.String(section, name, "signer_status", &app.signer_status);
+    reader.String(section, name, "local_sha256", &app.local_sha256);
     reader.String(section, name, "abi", &app.abi);
     reader.String(section, name, "install_dir", &app.install_dir);
     reader.String(section, name, "installed_at", &app.installed_at);
@@ -370,6 +373,7 @@ LauncherConfig ConfigFromJson(const Json& json, std::vector<std::string>* warnin
       }
     }
     reader.Bool(roblox, "roblox", "auto_update", &config.roblox.auto_update);
+    reader.Bool(roblox, "roblox", "allow_unofficial_apks", &config.roblox.allow_unofficial_apks);
     reader.Bool(roblox, "roblox", "check_for_new_version", &config.roblox.check_for_new_version);
     if (const Json* last = roblox->Find("last_check"); last != nullptr && last->is_number()) {
       config.roblox.last_check = std::max<std::int64_t>(0, last->AsInt(0));

@@ -47,6 +47,7 @@ std::string App::DesktopInstall(const Json& request) {
   const auto validated = [&] {
     return install_.stage == Local::kValidated && install_.validation.ok && metadata.signature_verified &&
            metadata.package == kRobloxPackage && metadata.abi == config_.roblox.abi &&
+           (metadata.local_sha256.empty() || config_.roblox.allow_unofficial_apks) &&
            metadata.HasSelectedEngine() && metadata.version_code > 0;
   };
   if (action != "install-read") {
@@ -64,6 +65,17 @@ std::string App::DesktopInstall(const Json& request) {
       cancel->store(true);
     } else if (active()) {
       return InstallError("Wait for the current installation to finish.");
+    } else if (action == "install-local-policy") {
+      const auto* enabled = request.Find("enabled");
+      if (!enabled || !enabled->is_bool()) return InstallError("Choose whether to allow unofficial APKs.");
+      LauncherConfig next = config_;
+      next.roblox.allow_unofficial_apks = enabled->AsBool(false);
+      std::wstring reason;
+      if (!store_.Save(next, &reason)) return InstallError(WideToUtf8(reason));
+      config_ = std::move(next);
+      save_error_.clear();
+      install_ = {};
+      Invalidate();
     } else if (action == "install-abi") {
       if (staged_roblox_ || opening_window_ || runtime_.stopping || pending_join_ || play_after_roblox_install_ ||
           launch_progress_.open() || !desktop_progress_.empty() || account_picker_.open() || AccountMenuOpen() ||
@@ -97,7 +109,8 @@ std::string App::DesktopInstall(const Json& request) {
         const auto it = std::find_if(list.releases.begin(), list.releases.end(),
                                      [code](const auto& candidate) { return candidate.version_code == code; });
         if (it == list.releases.end()) return InstallError("That Roblox version is no longer listed.");
-        if (code == current.version_code) return InstallError("That Roblox version is already installed.");
+        if (code == current.version_code && current.local_sha256.empty())
+          return InstallError("That Roblox version is already installed.");
         release = &*it;
       }
       install_ = {};
@@ -114,11 +127,14 @@ std::string App::DesktopInstall(const Json& request) {
       roblox_update_ = {};
       install_ = {};
       install_.file = file;
-      StartValidation();
+      StartValidation(config_.roblox.allow_unofficial_apks);
     } else if (action == "install-local") {
       if (!validated() || code != metadata.version_code)
         return InstallError("Verify the selected Roblox package before installing it.");
-      StartInstall();
+      const auto accepted = request.GetString("approvedSha256");
+      if (!metadata.local_sha256.empty() && accepted != metadata.local_sha256)
+        return InstallError("Confirm this exact unofficial APK before installing it.");
+      StartInstall(accepted);
     } else if (action == "install-rollback") {
       if (!current.present() || !previous.present() || current.package != kRobloxPackage ||
           previous.package != kRobloxPackage || code <= 0 || code != previous.version_code)
@@ -149,6 +165,8 @@ std::string App::DesktopInstall(const Json& request) {
   result.Set("stagedCode", staged_roblox_ ? staged_roblox_->version_code : 0);
   result.Set("running", HasPlayWindows() || runtime_.running || (hwnd_ && RuntimeRunning()));
   result.Set("autoUpdate", config_.roblox.auto_update);
+  result.Set("allowLocalApks", config_.roblox.allow_unofficial_apks);
+  result.Set("installedUnofficial", !current.local_sha256.empty());
   result.Set("busy", active());
   const auto cancel = cancellation();
   result.Set("canCancel", cancel && !cancel->load());
@@ -157,6 +175,9 @@ std::string App::DesktopInstall(const Json& request) {
   result.Set("file", WideToUtf8(FileNameOf(install_.file)));
   result.Set("validated", validated() ? metadata.version_name : "");
   result.Set("validatedCode", validated() ? metadata.version_code : 0);
+  result.Set("validatedUnofficial", validated() && !metadata.local_sha256.empty());
+  result.Set("validatedSigner", validated() ? metadata.signer_sha256 : "");
+  result.Set("validatedSha256", validated() ? metadata.local_sha256 : "");
   std::string status = WideToUtf8(toast_);
   std::string problem;
   int percent = -1;

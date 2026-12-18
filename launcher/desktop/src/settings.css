@@ -70,12 +70,15 @@
 .cfg-tab svg, .cfg-button svg, .cfg-notice svg { flex: none }
 .settings-layout .cfg-tab:hover { color: var(--text); background: var(--cfg-subtle) }
 .settings-layout .cfg-tab[aria-current=page] { color: var(--text); background: var(--hover) }
+.cfg-tab span {transition: transform .22s var(--ease)}
+.cfg-tab[aria-current=page] span {transform: translateX(2px)}
+.cfg-tab[aria-current=page] svg {animation: social-select .28s var(--ease)}
 .settings-layout .cfg-tab:active { transform: scale(.975); transition-duration: .07s }
 
 .cfg-main, .cfg-body, .cfg-page, .cfg-fields, .cfg-name { min-width: 0; min-height: 0 }
 .cfg-main { display: flex; flex-direction: column; container-type: inline-size }
 .cfg-body { flex: 1; scroll-padding-block: 22px; mask-image: linear-gradient(transparent, #000 7px, #000 calc(100% - 16px), transparent); }
-.cfg-page { padding: 8px var(--panel-pad) 32px; animation: cfg-page-in .17s ease-out }
+.cfg-page { padding: 8px var(--panel-pad) 32px; animation: cfg-page-in .21s var(--ease) }
 .cfg-fields { display: block; border: 0; padding: 0; margin: 0 }
 .cfg-group { margin: 24px 0 0 }
 .cfg-fields > .cfg-group:first-child { margin-top: 0 }
@@ -206,7 +209,7 @@ button.cfg-select > span { animation: cfg-choice-in .19s var(--ease, ease-out) }
   text-align: left;
   list-style: none;
   color: #efeff2;
-  animation: cfg-menu-in .14s var(--ease, ease-out);
+  animation: cfg-menu-in .18s var(--ease, ease-out);
 }
 .cfg-menu [role=option] {
   display: flex;
@@ -222,12 +225,13 @@ button.cfg-select > span { animation: cfg-choice-in .19s var(--ease, ease-out) }
 .cfg-menu [aria-selected=true] { font-weight: 600; color: white }
 .cfg-menu [aria-selected=true] .cfg-mark path { animation: cfg-draw .23s .06s var(--ease, ease-out) backwards }
 .cfg-menu [role=option] > span { transition: transform .17s var(--ease, ease-out) }
-.cfg-menu [data-active=true] > span { transform: translateX(2px) }
+.cfg-menu [data-active=true] > span { transform: translateX(3px) }
+.cfg-menu [role=option]:active > span { transform: translateX(3px) scale(.98); transform-origin: left }
 .cfg-menu [data-active=true] { background: #ffffff1a }
 .cfg-menu [role=option]:active { background: #ffffff27 }
 @keyframes cfg-draw { from { stroke-dashoffset: 1.25 } to { stroke-dashoffset: 0 } }
 @keyframes cfg-menu-in {
-  from { opacity: 0; transform: scale(.985) }
+  from { opacity: 0; transform: scale(.985,.945) }
   to { opacity: 1; transform: none }
 }
 body:has(.app[data-motion=false]) :is(.cfg-menu,.cfg-menu *) { animation: none !important; transition: none !important }
@@ -326,9 +330,9 @@ button.cfg-check[aria-checked=true] .cfg-mark path {
   font-size: 12px;
   font-weight: 540;
   font-variant-numeric: tabular-nums;
-  transition: background .16s, color .16s;
+  transition: background-color .16s, color .16s, transform .2s var(--ease);
 }
-.cfg-slider:has(input:is(:focus-visible,:active)) output { background: #ffffff20; color: white }
+.cfg-slider:has(input:is(:focus-visible,:active)) output { background: #ffffff20; color: white; transform: scale(1.045) }
 .cfg-slider:has(input:disabled) output { color: var(--muted) }
 .settings-layout .cfg-slider input {
   width: clamp(100px, 23cqw, 212px);
@@ -372,7 +376,7 @@ button.cfg-check[aria-checked=true] .cfg-mark path {
 .cfg-notice { margin: 12px 0; padding: 11px 15px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel) }
 .cfg-notice > span, .cfg-footer > span { flex: 1; overflow-wrap: anywhere }
 .cfg-rows > .cfg-notice { border: 0; margin: 0 }
-.cfg-footer { padding: 14px 22px; border-top: 1px solid var(--line); background: var(--panel) }
+.cfg-footer { animation: row-in .19s var(--ease); padding: 14px 22px; border-top: 1px solid var(--line); background: var(--panel) }
 .cfg-footer .cfg-error { color: #ffa994 }
 .settings-layout .cfg-search { margin: 6px 16px 13px; background: var(--bg); color: var(--muted) }
 .settings-layout .cfg-search input { background: transparent; border: 0; outline: none; color: var(--text); flex: 1; min-width: 0 }
@@ -400,7 +404,7 @@ button.cfg-check[aria-checked=true] .cfg-mark path {
 .settings-layout .cfg-json[aria-invalid=true] { border-color: #ba7867 }
 
 @keyframes cfg-page-in {
-  from { opacity: .36; transform: translateY(5px) }
+  from { opacity: .46; transform: translateX(7px) }
   to { opacity: 1; transform: none }
 }
 

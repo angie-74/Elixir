@@ -153,9 +153,17 @@ export default function Installation({ state, notify, refresh, Toggle, Select }:
   const releases: Release[] = info.releases ?? []
   const current = Number(info.code || 0)
   const staged = Number(info.stagedCode || 0)
+  const unofficial = !!info.installedUnofficial
+  const allowLocal = info.allowLocalApks === true
+  const localWarning = info.validatedUnofficial === true
+  const digest = typeof info.validatedSha256 === 'string' && /^[a-f0-9]{64}$/i.test(info.validatedSha256)
+    ? info.validatedSha256 : ''
+  const signer = typeof info.validatedSigner === 'string' ? info.validatedSigner : ''
+  const localAllowed = !localWarning || (allowLocal && !!digest)
   const latest = builds.reduce((max, v) => Math.max(max, v.code), 0)
   const outdated = !info.pinned && latest > current
-  const checking = current > 0 && !outdated
+  const restore = unofficial && !outdated ? builds.find(build => build.code === current) : undefined
+  const checking = current > 0 && !outdated && !restore
   const running = info.running ?? state.running
   const locked = !!info.busy || pending
   const blocked = locked || !!staged
@@ -179,9 +187,27 @@ export default function Installation({ state, notify, refresh, Toggle, Select }:
     </Row>
   }
 
+  const changePolicy = (enabled: boolean) => run(async () => {
+    if (enabled && !await confirmAction('Allow unofficial APKs?',
+      'Elixir will accept locally selected APKs signed by other publishers. Their native code can run with your Windows permissions and access local data. Only choose files from a source you trust.',
+      'Allow unofficial APKs')) return null
+    return host('install-local-policy', { abi, enabled })
+  })
+
   const install = (kind: 'local' | 'version', code: number, name: string) => run(async () => {
     if (code < Math.max(current, latest) && info.autoUpdate && !await confirmAction('Install Roblox ' + name + '?',
       'This is an older build. Elixir will pause automatic Roblox updates after switching versions.', 'Install version')) return null
+    if (kind === 'local' && localWarning) {
+      if (!localAllowed) return null
+      const message = [
+        'Elixir doesn’t recognize this signer. Native libraries in this APK can run with your Windows permissions and access local data.',
+        details(info.file, name, 'Build ' + code),
+        signer && 'Signer  ' + signer,
+        'SHA-256  ' + digest,
+      ].filter(Boolean).join('\n\n')
+      if (!await confirmAction('Install this unofficial APK?', message, 'Install APK')) return null
+      return host('install-local', { code, abi, approvedSha256: digest })
+    }
     return host('install-' + kind, { code, abi })
   })
 
@@ -199,7 +225,7 @@ export default function Installation({ state, notify, refresh, Toggle, Select }:
             options={[{ id: 'x86_64', name: 'x86_64' }, { id: 'arm64-v8a', name: 'ARM' }]}
             onChange={abi => send('abi', { abi })} />
         </Row>}
-        <Row title={current ? 'Roblox ' + info.installed : 'Not installed'}
+        <Row title={current ? details('Roblox ' + info.installed, unofficial && 'Unofficial') : 'Not installed'}
           hint={details(arm ? 'Android ARM64' : 'Android x86-64', !!current && 'Build ' + current, running && 'Running')}>
           {info.canCancel ? <button type="button" className="cfg-button" disabled={pending} onClick={() => send('cancel')}>Cancel</button>
             : <>
@@ -209,10 +235,10 @@ export default function Installation({ state, notify, refresh, Toggle, Select }:
                   return path ? host('install-validate', { path, abi }) : null
                 })}><FileArrowUp size={16} />Choose APK</button>
               <button type="button" className="cfg-button cfg-primary"
-                disabled={blocked || !info.canDownload || (checking && info.versionsLoading)}
-                onClick={() => send(checking ? 'versions' : 'latest')}>
+                disabled={blocked || !info.canDownload || ((checking || !!restore) && info.versionsLoading)}
+                onClick={() => restore ? install('version', restore.code, restore.name) : send(checking ? 'versions' : 'latest')}>
                 {checking ? <ArrowClockwise size={16} /> : <DownloadSimple size={16} />}
-                {!current ? 'Install Roblox' : outdated ? 'Update' : 'Check for updates'}
+                {restore ? 'Install official' : !current ? 'Install Roblox' : outdated ? 'Update' : 'Check for updates'}
               </button>
             </>}
         </Row>
@@ -223,8 +249,16 @@ export default function Installation({ state, notify, refresh, Toggle, Select }:
         </div>}
         {staged > 0 && <Row title="Update ready" hint={'Roblox ' + info.staged + ' will be applied after Roblox closes.'} />}
         {info.problem && <div className="install-error" role="alert"><WarningCircle size={18}/><span>{info.problem}</span></div>}
-        {info.validatedCode > 0 && <Row title="Verified package" hint={details(info.file, info.validated, 'Build ' + info.validatedCode)}>
-          <button type="button" className="cfg-button cfg-primary" disabled={blocked}
+        <Row title="Allow unofficial APKs" hint={unofficial && !allowLocal
+          ? 'The unofficial APK is still installed. This setting only affects new installations.'
+          : 'Accept signed local APKs from unrecognized publishers. Extra files are kept.'}>
+          <Toggle label="Allow unofficial APKs" checked={allowLocal} disabled={blocked} onChange={changePolicy} />
+        </Row>
+        {info.validatedCode > 0 && <Row title={localWarning ? 'Unofficial APK' : 'Verified package'}
+          hint={details(info.file, info.validated, 'Build ' + info.validatedCode,
+            localWarning && (signer ? 'Signer ' + signer.slice(0, 16) + '…' : digest ? 'SHA-256 ' + digest.slice(0, 16) + '…' : 'Choose the APK again'),
+            localWarning && !allowLocal && 'Unofficial APKs are disabled')}>
+          <button type="button" className="cfg-button cfg-primary" disabled={blocked || !localAllowed}
             onClick={() => install('local', info.validatedCode, info.validated)}>Install file</button>
         </Row>}
         {automatic('roblox', 'Automatic Roblox updates', 'Install new signed Android builds when Elixir starts.')}
@@ -245,10 +279,10 @@ export default function Installation({ state, notify, refresh, Toggle, Select }:
       reload={() => send('versions')} note={info.versionsError || (info.pinned ? 'The live list is unavailable. Showing the bundled release.' : '')}>
       {build => <Row key={build.code} title={details(build.name, build.code === latest && !info.pinned && 'Latest')}
         hint={details('Build ' + build.code, date(build.date), build.bytes > 0 && (build.bytes / 1048576).toFixed(1) + ' MB')}>
-        <button type="button" className="cfg-button" aria-label={'Install Roblox ' + build.name}
-          disabled={blocked || !info.canDownload || info.versionsLoading || build.code === current}
+        <button type="button" className="cfg-button" aria-label={(build.code === current && unofficial ? 'Install official Roblox ' : 'Install Roblox ') + build.name}
+          disabled={blocked || !info.canDownload || info.versionsLoading || (build.code === current && !unofficial)}
           onClick={() => install('version', build.code, build.name)}>
-          {build.code === current ? 'Installed' : build.code === staged ? 'Ready' : 'Install'}
+          {build.code === current ? (unofficial ? 'Install official' : 'Installed') : build.code === staged ? 'Ready' : 'Install'}
         </button>
       </Row>}
     </Catalog>

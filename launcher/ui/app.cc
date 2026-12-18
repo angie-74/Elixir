@@ -1787,7 +1787,7 @@ void App::ValidatePackage(const std::wstring& path) {
   StartValidation();
 }
 
-void App::StartValidation() {
+void App::StartValidation(bool allow_unofficial) {
   if (install_.file.empty() || PackageWorkRunning() || cache_.clearing || RobloxUpdateRunning()) return;
   install_.stage = InstallFlow::Stage::kValidating;
   install_.validation = ApkResult{};
@@ -1799,7 +1799,7 @@ void App::StartValidation() {
   const std::wstring work = JoinPath(paths_.data_root, L"tmp");
   const auto cancel = install_.cancel;
   HWND hwnd = hwnd_;
-  RunInBackground([this, component, file, work, cancel, hwnd, abi = config_.roblox.abi]() -> std::function<void()> {
+  RunInBackground([this, component, file, work, cancel, hwnd, allow_unofficial, abi = config_.roblox.abi]() -> std::function<void()> {
     const ApkProgressCallback progress = [this, hwnd](const ApkProgress& progress) {
       PostTask(hwnd, this, [this, percent = progress.percent] {
         install_.progress.percent = percent;
@@ -1808,7 +1808,7 @@ void App::StartValidation() {
     };
     const std::vector<std::wstring> files = CompanionApkFiles(file, abi);
     ApkResult result = files.size() > 1 ? ValidateApkFiles(component, files, progress, cancel.get(), abi)
-                                        : ValidateApk(component, file, work, progress, cancel.get(), abi);
+                                        : ValidateApk(component, file, work, progress, cancel.get(), abi, allow_unofficial);
     return [this, result = std::move(result), cancel] {
       if (install_.cancel != cancel || install_.stage != InstallFlow::Stage::kValidating) return;
       install_.validation = result;
@@ -1819,7 +1819,9 @@ void App::StartValidation() {
   Invalidate();
 }
 
-void App::StartInstall() {
+void App::StartInstall(std::string approved_sha256) {
+  const auto& approved = install_.validation.metadata.local_sha256;
+  if (!approved.empty() && (!config_.roblox.allow_unofficial_apks || approved != approved_sha256)) return;
   if (install_.stage != InstallFlow::Stage::kValidated || install_.validation.metadata.abi != config_.roblox.abi ||
       PackageWorkRunning() || cache_.clearing ||
       RobloxUpdateRunning()) {
@@ -1833,7 +1835,7 @@ void App::StartInstall() {
   const std::wstring apps = paths_.apps_dir;
   const auto cancel = install_.cancel;
   HWND hwnd = hwnd_;
-  RunInBackground([this, component, metadata, apps, cancel, hwnd]() -> std::function<void()> {
+  RunInBackground([this, component, metadata, apps, cancel, hwnd, approved_sha256 = std::move(approved_sha256)]() -> std::function<void()> {
     ApkResult result = InstallApk(
         component, metadata, apps,
         [this, hwnd](const ApkProgress& progress) {
@@ -1842,7 +1844,7 @@ void App::StartInstall() {
             Invalidate();
           });
         },
-        cancel.get());
+        cancel.get(), approved_sha256);
     return [this, result = std::move(result), cancel] {
       if (install_.cancel != cancel || install_.stage != InstallFlow::Stage::kInstalling) return;
       install_.install = result;
@@ -1854,6 +1856,7 @@ void App::StartInstall() {
         app.version_name = m.version_name;
         app.signer_sha256 = m.signer_sha256;
         app.signer_status = m.signer_status;
+        app.local_sha256 = m.local_sha256;
         app.abi = m.abi;
         app.install_dir = m.install_dir;
         app.installed_at = UtcIsoTimestamp();
@@ -1892,6 +1895,8 @@ void App::StartRobloxUpdate(bool announce, const RobloxRelease* target) {
   request.apps_dir = paths_.apps_dir;
   request.work_dir = JoinPath(paths_.data_root, L"tmp");
   request.installed_code = config_.installed.package == kRobloxPackage ? config_.installed.version_code : 0;
+  if (target != nullptr && !config_.installed.local_sha256.empty() && target->version_code == request.installed_code)
+    request.installed_code = 0;
   if (target != nullptr) request.target = *target;
   const auto cancel = roblox_update_.cancel;
   const auto runner = options_.roblox_update_runner;
@@ -2017,8 +2022,9 @@ void App::LaunchRuntimeNow() {
     preparing_assets_ = true;
     ShowLaunchProgress(T(L"Configuring Roblox…"), false);
     const ApkComponent component = apk_;
-    RunInBackground([this, component, install_dir]() -> std::function<void()> {
-      const ApkResult result = EnsureInstalledAssets(component, install_dir);
+    RunInBackground([this, component, install_dir, hash = config_.installed.local_sha256,
+                     signer = config_.installed.signer_sha256]() -> std::function<void()> {
+      const ApkResult result = EnsureInstalledAssets(component, install_dir, nullptr, hash, signer);
       return [this, result] {
         preparing_assets_ = false;
         if (result.ok) {

@@ -43,6 +43,7 @@ namespace elixir::runtime {
 namespace {
 
 constexpr SIZE_T kEngineStackReserve = 1024ULL * 1024 * 1024;
+constexpr const char* kLifecycleAdapter = "com/roblox/universalapp/applifecyclenativeadapter/JNIAppLifecycleNativeAdapter";
 
 using NoArgFn = abi::SysvFn<void(JNIEnv*, jclass)>;
 using StringFn = abi::SysvFn<void(JNIEnv*, jclass, jstring)>;
@@ -585,7 +586,9 @@ class Sequence {
   bool RunWindowedSteps() {
     JNIEnv* env = env_;
     if (s_.set_active != nullptr &&
-        !Step("JNIAppLifecycleNativeAdapter.setActive", [&] { s_.set_active(env, native_gl_); })) {
+        !Step("JNIAppLifecycleNativeAdapter.setActive", [&] {
+          s_.set_active(env, env->FindClass(kLifecycleAdapter));
+        })) {
       return false;
     }
     if (o_.refresh_hz > 0.0f && s_.pass_refresh_rate != nullptr &&
@@ -824,6 +827,7 @@ void RegisterRobloxJavaClasses(jnivm::VM* vm) {
            "com/roblox/engine/jni/autovalue/StartAppParams",
            "com/roblox/client/startup/MainGameActivity",
            "com/roblox/client/startup/NativeHelper",
+           kLifecycleAdapter,
            "com/roblox/universalapp/activitylifecyclecallbacks/JNIActivityLifecycleCallbacks",
            "com/roblox/universalapp/messagebus/MessageBus",
            "com/roblox/universalapp/messagebus/Connection",

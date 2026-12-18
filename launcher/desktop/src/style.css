@@ -67,7 +67,7 @@ main.scroll {height:100%}
   border-radius:25px; background:#ffffffe6; height:34px;
   position:absolute; left:4px; z-index:-1; pointer-events:none;
   box-shadow:0 2px 6px #0002,inset 0 0 0 1px #ffffff66;
-  transition:transform .32s var(--ease);
+  transition:transform .3s cubic-bezier(.22,.84,.22,1);
 }
 .utility {width:42px}
 .window-controls button {height:34px; width:34px; border-radius:50%; font-size:15px}
@@ -97,7 +97,7 @@ button.pill:hover {background-color:rgb(33 33 39 / .66); color:white; box-shadow
   box-shadow:0 24px 65px #0006,0 5px 16px #0003;
   overflow:hidden;
   outline:none;
-  animation:panel-in .29s var(--ease);
+  animation:panel-in .23s var(--ease);
 }
 .panel-close {
   position:absolute; top:23px; right:var(--panel-pad); width:34px; height:34px;
@@ -105,7 +105,11 @@ button.pill:hover {background-color:rgb(33 33 39 / .66); color:white; box-shadow
 }
 .panel-close:hover {color:white; background:#ffffff23}
 .panel-close:hover svg {transform:rotate(90deg)}
-.settings-frame {height:100%; animation:enter .22s var(--ease)}
+.settings-frame {height:100%}
+.tab-panel > :is(.settings-frame,.subpage,.social) {animation:panel-content .22s var(--ease)}
+@keyframes panel-content {
+  from {opacity:.45; translate:0 8px}
+}
 .home {
   scroll-padding-top:90px;
   transition:background-color .26s var(--ease);
@@ -115,7 +119,7 @@ button.pill:hover {background-color:rgb(33 33 39 / .66); color:white; box-shadow
 .app:not(.on-home) .backdrop::after {opacity:.6}
 .app:not(.on-home) .hero-image {transform:scale(1.08); opacity:.82}
 @keyframes panel-in {
-  from {opacity:0; transform:translateY(12px) scale(.98)}
+  from {opacity:0; transform:scale(.988)}
 }
 @media(max-width:940px) {
   .tab-panel {width:calc(100% - 46px); border-radius:21px}
@@ -184,7 +188,10 @@ button.pill:hover {background-color:rgb(33 33 39 / .66); color:white; box-shadow
 .cover span {font-size:12px; padding:0 9px; text-wrap:balance; font-weight:600}
 .cover img {width:100%; height:100%; object-fit:cover; transition:transform .38s var(--ease); animation:fade .28s}
 .poster[aria-pressed=false] .cover {filter:brightness(.88)}
-.poster[aria-pressed=true] .cover {outline:2px solid white; outline-offset:3px}
+.poster .cover {outline:2px solid transparent; outline-offset:3px}
+.poster[aria-pressed=true] .cover {outline-color:white}
+.poster[aria-pressed=true] strong {animation:pick-in .23s var(--ease)}
+@keyframes pick-in {from {opacity:.62; translate:0 2px}}
 .poster:hover .cover {filter:brightness(1)}
 .poster:hover img,.game-title:hover img {transform:scale(1.045)}
 .below {padding:0 var(--pad) 46px; position:relative}
@@ -196,7 +203,7 @@ button.pill:hover {background-color:rgb(33 33 39 / .66); color:white; box-shadow
 .stage.no-game {min-height:68%; padding-bottom:6vh}
 .empty-art {height:100%; overflow:hidden; background:radial-gradient(ellipse at 73% 57%,#a8a8a8 0,#595959 29%,#303030 49%,#101010 86%)}
 .empty-art img {position:absolute; width:min(44vw,65vh); top:54%; left:73%; transform:translate(-50%,-50%) rotate(8deg); filter:drop-shadow(24px 40px 40px #0008); opacity:.8}
-.subpage {height:100%; display:flex; flex-direction:column; padding:0 var(--panel-pad); animation:enter .22s var(--ease)}
+.subpage {height:100%; display:flex; flex-direction:column; padding:0 var(--panel-pad)}
 .page-head {gap:10px; min-height:80px; padding-right:48px}
 .page-head h1 {font-size:26px; margin-right:auto; font-weight:660; letter-spacing:-.035em}
 .toolbar {margin:0 0 20px; gap:10px}
@@ -223,9 +230,16 @@ button.pill:hover {background-color:rgb(33 33 39 / .66); color:white; box-shadow
 .toolbar.filters {flex-wrap:wrap}
 .toolbar.filters button[aria-pressed=true],.choices button:first-child {background:var(--text); color:#121212}
 .toolbar.filters button[aria-pressed=true]:hover,.choices button:first-child:hover {background:#e3e3e6}
-.library-list {display:grid; gap:10px; animation:enter .25s var(--ease)}
-.game-row {gap:12px; border-radius:16px; background:var(--panel); border:1px solid #ffffff09; padding:12px 18px 12px 12px; transition:background-color .2s}
-.game-row:hover {background:#202023}
+.library-list {display:grid; gap:10px}
+.game-row:nth-child(-n+6) {animation:row-in .22s var(--ease) backwards}
+.game-row:nth-child(2) {animation-delay:24ms}
+.game-row:nth-child(3) {animation-delay:48ms}
+.game-row:nth-child(n+4):nth-child(-n+6) {animation-delay:72ms}
+@keyframes row-in {from {opacity:.4; translate:0 6px}}
+.game-row {gap:12px; border-radius:16px; background:var(--panel); border:1px solid #ffffff09; padding:12px 18px 12px 12px; transition:background-color .2s,border-color .2s}
+.game-row:is(:hover,:focus-within) {border-color:#ffffff24}
+.game-row .cover {transition:transform .24s var(--ease)}
+.game-row:is(:hover,:focus-within) .cover {transform:scale(1.035)}
 .game-title {gap:16px; text-align:left; justify-content:start; flex:1; min-width:0}
 .game-row .play-button {height:37px; font-size:13px; min-width:95px; box-shadow:none; padding:0 18px}
 .empty {text-align:center; color:var(--muted); font-size:14px; padding:36px}
@@ -233,8 +247,10 @@ button.pill:hover {background-color:rgb(33 33 39 / .66); color:white; box-shadow
 .story {
   border:1px solid var(--line); border-radius:16px; flex-direction:column; justify-content:flex-start;
   align-items:stretch; text-align:left; gap:14px; padding:19px; background:#19191c;
-  animation:rise .34s var(--ease) backwards; min-height:130px;
+  min-height:130px;
 }
+.story:nth-child(-n+6) {animation:rise .25s var(--ease) backwards}
+.toolbar.filters button[aria-pressed=true] {animation:active-choice .22s var(--ease)}
 .story:hover {background:#222226; transform:translateY(-3px); box-shadow:0 9px 23px #0003}
 .story>span {gap:8px; font-size:12px; font-weight:600; color:#d5d5da}
 .story>span>svg:last-child {margin-left:auto; font-size:17px; color:#87878c}
@@ -245,12 +261,14 @@ button.pill:hover {background-color:rgb(33 33 39 / .66); color:white; box-shadow
 .bell-mark {background:#c65d1a}
 .search-field {flex:1; gap:10px; color:var(--muted); padding:0 15px; background:#19191c; border:1px solid #ffffff1f; border-radius:14px; transition:border-color .24s}
 .search-field:focus-within {border-color:#ffffff70}
+.search-field:focus-within > svg {color:#fff; transform:scale(1.08)}
 .search-field input {color:white; background:none; border:0; outline:none; height:43px; flex:1; font-size:14px}
 dialog {
   width:min(560px,80vw); max-height:80vh; padding:0; border-radius:22px; border:1px solid #ffffff26;
-  color:white; background:#161619; box-shadow:0 30px 90px #000b; animation:enter .22s var(--ease);
+  color:white; background:#161619; box-shadow:0 30px 90px #000b; animation:dialog-in .21s var(--ease);
 }
 dialog::backdrop {background:#04040599; backdrop-filter:blur(6px); animation:fade .2s}
+@keyframes dialog-in {from {opacity:0; transform:translateY(7px) scale(.975)}}
 .dialog-inner {padding:25px}
 .dialog-inner p {white-space:pre-wrap; overflow-wrap:anywhere; margin:15px 0 25px; user-select:text; color:#c7c7cf}
 .choices {gap:9px; flex-wrap:wrap}
@@ -277,23 +295,32 @@ dialog::backdrop {background:#04040599; backdrop-filter:blur(6px); animation:fad
 .results {margin-top:10px; max-height:min(380px,55vh)}
 .results button {width:100%; text-align:left; padding:12px 13px; gap:12px; border-radius:12px}
 .results button.highlight {background:#ffffff10}
+.results button strong,.results button > svg:last-child {transition:transform .18s var(--ease),color .18s}
+.results button.highlight strong {transform:translateX(2px)}
+.results button.highlight > svg:last-child {transform:translate(1px,-1px); color:white}
 .results button strong {flex:1; font-weight:510; white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
 .results button small {color:var(--muted)}
 .results .cover,.results svg:first-child {width:22px; height:22px; border-radius:5px}
 .toast {
   position:absolute; z-index:8; bottom:26px; left:50%; transform:translateX(-50%); background:#1e1e21;
   padding:12px 18px; gap:14px; border-radius:16px; border:1px solid #ffffff20; font-size:13px;
-  box-shadow:0 8px 36px #0008; animation:fade .2s; width:max-content; max-width:85%; overflow-wrap:anywhere;
+  box-shadow:0 8px 36px #0008; animation:row-in .21s var(--ease); width:max-content; max-width:85%; overflow-wrap:anywhere;
 }
 .spinner {animation:spin 1s linear infinite}
-.app[data-motion=false] *, .app[data-motion=false] *::before, .app[data-motion=false] *::after {
+.app[data-motion=false] *, .app[data-motion=false] *::before, .app[data-motion=false] *::after,
+.app[data-motion=false] dialog::backdrop, .app[data-motion=false] .cfg-slider input::-webkit-slider-thumb {
   animation:none !important; transition:none !important; scroll-behavior:auto !important;
+}
+@media (prefers-reduced-motion:reduce) {
+  *, *::before, *::after, dialog::backdrop, .cfg-slider input::-webkit-slider-thumb {
+    animation:none !important; transition:none !important; scroll-behavior:auto !important;
+  }
 }
 @keyframes spin {to {transform:rotate(360deg)}}
 @keyframes fade {from {opacity:0}}
 @keyframes enter {from {opacity:0; transform:translateY(10px)}}
 @keyframes pulse {from {opacity:.4; transform:scale(.94)} to {opacity:1}}
-@keyframes rise {from {opacity:0; transform:translateY(15px) scale(.97)}}
+@keyframes rise {from {opacity:0; translate:0 9px; scale:.985}}
 @keyframes reveal {from {opacity:0; transform:scale(1.08)}}
 @media(max-width:1080px) {
   .topbar {gap:7px}
