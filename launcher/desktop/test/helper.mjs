@@ -28,7 +28,7 @@ export async function launch(t, {width=1200, height=768, state={}, replies={}, m
     window.state = {activity:[], config:{installed:{version_name:'1.0'}}, ...state}
     window.__TAURI_INTERNALS__ = {
       async invoke(command, args) {
-        if (command === 'startup') return {version:'0.1.65',page:initialPage,layout}
+        if (command === 'startup') return {version:'0.1.66',page:initialPage,layout}
         if (command === 'artwork') return media[args.kind + args.universe] || null
         if (command === 'import_flags') return window.importFlags ?? null
         if (command === 'pick_apk') return window.apkPath ?? null

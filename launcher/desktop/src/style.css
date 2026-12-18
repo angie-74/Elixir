@@ -72,11 +72,11 @@ main.scroll {height:100%}
 .utility {width:42px}
 .window-controls button {height:34px; width:34px; border-radius:50%; font-size:15px}
 .profile {padding-inline:5px 16px; gap:9px}
-.profile span {display:grid; place-items:center; width:31px; height:31px; background:#ffffff14; border-radius:100%; transition:background-color .22s}
+.profile > .profile-picture {width:31px; height:31px; background:#ffffff14; transition:background-color .22s}
 .profile b {font-size:12.5px; letter-spacing:-.02em; font-weight:580; max-width:138px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
 .pill button:not([aria-current]):hover {background-color:#ffffff16; color:white}
 button.pill:hover {background-color:rgb(33 33 39 / .66); color:white; box-shadow:0 6px 18px #0003,inset 0 0 0 1px #ffffff40}
-.profile:hover span {background-color:#ffffff20}
+.profile:hover > .profile-picture {background-color:#ffffff20}
 .profile:hover svg {transform:scale(1.1)}
 .window-controls button:last-child:hover {background-color:#ae303bd9}
 .tab-layer {

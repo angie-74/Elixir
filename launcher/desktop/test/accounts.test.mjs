@@ -219,6 +219,52 @@ test('one profile choice applies to direct opens, replay and rejoin',async t=>{
   assert.equal(await page.locator('dialog[open]').count(),0)
 })
 
+test('oversized profile photos stay circular and fit the toolbar and dropdown at both widths',async t=>{
+  const page=await withProfiles(t,{layout:{animations:false},replies:{
+    avatars:[{id:primary.id,image:'/elixir.png'},{id:other.id,image:'/elixir.png#other'}],
+  }})
+  const pill=page.locator('.profile.pill')
+  async function check(photo,size,src) {
+    await photo.waitFor({state:'visible'})
+    await photo.evaluate(img=>img.decode())
+    assert.equal(await photo.getAttribute('src'),src)
+    const metrics=await photo.evaluate(img=>{
+      const holder=img.parentElement
+      const box=img.getBoundingClientRect()
+      const frame=holder.getBoundingClientRect()
+      const outer=holder.closest('button').getBoundingClientRect()
+      const round=node=>{
+        const radius=getComputedStyle(node).borderRadius
+        return parseFloat(radius)>=(radius.endsWith('%') ? 50 : frame.width/2)
+      }
+      return {
+        oversized:img.naturalWidth>frame.width && img.naturalHeight>frame.height,
+        size:[box.width,box.height,frame.width,frame.height],
+        aligned:box.x===frame.x && box.y===frame.y,
+        inside:box.left>=outer.left && box.top>=outer.top && box.right<=outer.right && box.bottom<=outer.bottom,
+        circular:round(img) || (round(holder) && ['hidden','clip'].includes(getComputedStyle(holder).overflow)),
+      }
+    })
+    assert.deepEqual(metrics,{oversized:true,size:[size,size,size,size],aligned:true,inside:true,circular:true})
+  }
+  for (const [width,current,next] of [[1200,primary,other],[840,other,primary]]) {
+    await page.setViewportSize({width,height:650})
+    await page.mouse.move(1,1)
+    const image=person=>person===primary ? '/elixir.png' : '/elixir.png#other'
+    await check(pill.locator('img'),31,image(current))
+    if (width===1200) {
+      const name=await pill.locator('b').boundingBox()
+      const photo=await pill.locator('img').boundingBox()
+      assert.ok(name && name.x>=photo.x+photo.width)
+    }
+    await profile(page).click()
+    await check(row(page,next).locator('.profile-picture img'),36,image(next))
+    await row(page,next).click()
+    await menu(page).waitFor({state:'hidden'})
+    await check(pill.locator('img'),31,image(next))
+  }
+})
+
 test('profile headshots and selection use exact IDs even beyond JavaScript integer precision',async t=>{
   const first={...primary,id:'9007199254740992'}
   const saved={...other,id:'9007199254740993'}

@@ -148,7 +148,7 @@ export default function ProfilesMenu({profiles,state,play,add}:Props) {
   return <>
     <button ref={anchor} className="pill profile" aria-haspopup="dialog" aria-expanded={open}
       title={selected?.username ? '@'+selected.username : 'Roblox profiles'} aria-label="Roblox profiles" onClick={()=>show(true)}>
-      <span><Headshot key={selected?.id} id={selected?.id}/></span>
+      <span className="profile-picture"><Headshot key={selected?.id} id={selected?.id}/></span>
       <b>{name}</b><CaretDown size={12}/>
     </button>
     {open && <dialog className="profile-menu" aria-label="Roblox profiles" ref={panel} aria-busy={saving}
