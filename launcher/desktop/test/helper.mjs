@@ -4,7 +4,7 @@ import {extname} from 'node:path'
 import {chromium} from 'playwright-core'
 import assert from 'node:assert/strict'
 
-export async function launch(t, {width=1200, height=768, state={}, replies={}, stories=[], media={}, initialPage='home'}={}) {
+export async function launch(t, {width=1200, height=768, state={}, replies={}, stories=[], media={}, layout, initialPage='home'}={}) {
   const mime = {'.js':'text/javascript','.css':'text/css','.html':'text/html','.png':'image/png','.woff2':'font/woff2','.ico':'image/x-icon'}
   const server = createServer(async (req, res) => {
     try {
@@ -23,12 +23,12 @@ export async function launch(t, {width=1200, height=768, state={}, replies={}, s
   const page = await browser.newPage({viewport:{width,height}})
   page.setDefaultTimeout(5000)
   page.on('pageerror', e => errors.push(e.message))
-  await page.addInitScript(({state, initialPage, media, stories}) => {
+  await page.addInitScript(({state, initialPage, media, stories, layout}) => {
     window.requests = []
     window.state = {activity:[], config:{installed:{version_name:'1.0'}}, ...state}
     window.__TAURI_INTERNALS__ = {
       async invoke(command, args) {
-        if (command === 'startup') return {version:'0.1.63',page:initialPage}
+        if (command === 'startup') return {version:'0.1.64',page:initialPage,layout}
         if (command === 'artwork') return media[args.kind + args.universe] || null
         if (command === 'news') return stories
         if (command === 'import_flags') return window.importFlags ?? null
@@ -41,7 +41,7 @@ export async function launch(t, {width=1200, height=768, state={}, replies={}, s
           return structuredClone(typeof reply === 'function' ? await reply(request,window.state) : reply ?? window.state)
         }
         window.requests.push({command, ...args})
-        if (['catalog','game_stats','chart_categories','profiles','friends','avatars','profile_games',
+        if (['catalog','game_stats','chart_categories','profiles','friends','connections','sync_connections','avatars','profile_games',
           'marketplace','item_images','avatar','communities','community_images'].includes(command)) {
           const reply = window.replies[command]
           const fallback = command === 'avatar' ? {image:null,items:[]} : command === 'friends' ? null : []
@@ -49,7 +49,7 @@ export async function launch(t, {width=1200, height=768, state={}, replies={}, s
         }
       }
     }
-  },{state, initialPage, media, stories})
+  },{state, initialPage, media, stories, layout})
   let fixture = 'window.replies = {};'
   for (const [action, reply] of Object.entries(replies)) {
     const source = typeof reply === 'function' ? reply.toString() : JSON.stringify(reply)

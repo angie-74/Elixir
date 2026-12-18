@@ -1,7 +1,7 @@
-import {useEffect, useState} from 'react'
+import {useEffect, useRef, useState} from 'react'
 import {invoke} from '@tauri-apps/api/core'
 import {
-  ArrowClockwise, CaretRight, CheckCircle, FileArrowUp, GameController, MagnifyingGlass,
+  ArrowClockwise, CaretLeft, CaretRight, CheckCircle, GameController, MagnifyingGlass,
   PushPin, PushPinSlash, ShoppingBag, TShirt, Users, UsersThree, User, UserPlus, X
 } from '@phosphor-icons/react'
 import type {Account} from './Profiles'
@@ -89,10 +89,10 @@ function AccountSummary({account,visit,switchProfile}:{account?:Account;visit:()
     <button className="account-summary" onClick={account ? visit : switchProfile}>
       <span className="avatar"><Headshot id={account?.id}/></span>
       <span className="profile-label">
-        <strong>{account ? account.displayName || account.username || account.id : 'Local profile'}</strong>
-        <small>{account ? account.username ? '@'+account.username : 'Roblox ID '+account.id : 'Choose a Roblox account'}</small>
+        <strong>{account ? account.displayName || account.username || account.id : 'Choose a Roblox account'}</strong>
+        {account && <small>{account.username ? '@'+account.username : 'Roblox ID '+account.id}</small>}
       </span>
-      {info?.count != null && <small>{info.count.toLocaleString()} connections on Roblox</small>}
+      {info?.id === account?.id && info?.count != null && <small>{info.count.toLocaleString()} connections on Roblox</small>}
     </button>
     {account && <button className="profile-switch" onClick={switchProfile}>Switch profile</button>}
   </div>
@@ -253,58 +253,145 @@ function People({target,navigate,layout,onLayout,pinned,pick,account}:Props) {
   </div>
 }
 
-function Connections({pinned,navigate,layout,onLayout,account,switchProfile}:Props) {
-  const [filter,change] = useState('')
-  const [importing,showImport] = useState(false)
-  const [source,edit] = useState('')
-  const [progress,wait] = useState(false)
+function useConnections(user?:string) {
+  const [rows,setRows] = useState<Person[]>([])
+  const [loading,setLoading] = useState(!!user)
   const [error,fail] = useState('')
+  const [needsLogin,requireLogin] = useState(false)
+  const login = useRef(()=>{})
+  useEffect(()=>{
+    if (!user) return
+    const interval = 180000
+    const profiles = new Map<string,Person>()
+    let active = true
+    let busy = false
+    let timer = 0
+    let due = 0
+    let shown: string | undefined
+    let cached = Promise.resolve()
+    async function display(values:string[]) {
+      const ids = [...new Set(values)]
+      const key = ids.join(',')
+      if (!active || key === shown) return
+      const missing = ids.filter(id=>!profiles.has(id))
+      let next = 0
+      let incomplete = false
+      async function resolveBatch() {
+        while (active && next < missing.length) {
+          const batch = missing.slice(next,next+40)
+          next += 40
+          try {
+            const people = await invoke<Person[]>('profiles',{ids:batch})
+            for (const person of people) profiles.set(person.id,person)
+          } catch {incomplete = true}
+        }
+      }
+      await Promise.all([resolveBatch(),resolveBatch()])
+      if (!active) return
+      if (incomplete) fail('Some profiles could not be loaded. Refresh to try again.')
+      shown = incomplete ? undefined : key
+      setRows(ids.map(id=>profiles.get(id) ?? {id,displayName:'Roblox user '+id,name:''}))
+    }
+    async function refresh(interactive:boolean) {
+      if (!active || busy || (!interactive && document.hidden)) return
+      window.clearTimeout(timer)
+      busy = true
+      setLoading(true)
+      fail('')
+      try {
+        const ids = await invoke<string[]|null>('sync_connections',{user,interactive})
+        await cached
+        if (!active) return
+        requireLogin(ids === null)
+        if (ids !== null) await display(ids)
+      } catch (err) {
+        if (active) fail(errorText(err))
+      } finally {
+        if (active) {
+          busy = false
+          setLoading(false)
+          due = Date.now()+interval
+          timer = window.setTimeout(()=>void refresh(false),interval)
+        }
+      }
+    }
+    const resume = () => {if (Date.now() >= due) void refresh(false)}
+    login.current = ()=>void refresh(true)
+    async function open() {
+      const ids = await invoke<string[]>('connections',{user}).catch(()=>[])
+      if (!active) return
+      cached = display(ids)
+      document.addEventListener('visibilitychange',resume)
+      window.addEventListener('focus',resume)
+      void refresh(false)
+    }
+    void open()
+    return ()=>{
+      active = false
+      window.clearTimeout(timer)
+      document.removeEventListener('visibilitychange',resume)
+      window.removeEventListener('focus',resume)
+    }
+  },[user])
+  return {rows,loading,error,needsLogin,login:()=>login.current()}
+}
+
+function ConnectionGrid({people,visit,term}:{people:Person[];visit:(id:string)=>void;term:string}) {
+  const [page,changePage] = useState(0)
+  const size = 12
+  const pages = Math.ceil(people.length/size)
+  const current = Math.min(page,Math.max(0,pages-1))
+  useEffect(()=>changePage(0),[term])
+  return <>
+    {pages > 1 && <div className="connection-pages">
+      <button className="bare" aria-label="Previous connections" disabled={!current} onClick={()=>changePage(current-1)}><CaretLeft/></button>
+      <span aria-live="polite">{current+1} / {pages}</span>
+      <button className="bare" aria-label="Next connections" disabled={current+1>=pages} onClick={()=>changePage(current+1)}><CaretRight/></button>
+    </div>}
+    <div className="connection-grid">
+      {people.slice(current*size,(current+1)*size).map(person=>
+        <button key={person.id} onClick={()=>visit(person.id)} className="connection-card">
+          <span className="avatar"><Headshot id={person.id}/></span>
+          <span><strong>{person.displayName || person.name}</strong><small>{person.name ? '@'+person.name : 'ID '+person.id}</small></span>
+          <CaretRight size={15}/>
+        </button>)}
+    </div>
+  </>
+}
+
+function Connections({pinned,navigate,layout,account,switchProfile}:Props) {
+  const [filter,change] = useState('')
   const saved = profilePins(layout,account?.id)
   const term = filter.trim().toLowerCase().replace(/^@/,'')
-  const members = pinned.list.filter(p => [p.displayName,p.name,p.id].some(s => s.toLowerCase().includes(term)))
+  const connections = useConnections(account?.id)
+  const matches = (p:Person) => [p.displayName,p.name,p.id].some(s => s.toLowerCase().includes(term))
+  const members = pinned.list.filter(matches)
+  const friends = connections.rows.filter(matches)
+  const search = account ? 'Search connections and pins' : 'Search saved profiles'
   function find(user?:string) {navigate({section:'people',user})}
-  async function add() {
-    const entries = source.trim().split(/[\s,;]+/)
-    const ids = entries.map(s => s.match(/^(?:https:\/\/(?:www\.)?roblox\.com\/users\/)?([1-9]\d{0,18})(?:\/profile\/?)?$/i)?.[1])
-    if (ids.some(id => !id)) {fail('Enter Roblox user IDs or full Roblox profile links.'); return}
-    const fresh = [...new Set(ids.filter((id):id is string => !!id && !saved.includes(id)))]
-    if (!fresh.length) {fail('These profiles are already pinned.'); return}
-    if (fresh.length + saved.length > 40) {fail('You can pin up to 40 profiles on this PC.'); return}
-    wait(true)
-    fail('')
-    try {
-      const found = await invoke<Person[]>('profiles',{ids:fresh})
-      if (!found.length) throw new Error('No matching public profiles found.')
-      const next = withPins(layout,account?.id,[...found.map(user => user.id),...saved])
-      await saveLayout(next)
-      onLayout(next)
-      edit('')
-      change('')
-      showImport(false)
-      if (found.length < fresh.length) fail('Pinned ' + found.length + ' profiles. Some IDs were unavailable.')
-    } catch (err) {fail(errorText(err))}
-    finally {wait(false)}
-  }
   return <div className="connections scroll">
     <div className="connections-tools">
       <label className="search-field"><MagnifyingGlass size={17}/>
-        <input aria-label="Search saved profiles" placeholder="Search saved profiles" value={filter} onChange={e=>change(e.target.value)}/>
+        <input aria-label={search} placeholder={search} value={filter} onChange={e=>change(e.target.value)}/>
         {filter && <button aria-label="Clear search" className="bare" onClick={()=>change('')}><X/></button>}
       </label>
-      <button className="profile-action" aria-expanded={importing} onClick={()=>{showImport(!importing); fail('')}}>
-        <FileArrowUp size={16}/>Import
-      </button>
     </div>
-    {importing && <section className="import-box">
-      <label htmlFor="profile-ids">Paste user IDs or Roblox profile links, one per line.</label>
-      <textarea id="profile-ids" rows={3} maxLength={4000} value={source} onChange={e=>edit(e.target.value)} autoFocus/>
-      <button className="profile-action primary-social" onClick={add} disabled={progress || !source.trim()}>
-        {progress ? 'Checking profiles…' : 'Pin profiles'}
-      </button>
-    </section>}
-    {(error || pinned.error) && <p className="social-error" role="alert">{error || pinned.error}</p>}
+    {pinned.error && <p className="social-error" role="alert">{pinned.error}</p>}
     <AccountSummary account={account} visit={()=>find(account?.id)} switchProfile={switchProfile}/>
-    {!!saved.length && <div className="pinned-caption"><h3>Pinned on this PC</h3><small>{saved.length}</small>
+    {account && <section className="synced-connections" aria-label="Roblox connections" aria-busy={connections.loading}>
+      <div className="sync-heading">
+        <h3>Roblox connections{connections.rows.length > 0 && <small>{connections.rows.length.toLocaleString()}</small>}</h3>
+        {connections.needsLogin ? <p>
+          <button className="connection-login" disabled={connections.loading} onClick={connections.login}>Sign in on Roblox</button>
+          {' '}to update connections. This PC remembers your sign-in.
+        </p> : connections.loading && !connections.rows.length ? <p role="status">Loading connections…</p> :
+          !connections.rows.length && !connections.error && <p>No connections on Roblox yet.</p>}
+      </div>
+      {connections.error && <p className="social-error" role="alert">{connections.error}</p>}
+      {friends.length ? <ConnectionGrid people={friends} visit={find} term={term}/> :
+        term && !connections.loading && !!connections.rows.length && !members.length && <p className="empty">No matching connections or pins</p>}
+    </section>}
+    {!!saved.length && (!term || !!members.length) && <div className="pinned-caption"><h3>Pinned on this PC</h3><small>{saved.length}</small>
       <button className="link-btn" onClick={()=>find(filter.trim() || undefined)}><UserPlus size={16}/>Add profile</button></div>}
     {pinned.loading && !members.length ? <p className="empty">Loading profiles…</p> :
       members.length ? <div className="connection-grid">
@@ -314,10 +401,10 @@ function Connections({pinned,navigate,layout,onLayout,account,switchProfile}:Pro
           <CaretRight size={15}/>
         </button>)}
       </div> :
-      !importing && !pinned.error && <div className="connections-empty">
+      !pinned.error && !connections.rows.length && <div className="connections-empty">
         <div className="people-art"><User size={24}/><Users size={34}/><User size={24}/></div>
         <h3>{term ? 'No saved profiles found' : 'No pinned profiles yet'}</h3>
-        <p>{term ? 'Look up this username on Roblox.' : 'Pin people to this profile or import their Roblox IDs.'}</p>
+        <p>{term ? 'Look up this username on Roblox.' : 'Find someone by username or ID to pin them here.'}</p>
         <button className="profile-action primary-social" onClick={()=>find(filter.trim() || undefined)}>
           <UserPlus size={17}/>{term ? 'Search Roblox' : 'Add your first profile'}
         </button>
@@ -345,7 +432,7 @@ export default function Friends(props:Props) {
         </button>)}
       </div>
       <div className="open-client">
-        <p>Open Roblox for your full friends list, requests and messages.</p>
+        <p>Open Roblox for friend requests and messages.</p>
         <button disabled={props.busy} onClick={openClient}><GameController size={17}/>{!installed ? 'Install Roblox' : 'Open Roblox'}</button>
       </div>
     </nav>
@@ -354,11 +441,11 @@ export default function Friends(props:Props) {
         <h2 key={key}>{title}</h2>
         <button className="social-icon refresh-social" aria-label="Refresh" title="Refresh" onClick={()=>{
           if (key === 'connections') props.pinned.refresh()
-          else reload(revision+1)
+          reload(revision+1)
         }}><ArrowClockwise/></button>
       </div>
       <div key={key + revision} className="social-page">
-        {key === 'connections' ? <Connections {...props}/> :
+        {key === 'connections' ? <Connections key={props.account?.id} {...props}/> :
           key === 'people' ? <People {...props}/> :
           key === 'shop' ? <Marketplace/> :
           <PublicView section={key} user={targetId} onUser={user=>navigate({section:key,user})}

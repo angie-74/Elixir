@@ -1,5 +1,5 @@
 import {useCallback, useEffect, useLayoutEffect, useRef, useState} from 'react'
-import {ArrowClockwise, CaretDown, Check, GameController, User, UserPlus, X} from '@phosphor-icons/react'
+import {ArrowClockwise, CaretDown, Check, GameController, UserPlus, X} from '@phosphor-icons/react'
 import {host,type Data} from './bridge'
 import {Headshot} from './Friends'
 import './profiles.css'
@@ -66,7 +66,7 @@ export function useAccounts(state:Data) {
   const rows = directory.accounts
   const signed = rows.find(row=>row.id === directory.signedInId)
   const selected = choice ? rows.find(row=>row.id === choice) : signed || live || directory.activeProfile || undefined
-  const unavailable = !!choice && choice !== 'local' && !selected
+  const unavailable = !!choice && !selected
   return {rows,selected,choice,choose,open,show,refresh,error,selectionError,saving,unavailable,signedId:directory.signedInId}
 }
 
@@ -74,11 +74,11 @@ type Profiles = ReturnType<typeof useAccounts>
 type Props = {switchView:()=>void;profiles:Profiles;state:Data;view:()=>void;play:()=>void;add:()=>void}
 
 export default function ProfilesMenu({profiles,state,view,play,add,switchView}:Props) {
-  const {selected,choice,open,show,rows,choose,signedId,refresh,error,selectionError,saving,unavailable} = profiles
+  const {selected,open,show,rows,choose,signedId,refresh,error,selectionError,saving,unavailable} = profiles
   const anchor = useRef<HTMLButtonElement>(null)
   const panel = useRef<HTMLDialogElement>(null)
   const installed = !!state.config?.installed?.version_name
-  const name = selected ? accountName(selected) : choice === 'local' ? 'Local profile' : rows.length || unavailable ? 'Choose profile' : 'Profiles'
+  const name = selected ? accountName(selected) : rows.length || unavailable ? 'Choose profile' : 'Profiles'
   useLayoutEffect(()=>{
     if (!open) return
     const box = panel.current!
@@ -121,20 +121,19 @@ export default function ProfilesMenu({profiles,state,view,play,add,switchView}:P
           <button className="bare" aria-label="Refresh profiles" onClick={refresh}><ArrowClockwise/></button>
           <button className="bare" disabled={saving} aria-label="Close profiles" onClick={()=>show(false)}><X/></button>
         </div>
-        <p>{choice === 'local' ? 'Play uses the current Roblox sign-in.' : 'Select an account for Play and Friends.'}</p>
+        <p>Select an account for Play and Friends.</p>
         <div className="profile-rows scroll">
           {rows.map(row=>{
-            const status = row.status === 'in-game' ? 'In game' : row.status === 'open' ? 'Open' : row.id===signedId ? 'Signed in' : 'Saved'
+            const status = row.status === 'in-game' ? 'In game' : row.status === 'open' ? 'Open' : row.id===signedId ? 'Signed in' : ''
             return <button key={row.id} disabled={saving} aria-pressed={selected?.id===row.id} onClick={()=>selectProfile(row.id)}>
               <span className="profile-picture"><Headshot id={row.id}/></span>
               <span className="profile-label"><strong>{accountName(row)}</strong>
                 {row.username && <small>@{row.username}</small>}
               </span>
-              <small>{status}</small>
+              {status && <small>{status}</small>}
               {selected?.id===row.id && <Check/>}
             </button>
           })}
-          <button disabled={saving} aria-pressed={choice==='local'} onClick={()=>selectProfile('local')}><User size={19}/>Local profile{choice==='local' && <Check/>}</button>
           {installed && <button className="profile-add" disabled={saving || state.busy} onClick={()=>{show(false);add()}}>
             <UserPlus size={19}/>{rows.length || state.running ? 'Sign in with another account' : 'Sign in with Roblox'}
           </button>}

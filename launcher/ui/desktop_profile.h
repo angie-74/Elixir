@@ -11,6 +11,13 @@
 
 namespace elixir::launcher::ui {
 
+inline constexpr wchar_t kDesktopProfileFile[] = L"selected-profile.txt";
+
+inline bool DesktopProfileId(const std::string& text) {
+  return !text.empty() && text.size() <= 18 && text.front() != '0' &&
+         text.find_first_not_of("0123456789") == std::string::npos;
+}
+
 struct DesktopWindow {
   int number;
   DWORD pid;
@@ -40,11 +47,11 @@ inline DesktopRoute ResolveDesktopPlay(const std::wstring& profile, const std::w
                                        bool primary_busy, const std::vector<AccountRow>& accounts,
                                        const std::vector<DesktopWindow>& windows) {
   using Kind = DesktopRoute::Kind;
-  if (profile.empty() || profile == L"local") {
+  if (profile.empty()) {
     for (std::size_t i = 0; i < windows.size(); ++i) {
       if (windows[i].number == 1) return {Kind::kWindow, i};
     }
-    if (primary_busy || (profile.empty() && !accounts.empty() && primary.empty())) return {Kind::kUnavailable};
+    if (primary_busy || (!accounts.empty() && primary.empty())) return {Kind::kUnavailable};
     return {Kind::kPrimary};
   }
   for (std::size_t i = 0; i < accounts.size(); ++i) {

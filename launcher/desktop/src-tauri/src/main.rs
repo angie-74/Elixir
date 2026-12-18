@@ -5,6 +5,7 @@ mod media;
 mod native;
 mod market;
 mod friends;
+mod connections;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -199,6 +200,31 @@ fn main() -> ExitCode {
         return ExitCode::from(2);
     };
     native::use_launcher_identity();
+    let commands: fn(tauri::ipc::Invoke<tauri::Wry>) -> bool = tauri::generate_handler![
+        startup,
+        host,
+        window_action,
+        save_layout,
+        native::open_external,
+        native::pick_apk,
+        native::import_flags,
+        catalog::catalog,
+        catalog::chart_categories,
+        catalog::profile_games,
+        connections::connections,
+        connections::sync_connections,
+        friends::friends,
+        friends::profiles,
+        friends::avatars,
+        friends::avatar,
+        friends::communities,
+        friends::community_images,
+        market::marketplace,
+        market::item_images,
+        catalog::game_stats,
+        media::artwork,
+        media::news
+    ];
     let result = tauri::Builder::default()
         .manage(bridge)
         .setup(move |app| {
@@ -221,29 +247,18 @@ fn main() -> ExitCode {
                 .spawn(move || listen(handle, sender))?;
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![
-            startup,
-            host,
-            window_action,
-            save_layout,
-            native::open_external,
-            native::pick_apk,
-            native::import_flags,
-            catalog::catalog,
-            catalog::chart_categories,
-            catalog::profile_games,
-            friends::friends,
-            friends::profiles,
-            friends::avatars,
-            friends::avatar,
-            friends::communities,
-            friends::community_images,
-            market::marketplace,
-            market::item_images,
-            catalog::game_stats,
-            media::artwork,
-            media::news
-        ])
+        .on_window_event(|window, event| {
+            if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {
+                for (label, sync) in window.app_handle().webview_windows() {
+                    if label.starts_with("roblox-sync-") {
+                        let _ = sync.destroy();
+                    }
+                }
+            }
+        })
+        .invoke_handler(move |invoke| {
+            invoke.message.webview_ref().label() == "main" && commands(invoke)
+        })
         .run(tauri::generate_context!());
     if result.is_ok() {
         ExitCode::SUCCESS

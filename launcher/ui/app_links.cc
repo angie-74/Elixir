@@ -136,7 +136,7 @@ void App::OnLinkRequest(std::string launch_request, bool from_browser) {
       PlayDesktopProfile(std::move(launch_request));
       return;
     }
-    if ((!runtime_.running && PrimaryInUse()) || (!desktop_profile_.empty() && desktop_profile_ != L"local" &&
+    if ((!runtime_.running && PrimaryInUse()) || (!desktop_profile_.empty() &&
         desktop_profile_ != SignedInAccountId(paths_.data_root))) {
       Wipe(&launch_request);
       BringToFront();

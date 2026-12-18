@@ -853,7 +853,7 @@ export default function Settings({ state, section, onSection, notify, refresh, l
       </>
       case 'Display': return <>
         <Section title="Launcher">
-          {toggle('Interface animations', 'layout.animations', 'Animate navigation, artwork and scrolling.')}
+          {toggle('Interface animations', 'layout.animations', 'Animate navigation, artwork and scrolling independently of Windows.')}
           {toggle('Latest news on Home', 'layout.news', 'Show headlines below recently played games.')}
         </Section>
         <Section title="Game window">

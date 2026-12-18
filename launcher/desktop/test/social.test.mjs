@@ -17,7 +17,8 @@ test('Friends shows local Connections without opening a website', async t => {
   await tab(page, 'Friends').click()
   const panel = page.getByRole('dialog', {name:'Friends', exact:true})
   await panel.getByRole('heading', {name:'Connections', exact:true}).waitFor()
-  await button(panel,'Import').waitFor()
+  assert.equal(await button(panel,'Import').count(),0)
+  assert.equal(await panel.locator('textarea, #profile-ids').count(),0)
   await panel.getByPlaceholder('Search saved profiles').waitFor()
   await noWebsite(page)
   assert.deepEqual(await requests(page, 'friends'), [])
@@ -28,29 +29,23 @@ test('Friends shows local Connections without opening a website', async t => {
   assert.equal(await tab(page, 'Home').getAttribute('aria-current'), 'page')
 })
 
-test('Import accepts IDs and Roblox profile links and pins each public profile once', async t => {
+test('existing pins stay searchable without an import form', async t => {
   const profiles = [
     {id:'1',name:'Roblox',displayName:'Roblox',verified:true},
     {id:'42',name:'ForestRunner',displayName:'Forest Runner',verified:false},
   ]
-  const page = await launch(t,{replies:{
+  const page = await launch(t,{layout:{animations:true,news:true,pins:['1','42']},replies:{
     profiles, avatars:({ids}) => ids.map(id => ({id,image:'/elixir.png'})),
   }})
   await tab(page,'Friends').click()
   const panel = page.getByRole('dialog',{name:'Friends',exact:true})
-  await button(panel,'Import').click()
-  const field = panel.getByLabel('Paste user IDs or Roblox profile links, one per line.',{exact:true})
-  await field.fill('https://example.org/users/42/profile')
-  await button(panel,'Pin profiles').click()
-  await panel.getByRole('alert').waitFor()
-  assert.deepEqual(await requests(page,'profiles'),[])
-  await field.fill('1\nhttps://www.roblox.com/users/42/profile\n1')
-  await button(panel,'Pin profiles').click()
+  assert.equal(await button(panel,'Import').count(),0)
+  assert.equal(await panel.locator('.import-box, #profile-ids').count(),0)
   const cards = panel.locator('.connection-card')
   await cards.filter({hasText:'@ForestRunner'}).waitFor()
   assert.equal(await cards.count(),2)
   assert.deepEqual((await requests(page,'profiles'))[0].ids,['1','42'])
-  assert.deepEqual((await requests(page,'save_layout')).at(-1).layout.pins,['1','42'])
+  assert.deepEqual(await requests(page,'save_layout'),[])
   await panel.getByPlaceholder('Search saved profiles').fill('forest')
   await cards.filter({hasText:'@Roblox'}).waitFor({state:'hidden'})
   assert.equal(await cards.count(),1)

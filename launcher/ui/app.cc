@@ -160,6 +160,17 @@ App::App(AppOptions options)
   }
   std::wstring error;
   if (!EnsureLauncherDirectories(paths_, &error)) save_error_ = SettingsSaveError(error);
+  if (options_.home) {
+    const auto selection = JoinPath(paths_.data_root, kDesktopProfileFile);
+    if (PathIsFile(selection)) {
+      std::string id;
+      if (ReadFileBytes(selection, &id, nullptr, 18) && DesktopProfileId(id)) {
+        desktop_profile_ = Utf8ToWide(id);
+      } else {
+        desktop_profile_ = L"unavailable";
+      }
+    }
+  }
   load_result_ = store_.Load();
   config_ = load_result_.config;
   load_notice_ = load_result_.outcome == LoadOutcome::kRecoveredFromBackup ||

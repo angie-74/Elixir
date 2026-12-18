@@ -161,15 +161,17 @@ std::string App::HomeAction(std::string_view request) {
     if (list) response.Set("accounts", std::move(rows));
   };
   if (action == "select-profile") {
-    const auto id = Utf8ToWide(data->GetString("id"));
+    const auto text = data->GetString("id");
+    if (!DesktopProfileId(text)) return R"({"error":"Choose a Roblox account."})";
+    const auto id = Utf8ToWide(text);
     if (account_selection_busy() || play_after_roblox_install_ || pending_join_ || update_.play_when_checked)
       return R"({"error":"Finish the current launch before switching profiles."})";
-    if (id != L"local") {
-      RefreshInstanceAccounts();
-      if (id.empty() || std::none_of(instance_accounts_.begin(), instance_accounts_.end(),
-                                    [&](const AccountRow& row) { return row.account.id == id; }))
-        return R"({"error":"That profile is unavailable. Refresh the list and try again."})";
-    }
+    RefreshInstanceAccounts();
+    if (std::none_of(instance_accounts_.begin(), instance_accounts_.end(),
+                     [&](const AccountRow& row) { return row.account.id == id; }))
+      return R"({"error":"That profile is unavailable. Refresh the list and try again."})";
+    if (!AtomicWriteFile(JoinPath(paths_.data_root, kDesktopProfileFile), text, AtomicWriteBackup::kNone, nullptr))
+      return R"({"error":"Could not save the selected profile. Check the Elixir data folder and try again."})";
     desktop_profile_ = id;
     desktop_profiles_requested_ = false;
     return "{}";

@@ -307,11 +307,6 @@ dialog::backdrop {background:#04040599; backdrop-filter:blur(6px); animation:fad
 .app[data-motion=false] dialog::backdrop, .app[data-motion=false] .cfg-slider input::-webkit-slider-thumb {
   animation:none !important; transition:none !important; scroll-behavior:auto !important;
 }
-@media (prefers-reduced-motion:reduce) {
-  *, *::before, *::after, dialog::backdrop, .cfg-slider input::-webkit-slider-thumb {
-    animation:none !important; transition:none !important; scroll-behavior:auto !important;
-  }
-}
 @keyframes spin {to {transform:rotate(360deg)}}
 @keyframes fade {from {opacity:0}}
 @keyframes enter {from {opacity:0; transform:translateY(10px)}}

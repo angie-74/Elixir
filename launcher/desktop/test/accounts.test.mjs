@@ -52,18 +52,15 @@ test('first sign-in is explicit and never asks for a password in Elixir',async t
 })
 
 test('switching profiles changes launch selection and keeps pinned connections separate',async t=>{
-  const page=await withProfiles(t,{replies:{
+  const page=await withProfiles(t,{layout:{news:true,animations:true,profilePins:{'101':['300']}},replies:{
     friends:({user})=>({id:user,name:'public_'+user,displayName:'Visitor',count:24}),
     profiles:({ids})=>ids.map(id=>({id,name:'public_'+id,displayName:'Visitor'})),
   }})
   await profile(page).getByText('One').waitFor()
   await button(page,'Friends').click()
   await page.getByText('24 connections on Roblox').waitFor()
-  await button(page,'Import').click()
-  await page.locator('#profile-ids').fill('300')
-  await button(page,'Pin profiles').click()
-  await page.locator('.connection-card').waitFor()
-  assert.deepEqual(await page.evaluate(()=>window.requests.find(r=>r.command==='save_layout').layout.profilePins),{'101':['300']})
+  await page.locator('.connection-card').getByText('@public_300').waitFor()
+  assert.equal(await button(page,'Import').count(),0)
   await button(page,'Switch profile').click()
   await row(page,other).click()
   await profile(page).getByText('Two').waitFor()
@@ -94,21 +91,20 @@ test('a sign-in becomes visible on focus and Open Roblox launches directly',asyn
   assert.equal(await page.locator('dialog[open]').count(),0)
 })
 
-test('choosing the local profile is explicit and installation uses the regular launch command',async t=>{
+test('the menu has only Roblox accounts, keeps active status and hides redundant labels',async t=>{
   const page=await withProfiles(t,{state:{config:{}}})
   await profile(page).click()
   assert.equal(await row(page,primary).getAttribute('aria-pressed'),'true')
-  await button(menu(page),'Local profile').click()
-  await profile(page).getByText('Local profile').waitFor()
-  assert.deepEqual(await actions(page),[selection('local')])
-  await profile(page).click()
-  assert.equal(await button(menu(page),'Local profile').getAttribute('aria-pressed'),'true')
+  assert.equal(await menu(page).getByText('Local profile',{exact:true}).count(),0)
+  assert.equal(await menu(page).getByText('Saved',{exact:true}).count(),0)
+  await row(page,primary).getByText('Open',{exact:true}).waitFor()
+  await row(page,other).getByText('@user_two').waitFor()
   await button(menu(page),'Install Roblox').click()
   await page.waitForFunction(()=>window.requests.some(r=>r.action==='play'))
-  assert.deepEqual(await actions(page),[selection('local'),{action:'play'}])
+  assert.deepEqual(await actions(page),[{action:'play'}])
   assert.equal(await page.locator('dialog[open]').count(),0)
   await select(page,primary)
-  assert.deepEqual(await actions(page),[selection('local'),{action:'play'},selection(primary.id)])
+  assert.deepEqual(await actions(page),[{action:'play'},selection(primary.id)])
 })
 
 test('multiple open accounts without a signed-in preference require an explicit choice',async t=>{

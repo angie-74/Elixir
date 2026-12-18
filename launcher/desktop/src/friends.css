@@ -73,7 +73,6 @@
 .connections-tools,.market-controls,.market-filters,.person-views,.pinned-caption,.local-person,.social-loading,.asset-meta {
   display:flex; align-items:center; gap:12px;
 }
-.connections-tools .profile-action[aria-expanded=true] {background:#ffffff24}
 .pinned-caption {margin:24px 0 12px; gap:8px}
 .pinned-caption small {color:var(--muted); font-variant-numeric:tabular-nums}
 .pinned-caption .link-btn {margin-left:auto}
@@ -105,10 +104,6 @@
 .people-art svg:last-child {animation:slide-member .37s var(--ease); --from:-18px}
 .profile-action.primary-social,.profile-action.primary-social:hover {background:#fafafa; color:#101014; font-weight:640}
 .primary-social:hover {transform:translateY(-1px); box-shadow:0 5px 12px #0003}
-.import-box {background:#ffffff08; padding:18px; border-radius:16px; border:1px solid var(--line); margin-top:14px; animation:enter .23s var(--ease)}
-.import-box label {font-size:13px; color:var(--text); font-weight:510}
-.import-box textarea {display:block; width:100%; margin:12px 0; resize:vertical; border-radius:10px; padding:10px; background:#0003; border:1px solid var(--line); min-height:62px; max-height:160px}
-.import-box textarea:focus {outline:1px solid #ffffff50}
 .person-views {gap:20px; margin:10px 0}
 .person-views .link-btn {gap:7px}
 .person-views svg {font-size:16px}
@@ -166,3 +161,15 @@
   .connections-tools {gap:8px}
   .outfit {gap:15px}
 }
+
+.synced-connections {margin-top:20px}
+.connection-pages {display:flex;align-items:center;gap:10px}
+.sync-heading {margin-bottom:12px}
+.connection-login {color:var(--text);font-weight:600;text-decoration:underline;text-underline-offset:3px}
+.connection-login:hover {color:white}
+.sync-heading h3 small {margin-left:8px;color:var(--muted);font-size:12px;font-weight:500}
+.sync-heading p {margin-top:4px;font-size:12px}
+.connection-pages {justify-content:flex-end;font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums;margin-bottom:6px}
+.connections .synced-connections ~ .pinned-caption,.synced-connections ~ .connections-empty {border-top:1px solid var(--line);padding-top:18px;margin-top:22px}
+.synced-connections ~ .connections-empty {align-items:flex-start;text-align:left}
+.synced-connections ~ .connections-empty .people-art {display:none}

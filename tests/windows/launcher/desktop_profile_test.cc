@@ -49,7 +49,7 @@ TEST(InitialDesktopProfile, LeavesAmbiguousActiveAccountsUnselected) {
 
 TEST(DesktopPlay, StartsPrimaryWithoutAnAccountWhenNoProfilesAreSaved) {
   EXPECT_EQ(ResolveDesktopPlay(L"", L"", false, {}, {}).kind, Route::kPrimary);
-  EXPECT_EQ(ResolveDesktopPlay(L"local", L"", false, {}, {}).kind, Route::kPrimary);
+  EXPECT_EQ(ResolveDesktopPlay(L"local", L"", false, {}, {}).kind, Route::kUnavailable);
 }
 
 TEST(DesktopPlay, RequiresSelectionInsteadOfPickingTheFirstSavedAccount) {
@@ -58,22 +58,22 @@ TEST(DesktopPlay, RequiresSelectionInsteadOfPickingTheFirstSavedAccount) {
             Route::kUnavailable);
 }
 
-TEST(DesktopPlay, LocalKeepsTheCurrentPrimaryLogin) {
-  const std::vector<AccountRow> rows = {ProfileRow(L"11"), ProfileRow(L"22")};
-  EXPECT_EQ(ResolveDesktopPlay(L"local", L"22", false, rows, {}).kind, Route::kPrimary);
-  EXPECT_EQ(ResolveDesktopPlay(L"local", L"", false, rows, {}).kind, Route::kPrimary);
+TEST(DesktopPlay, OnlyPersistsCanonicalRobloxIds) {
+  EXPECT_TRUE(DesktopProfileId("9007199254740993"));
+  EXPECT_TRUE(DesktopProfileId("1"));
+  for (const auto bad : {"local", "", "0", "0123", "12\n", "1234567890123456789", "10.5", "abc"}) {
+    EXPECT_FALSE(DesktopProfileId(bad));
+  }
 }
 
-TEST(DesktopPlay, LocalAndUnselectedReuseOnlyThePrimaryWindow) {
+TEST(DesktopPlay, UnselectedReusesOnlyThePrimaryWindow) {
   const std::vector<AccountRow> rows = {
       ProfileRow(L"11", AccountUse::kOpen), ProfileRow(L"22", AccountUse::kInGame)};
   const std::vector<DesktopWindow> windows = {{5, 202, L"22"}, {1, 102, L"11"}};
-  for (const auto choice : {L"local", L""}) {
-    const auto result = ResolveDesktopPlay(choice, L"11", true, rows, windows);
-    ASSERT_EQ(result.kind, Route::kWindow);
-    EXPECT_EQ(result.index, 1u);
-    EXPECT_EQ(ResolveDesktopPlay(choice, L"11", true, rows, {windows.front()}).kind, Route::kUnavailable);
-  }
+  const auto result = ResolveDesktopPlay(L"", L"11", true, rows, windows);
+  ASSERT_EQ(result.kind, Route::kWindow);
+  EXPECT_EQ(result.index, 1u);
+  EXPECT_EQ(ResolveDesktopPlay(L"", L"11", true, rows, {windows.front()}).kind, Route::kUnavailable);
 }
 
 TEST(DesktopPlay, SeparatelyBusyPrimaryCannotBeReplacedBySavedLogin) {
