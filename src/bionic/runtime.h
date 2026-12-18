@@ -96,7 +96,6 @@ inline bool WaitEndsExactly(std::int64_t timeout_ns) noexcept {
   return timeout_ns >= kExactWaitFromNs && timeout_ns <= kExactWaitUpToNs && ExactTimedWaits();
 }
 
-void SetGuestCodeInvalidator(void (*invalidate)(std::uint64_t, std::size_t)) noexcept;
 void NoteGuestMapChange() noexcept;
 std::uint64_t GuestMapGeneration() noexcept;
 

@@ -45,7 +45,8 @@ with tempfile.TemporaryDirectory(prefix="fixtures-",dir=out) as folder:
         with zipfile.ZipFile(unsigned,"w",compression=zipfile.ZIP_STORED) as z:
             z.writestr("AndroidManifest.xml",identity)
             if identity!=split:z.writestr("assets/content/fixture.txt",marker)
-            if abi:z.write(temp/(abi+".so"),"lib/"+abi+"/libroblox.so")
+            for arch in abi.split(","):
+                if arch:z.write(temp/(arch+".so"),"lib/"+arch+"/libroblox.so")
         command(tools/"zipalign.exe","-p","4",unsigned,aligned)
         if not who:
             path.write_bytes(aligned.read_bytes())
@@ -60,6 +61,9 @@ with tempfile.TemporaryDirectory(prefix="fixtures-",dir=out) as folder:
     apk("unknown")
     apk("replaced",marker=b"fixture-replacement")
     apk("arm",abi="arm64-v8a")
+    apk("known_arm","known",abi="arm64-v8a")
+    apk("dual",abi="arm64-v8a,x86_64")
+    apk("known_dual","known",abi="arm64-v8a,x86_64")
     apk("wrong",identity=wrong)
     apk("unsigned",who="")
     apk("base_unk",abi="")

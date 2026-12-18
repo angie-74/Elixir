@@ -188,7 +188,6 @@ if(BUILD_TESTING)
         tests/windows/runtime/link_joins_test.cc
         tests/windows/runtime/activity_journal_test.cc
         tests/windows/runtime/frame_times_test.cc
-        tests/windows/runtime/discord_presence_test.cc
         tests/windows/runtime/stall_profiler_test.cc)
     endif()
   endif()

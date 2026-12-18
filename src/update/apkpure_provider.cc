@@ -108,6 +108,7 @@ HttpBytesResult FetchMetadata(std::string_view architecture) {
 }
 
 HttpBytesResult FetchApkPureMetadata(std::string_view architecture) {
+  if (architecture != compat::kGuestAbi) return {{}, 0, {}, "unsupported APK ABI"};
   HttpTransferRequest request;
   request.url = std::string(kApiUrl);
   request.headers = {
@@ -284,15 +285,6 @@ ProviderDownloadResult ApkPureProvider::DownloadVerified(
   std::string parse_error;
   std::vector<std::string> urls = ParseApkPureExactDownloadUrls(
       metadata.bytes, version.version_name, &parse_error, version.version_code);
-  if (urls.empty()) {
-    metadata = metadata_("arm64-v8a,armeabi-v7a,armeabi,x86,x86_64");
-    if (!metadata) {
-      result.error = metadata.error;
-      return result;
-    }
-    urls = ParseApkPureExactDownloadUrls(metadata.bytes, version.version_name,
-                                         &parse_error, version.version_code);
-  }
   if (!parse_error.empty()) {
     result.error = parse_error;
     return result;

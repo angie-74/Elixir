@@ -285,20 +285,14 @@ rbxcache (file layouts)
     OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
     SOFTWARE.
 
-discord-rpc-csharp (translated to C++)
---------------------------------------
+discord-rpc-csharp (Rust port for Elixir)
+-----------------------------------------
 
-- Source: https://github.com/Lachee/discord-rpc-csharp, version 1.6.1 (the
-  NuGet package DiscordRichPresence 1.6.1.70)
-- License: MIT (notice below; also src/discord_rpc/LICENSE)
-- The library Bloxstrap and Fishstrap use for Discord Rich Presence. It is
-  C#, which Elixir's C++ runtime cannot load, so src/discord_rpc is a
-  translation of it to C++, made by hand for Elixir on 2026-11-26
-  (src/discord_rpc/README.md lists what differs from the original).
-  Elixir's Rich Presence (src/elixir_runtime/discord_presence.cc) uses that
-  translation. The library's own binaries are not part of Elixir; a
-  recording of what they do (tests/windows/discord_rpc) is what the
-  translation is tested against.
+- Source https://github.com/Lachee/discord-rpc-csharp at 933f22ff9b2417be04a7c71eca2de66ebd6d4ef7
+- MIT license reproduced below and in src/discord_rpc/LICENSE.
+- Elixir adapts the named-pipe transport, frame protocol, connection handling
+  and Rich Presence updates in Rust. The application supplies its own Roblox
+  activity metadata. No .NET runtime or upstream binary is bundled.
 
     MIT License
 
@@ -785,22 +779,3 @@ Roblox Newsroom, https://about.roblox.com/icons/apple-icon.png
 Roblox Developer Forum, https://cdn.foundation.roblox.com/current/RobloxStudio.ico
 Google News, https://news.google.com/
 The respective owners retain their rights in the icons.
-
-Digitalis and AOSP Berberis
----------------------------
-
-DigitalisX64/digitalis, Copyright (C) 2026 utzcoz.
-Digitalis builds on Android Open Source Project Berberis, Copyright Google LLC.
-Licensed under the Apache License, Version 2.0. See LICENSE.
-
-Elixir implements selected ARM64 integer, vector and permutation translations
-in Rust for its Windows x64 runtime. The modified implementation lives in
-src/arm64/cpu/rust/arithmetic.rs and src/arm64/cpu/rust/packed.rs.
-
-Project https://github.com/DigitalisX64/digitalis
-Upstream implementation https://github.com/DigitalisX64/platform_frameworks_libs_binary_translation/tree/a9749e0ab28e3ca1825e8bfa848e4081888f328c/lite_translator/arm64_to_x86_64
-Source files
-- lite_translator_integer_ctrl.inc
-- lite_translator_int_carry_excl.inc
-- lite_translator_simd_three_same.inc
-- lite_translator_simd_three_diff_perm.inc

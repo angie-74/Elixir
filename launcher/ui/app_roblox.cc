@@ -583,7 +583,7 @@ void App::SwitchToInstalledVersion(const InstalledApp& next, SwitchDone done) {
       const std::wstring package_dir = ParentDirectory(Utf8ToWide(next.install_dir));
       const std::vector<std::wstring> keep = {Utf8ToWide(next.install_dir), Utf8ToWide(current.install_dir)};
       const std::int64_t below = next.version_code;
-      const std::vector<std::wstring> protect = {snapshot.path, Utf8ToWide(config_.roblox.alternate.previous_snapshot)};
+      const std::vector<std::wstring> protect = {snapshot.path};
       RunInBackground([package_dir, keep, below, backups, protect]() -> std::function<void()> {
         PruneVersions(package_dir, keep, below);
         PruneSnapshots(backups, 2, protect);

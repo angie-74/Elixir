@@ -316,61 +316,40 @@ test('installation shows version pages and release notes, validates an APK and c
   assert.equal((await calls(page, 'install-local'))[0].code, 7)
 })
 
-test('Installation switches architectures, clears stale versions and targets the selected APK', async t => {
+test('Installation targets x86_64 without a CPU selector', async t => {
   const page = await settings(t, {
     'install-read': (_, state) => state.info,
-    'install-abi': (req, state) => {
-      state.info = req.abi === 'arm64-v8a'
-        ? { ...state.info, abi: req.abi, code: 0, installed: '', previousCode: 0, previous: '',
-          versions: [{ code: 21, name: '2.21' }] }
-        : { ...state.info, abi: req.abi, code: 20, installed: '2.20', previousCode: 19, previous: '2.19',
-          versions: [{ code: 20, name: '2.20' }] }
-      return state.info
-    },
     'install-latest': (_, state) => state.info,
-    'install-validate': (req, state) => ({ ...state.info, validated: '2.21', validatedCode: 21, file: 'arm.apk' }),
+    'install-validate': (_, state) => ({ ...state.info, validated: '2.21', validatedCode: 21, file: 'sample.apk' }),
     'install-local': (_, state) => state.info,
-  }, { info: { abi: 'x86_64', armAvailable: true, code: 20, installed: '2.20', previous: '2.19', previousCode: 19,
-    launcherStage: 'current', canValidate: true, canDownload: true, versions: [{ code: 20, name: '2.20' }] } })
+  }, { info: { code: 0, launcherStage: 'current', canValidate: true, canDownload: true,
+    versions: [{ code: 21, name: '2.21' }] } })
   await section(page, 'Installation')
-  const selector = combo(page, 'Architecture')
-  await selector.click()
-  assert.deepEqual(await page.getByRole('option').allTextContents(), ['x86_64', 'ARM'])
-  await option(page, 'ARM').click()
-  await page.getByText(/translates the ARM64 Android client/).waitFor()
-  await button(page, 'Install Roblox 2.21').waitFor()
-  assert.equal(await button(page, 'Install Roblox 2.20').count(), 0)
-  assert.equal(await button(page, 'Roll back').count(), 0)
+  await page.getByText('Android x86-64', { exact: true }).waitFor()
+  assert.equal(await combo(page, 'Architecture').count(), 0)
   await button(page, 'Install Roblox').click()
   await sent(page, 'install-latest')
-  await page.evaluate(() => { window.apkPath = 'C:\\fixtures\\arm.apk' })
+  await page.evaluate(() => { window.apkPath = 'C:\\fixtures\\sample.apk' })
   await button(page, 'Choose APK').click()
   await button(page, 'Install file').click()
   await sent(page, 'install-local')
-  for (const action of ['install-abi', 'install-latest', 'install-validate', 'install-local'])
-    assert.equal((await calls(page, action))[0].abi, 'arm64-v8a')
-  await selector.click()
-  await option(page, 'x86_64').click()
-  await button(page, 'Roll back').waitFor()
-  assert.ok(await button(page, 'Install Roblox 2.20').isDisabled())
+  for (const action of ['install-latest', 'install-validate', 'install-local'])
+    assert.equal((await calls(page, action))[0].abi, 'x86_64')
 })
 
-test('Architecture is locked while a game is open and hidden on builds without translation', async t => {
+test('Installation keeps rollback available on an existing x86_64 profile', async t => {
   const page = await settings(t, {
-    'install-read': { abi: 'x86_64', armAvailable: true, running: true, versions: [{ code: 21, name: '2.21' }] },
+    'install-read': { code: 21, installed: '2.21', previousCode: 20, previous: '2.20',
+      launcherStage: 'current', versions: [{ code: 21, name: '2.21' }] },
   })
   await section(page, 'Installation')
-  await combo(page, 'Architecture').waitFor()
-  assert.ok(await combo(page, 'Architecture').isDisabled())
-  await page.evaluate(() => { window.replies['install-read'].armAvailable = false })
-  await section(page, 'Display')
-  await section(page, 'Installation')
-  await button(page, 'Install Roblox 2.21').waitFor()
+  await button(page, 'Roll back').waitFor()
+  assert.ok(await button(page, 'Install Roblox 2.21').isDisabled())
   assert.equal(await combo(page, 'Architecture').count(), 0)
 })
 
 test('local APK policy requires consent, confirms the exact file and offers an official reinstall', async t => {
-  const abi = 'arm64-v8a'
+  const abi = 'x86_64'
   const digest = '0123456789abcdef'.repeat(4)
   const signer = 'fedcba9876543210'.repeat(4)
   const page = await settings(t, {
@@ -391,7 +370,7 @@ test('local APK policy requires consent, confirms the exact file and offers an o
       state.info.installedUnofficial = false
       return state.info
     },
-  }, { info: { abi, armAvailable: true, versions: [{ code: 7, name: '2.7', date: '2026-12-01' }],
+  }, { info: { abi, versions: [{ code: 7, name: '2.7', date: '2026-12-01' }],
     canValidate: true, canDownload: true, launcherStage: 'current', validatedSha256: digest, validatedSigner: signer } })
   await section(page, 'Installation')
   const policy = check(page, 'Allow unofficial APKs')
@@ -442,4 +421,57 @@ test('unofficial files stay disabled without a valid SHA-256 digest or when perm
   await page.getByText(/Choose the APK again/).waitFor()
   assert.ok(await button(page, 'Install file').isDisabled())
   assert.deepEqual(await calls(page, 'install-local'), [])
+})
+
+test('Discord sharing is opt-in and explains primary-window setup and restart', async t => {
+  const page = await settings(t, {}, { running: true, discordStatus: 'off' })
+  await section(page, 'Integrations')
+  await page.getByText('Off for this session').waitFor()
+  await page.getByText(/desktop app.*Activity Privacy/).waitFor()
+  await page.getByText(/primary Roblox window only/).waitFor()
+  assert.equal(await check(page, 'Rich Presence').isChecked(), false)
+  assert.ok(await check(page, 'Show experience name').isDisabled())
+  await check(page, 'Rich Presence').click()
+  await page.getByText('Save your changes and relaunch Roblox.').waitFor()
+  assert.ok(await check(page, 'Show experience name').isEnabled())
+  assert.ok(await check(page, 'Show Join button').isDisabled())
+  await check(page, 'Show experience name').click()
+  assert.ok(await check(page, 'Show Join button').isEnabled())
+  await page.keyboard.press('Control+s')
+  await sent(page, 'save')
+  assert.deepEqual((await calls(page, 'save'))[0].patch.integrations, {
+    discord_rich_presence: true, discord_show_game: true,
+  })
+})
+
+test('Discord reports acknowledgements only for the current primary window', async t => {
+  const page = await settings(t, {}, { running: true, discordStatus: 'waiting' })
+  await section(page, 'Integrations')
+  await page.getByText('Open Discord on this PC').waitFor()
+  const status = async (token, label, restart = false) => {
+    await page.evaluate(({ token, restart }) => {
+      window.state.discordStatus = token
+      window.state.discordRestartRequired = restart
+      window.state.config.integrations.discord_rich_presence = true
+      window.dispatchEvent(new Event('focus'))
+    }, { token, restart })
+    await page.getByText(label, { exact: true }).waitFor()
+  }
+  await status('connecting', 'Connecting to Discord')
+  await status('connected', 'Connected to Discord')
+  assert.equal(await page.getByText('Discord accepted your activity').count(), 0)
+  await status('active', 'Discord accepted your activity')
+  await check(page, 'Rich Presence').click()
+  await page.getByText(/Sharing can continue until you close Roblox/).waitFor()
+  await button(page, 'Discard').click()
+  await status('fallback', 'Discord accepted text-only activity')
+  await status('rejected', 'Discord rejected the update')
+  await status('retrying', 'Reconnecting to Discord')
+  await status('idle', 'Waiting for an experience', true)
+  await page.getByText('Relaunch Roblox to apply your changes.').waitFor()
+  await status('unavailable', 'Live status unavailable')
+  await status('closed', 'Ready for your next game')
+  assert.equal(await page.getByText(/Discord accepted/).count(), 0)
+  assert.equal(await page.getByText('Relaunch Roblox to apply your changes.').count(), 0)
+  assert.deepEqual(await calls(page, 'save'), [])
 })

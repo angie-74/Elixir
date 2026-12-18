@@ -1,11 +1,6 @@
 // Copyright 2026 Elixir Project Authors
 // Licensed under the Apache License, Version 2.0
 #include "elixir_runtime/guest_symbol.h"
-#include "bionic/core/properties.h"
-#if defined(ELIXIR_HAS_ARM64)
-#include "arm64/cpu/machine.h"
-#include "bionic/runtime.h"
-#endif
 #include "elixir_runtime/runtime_main.h"
 
 #include <windows.h>
@@ -205,7 +200,6 @@ int Fail(int code, const std::string& message) {
 }
 
 std::atomic<bool> g_stop_requested{false};
-std::atomic<bool> g_translation_failure{false};
 
 struct LoadedModule {
   std::string name;
@@ -610,9 +604,6 @@ int RunElixirRuntime(const std::vector<std::string>& arguments) {
     }
   } guest_code_check;
   const auto shutdown = [&](int code) {
-#if defined(ELIXIR_HAS_ARM64)
-    arm64::Stop();
-#endif
     if (guest_code_check.thread.joinable()) guest_code_check.thread.join();
     memory_watchdog.Stop();
     StopGuestSymbolizer();
@@ -871,25 +862,7 @@ int RunElixirRuntime(const std::vector<std::string>& arguments) {
   flags_trace.End();
   trace::Scope library_trace("elf.load");
   const ULONGLONG load_start = GetTickCount64();
-  void* handle = nullptr;
-#if defined(ELIXIR_HAS_ARM64)
-  if (location.abi == "arm64-v8a") {
-    std::string message;
-    bionic::properties::SetProperties({{"ro.product.cpu.abi", location.abi}, {"ro.product.cpu.abilist", location.abi},
-                                      {"ro.product.cpu.abilist64", location.abi}, {"ro.system.product.cpu.abilist", location.abi},
-                                      {"ro.system.product.cpu.abilist64", location.abi}, {"ro.vendor.product.cpu.abilist", location.abi},
-                                      {"ro.vendor.product.cpu.abilist64", location.abi}, {"ro.arch", "aarch64"}});
-    bionic::SetGuestCodeInvalidator(arm64::cpu::Invalidate);
-    Log("Loading the arm64-v8a guest through the Elixir Rust translator.");
-    auto imports = Arm64Imports();
-    imports.failed = [] { g_translation_failure.store(true); g_stop_requested.store(true); };
-    handle = arm64::Load(location.roblox_library, imports, message);
-    if (!handle) return shutdown(Fail(kExitPayloadLoad, message));
-  } else
-#endif
-  {
-    handle = linker::dlopen(GenericUtf8(location.roblox_library).c_str(), RTLD_NOW);
-  }
+  void* handle = linker::dlopen(GenericUtf8(location.roblox_library).c_str(), RTLD_NOW);
   if (handle == nullptr) {
     const char* error = linker::dlerror();
     return shutdown(Fail(kExitPayloadLoad, std::string("cannot load ") + NativeUtf8(location.roblox_library) + ": " +
@@ -1240,7 +1213,6 @@ int RunElixirRuntime(const std::vector<std::string>& arguments) {
       RunRobloxStartup(handle, java_vm, startup, g_stop_requested, kStartupTimeoutMs, pump);
   native_trace.End();
   trace::ProcessSample();
-  if (g_translation_failure.load()) return shutdown(Fail(kExitGuestRuntime, "ARM64 translation stopped during game initialization. See the session log."));
   if (!started.missing.empty()) {
     std::string names;
     for (const std::string& name : started.missing) names += "\n  " + name;
@@ -1314,7 +1286,6 @@ int RunElixirRuntime(const std::vector<std::string>& arguments) {
                                    ? "Roblox presented " + std::to_string(game.frames()) + " frames"
                                    : std::string("Roblox presented no frame");
     Log("session: " + frames);
-    if (g_translation_failure.load()) return shutdown(Fail(kExitGuestRuntime, "ARM64 translation stopped. See the session log."));
     if (BackgroundFramesPaced() != 0) {
       Log("background: " + std::to_string(BackgroundFramesPaced()) + " frames were held back while another program was "
           "in front");
@@ -1350,9 +1321,6 @@ int RunElixirRuntime(const std::vector<std::string>& arguments) {
 
 void RequestStop() noexcept {
   g_stop_requested.store(true);
-#if defined(ELIXIR_HAS_ARM64)
-  arm64::Stop();
-#endif
 }
 
 }

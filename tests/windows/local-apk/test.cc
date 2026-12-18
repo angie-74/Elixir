@@ -92,8 +92,23 @@ int wmain() try {
         Sha256Equal(a.metadata.local_sha256, approved) && Sha256Equal(a.metadata.signer_sha256, local) &&
         !a.reports.front().trusted, "explicit opt-in identifies the exact file and signer", &a);
   const auto arm = check("arm.apk", true, "arm64-v8a");
-  Check(arm.ok && arm.metadata.HasSelectedEngine() && Sha256Equal(arm.metadata.local_sha256, Hash(file("arm.apk"))),
-        "matching ARM64 engine accepted", &arm);
+  Check(!arm.ok && arm.metadata.local_sha256.empty(), "explicit ARM64 package rejected", &arm);
+  Check(!check("known.apk", false, "arm64-v8a").ok && !check("unknown.apk", true, "x86").ok,
+        "unsupported requested architecture rejected");
+  Check(!check("known_arm.apk", false).ok && !check("known_arm.apk", true).ok,
+        "trusted publisher cannot install an ARM-only APK");
+  Check(PrimaryAbi({"arm64-v8a"}).empty() && PrimaryAbi({"arm64-v8a", "x86_64"}) == "x86_64" &&
+        AppInstallDirectory(apps.wstring(), "com.roblox.client", 4242, "arm64-v8a").empty(),
+        "only x86_64 can be selected or given an installation path");
+  const auto dual = check("dual.apk", true);
+  Check(dual.ok && dual.metadata.abi == "x86_64" && dual.metadata.HasSelectedEngine() &&
+        dual.metadata.abis == std::vector<std::string>{"x86_64"} &&
+        Sha256Equal(dual.metadata.local_sha256, Hash(file("dual.apk"))), "local multi-ABI package selects x86_64", &dual);
+  const auto pinned_dual = VerifyRobloxPackage(tool, {file("known_dual.apk")}, pins, work.wstring(), {}, nullptr);
+  Check(pinned_dual.ok && pinned_dual.metadata.HasSelectedEngine() && pinned_dual.metadata.local_sha256.empty(),
+        "verified multi-ABI download selects x86_64", &pinned_dual);
+  Check(!VerifyRobloxPackage(tool, {file("known_dual.apk")}, pins, work.wstring(), {}, nullptr, "arm64-v8a").ok,
+        "download verification rejects unsupported ABI");
   for (const auto name : {"arm.apk", "wrong.apk", "broken.apk", "unsigned.apk", "base_unk.apk", "split_unk.apk",
                           "unknown.xapk", "unknown.apkm"}) {
     const auto invalid = check(name, true);
@@ -166,8 +181,15 @@ int wmain() try {
   const auto recovered = EnsureInstalledAssets(tool, recovery.wstring(), nullptr, approved, local);
   Check(recovered.ok && Clean(recovery) && fs::exists(recovery / "assets" / "content" / "fixture.txt"),
         "asset recovery removes transient signer file", &recovered);
-  const auto second = InstallApk(tool, arm.metadata, apps.wstring(), {}, nullptr, arm.metadata.local_sha256);
-  Check(second.ok && fs::u8path(second.metadata.install_dir) != location, "ARM64 install is distinct", &second);
+  auto unsupported = dual.metadata;
+  unsupported.abi = "arm64-v8a";
+  Check(!InstallApk(tool, unsupported, apps.wstring(), {}, nullptr, dual.metadata.local_sha256).ok,
+        "installation rejects unsupported ABI after validation");
+  const auto second = InstallApk(tool, dual.metadata, apps.wstring(), {}, nullptr, dual.metadata.local_sha256);
+  const auto dual_path = fs::u8path(second.metadata.install_dir);
+  Check(second.ok && dual_path != location &&
+        Sha256Equal(Hash(dual_path / "lib" / "libroblox.so"), Hash(location / "lib" / "libroblox.so")),
+        "multi-ABI installation extracts only the approved x86_64 engine", &second);
   Check(Sha256Equal(Hash(file("pins.json")), pins_digest) && !check("unknown.apk", false).ok,
         "no trust persists after approval");
   Check(Sha256Equal(Hash(trusted / "base.apk"), basehash) && Sha256Equal(Hash(trusted / "elixir-install.json"), meta) &&

@@ -2082,6 +2082,13 @@ void App::LaunchRuntimeNow() {
   runtime_.ipc_pipe = launch.ipc_pipe;
   runtime_.pid = launch.pid;
   runtime_.running = true;
+  runtime_.discord_settings = config_.integrations;
+  if (!runtime_.discord_settings.discord_rich_presence) {
+    runtime_.discord_status = "off";
+  } else {
+    runtime_.discord_status = launch.ipc_pipe && IsDiscordApplicationId(DiscordApplicationId())
+                                  ? "starting" : "unavailable";
+  }
   runtime_.started_tick = GetTickCount64();
   GetSystemTimeAsFileTime(&runtime_.started_time);
   if (play_from_menu_) ShowWindow(hwnd_, SW_HIDE);
@@ -2093,11 +2100,16 @@ void App::LaunchRuntimeNow() {
     const HANDLE pipe = launch.ipc_pipe;
     const HWND hwnd = hwnd_;
     App* self = this;
-    std::thread([self, hwnd, pipe, events, pid = launch.pid] {
-      ReadRuntimeEvents(pipe, events, [self, hwnd, pid](const RuntimeEvent& event) {
-        PostToWindow(hwnd, self, [self, event, pid] {
-          if (self->runtime_.pid == pid) self->OnRuntimeEvent(event);
+    std::thread([self, hwnd, pipe, events, pid = launch.pid, started = runtime_.started_tick] {
+      ReadRuntimeEvents(pipe, events, [self, hwnd, pid, started](const RuntimeEvent& event) {
+        PostToWindow(hwnd, self, [self, event, pid, started] {
+          if (self->runtime_.pid == pid && self->runtime_.started_tick == started) self->OnRuntimeEvent(event);
         });
+      });
+      PostToWindow(hwnd, self, [self, pid, started] {
+        auto& session = self->runtime_;
+        if (session.running && session.pid == pid && session.started_tick == started &&
+            session.discord_settings.discord_rich_presence) session.discord_status = "unavailable";
       });
       if (events != nullptr) CloseHandle(events);
     }).detach();
@@ -2148,7 +2160,14 @@ void App::StopRuntime() {
 
 void App::OnRuntimeEvent(const RuntimeEvent& event) {
   if (!runtime_.running) return;
-  if (event.event == "host") {
+  if (event.event == "discord") {
+    if (!runtime_.discord_settings.discord_rich_presence || runtime_.stopping) return;
+    const auto& status = event.detail;
+    if (status == "idle" || status == "connecting" || status == "waiting" || status == "connected" ||
+        status == "active" || status == "fallback" || status == "rejected" || status == "retrying") {
+      runtime_.discord_status = status;
+    }
+  } else if (event.event == "host") {
     runtime_.connected = true;
     SendPendingJoin();
   } else if (event.event == "join") {
@@ -2202,6 +2221,7 @@ void App::OnRuntimeExited(DWORD exit_code) {
   const bool stopped = runtime_.stopping || exit_code == kStoppedByLauncherExitCode;
   const std::size_t crash_reports_before = crash_.entries.size();
   runtime_.running = false;
+  runtime_.discord_status.clear();
   runtime_.stopping = false;
   SyncLauncherVisibility();
   runtime_.connected = false;

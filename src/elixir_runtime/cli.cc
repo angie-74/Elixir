@@ -138,7 +138,7 @@ const std::vector<OptionSpec>& Options() {
        [](LaunchOptions* o, const std::string& v) { return PathOption(&o->roblox_library, v); }},
       {"--abi", true,
        [](LaunchOptions* o, const std::string& value) -> std::string {
-         if (value != "x86_64" && value != "arm64-v8a") return "expected x86_64 or arm64-v8a, got " + Quoted(value);
+         if (value != "x86_64") return "expected x86_64, got " + Quoted(value);
          o->abi = value;
          return {};
        }},
@@ -426,7 +426,7 @@ std::string RuntimeUsage() {
            "  --guest-runtime <dir>       Android-side runtime libraries (default: guest-runtime next to the exe)\n"
            "\n"
            "Settings (default: config.json):\n"
-           "  --abi x86_64|arm64-v8a\n"
+           "  --abi x86_64\n"
            "  --renderer auto|vulkan|angle-d3d11|angle-vulkan|warp|dozen  --frame-rate-cap <fps>\n"
            "  --resolution-scale <0.25-1.00>  --stretch <0.00-0.50>  --controller on|off\n"
            "  --gpu auto|<vendor:device>  the graphics card Roblox is offered first (default: the dedicated one)\n"

@@ -14,8 +14,6 @@
 
 #include <nlohmann/json.hpp>
 
-#include "discord_rpc/discord_rpc_client.h"
-#include "discord_rpc/exceptions.h"
 #include "elixir_runtime/activity_journal.h"
 #include "elixir_runtime/host_log.h"
 #include "runtime/roblox_experience_launch_request.h"
@@ -28,13 +26,7 @@ using nlohmann::json;
 
 constexpr std::size_t kTextLimit = 128;
 constexpr std::size_t kMaxQueuedLines = 16;
-constexpr std::size_t kActivityBudget = 5;
-constexpr ULONGLONG kActivityWindowMs = 20000;
-constexpr std::size_t kImageLimit = 256;
-constexpr std::size_t kButtonLabelBytes = 31;
-constexpr std::size_t kButtonUrlLimit = 512;
 constexpr std::size_t kMaxCachedAssets = 20;
-constexpr std::int64_t kLastUnixSecond = 253402300799;
 
 std::int64_t UnixNow() {
   return std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
@@ -44,47 +36,6 @@ std::size_t Characters(std::string_view text) {
   std::size_t count = 0;
   for (const char c : text) count += (static_cast<unsigned char>(c) & 0xC0) != 0x80;
   return count;
-}
-
-std::size_t Utf16Units(std::string_view text) {
-  std::size_t units = 0;
-  for (const char c : text) {
-    const auto byte = static_cast<unsigned char>(c);
-    if ((byte & 0xC0) == 0x80) continue;
-    units += byte >= 0xF0 ? 2 : 1;
-  }
-  return units;
-}
-
-std::string CutToUtf16Units(std::string text, std::size_t limit) {
-  std::size_t units = 0, index = 0;
-  while (index < text.size()) {
-    const auto byte = static_cast<unsigned char>(text[index]);
-    const std::size_t length = byte >= 0xF0 ? 4 : byte >= 0xE0 ? 3 : byte >= 0xC0 ? 2 : 1;
-    const std::size_t step = byte >= 0xF0 ? 2 : 1;
-    if (units + step > limit) break;
-    units += step;
-    index += length;
-  }
-  text.resize(std::min(index, text.size()));
-  return text;
-}
-
-std::string Trimmed(std::string text) {
-  const auto blank = [](char c) { return c == ' ' || c == '\t' || c == '\r' || c == '\n'; };
-  while (!text.empty() && blank(text.back())) text.pop_back();
-  std::size_t start = 0;
-  while (start < text.size() && blank(text[start])) ++start;
-  return text.substr(start);
-}
-
-std::string Text(std::string text) {
-  text.erase(std::remove_if(text.begin(), text.end(), [](char c) { return static_cast<unsigned char>(c) < 0x20; }),
-             text.end());
-  text = CutToUtf16Units(Trimmed(std::move(text)), kTextLimit);
-  text = Trimmed(std::move(text));
-  if (Characters(text) == 1) text += "\xE2\xA0\x80";
-  return text;
 }
 
 bool IsRobloxImageUrl(std::string_view url) {
@@ -166,13 +117,17 @@ bool ParseJoiningGame(std::string_view line, std::string* job_id, std::int64_t* 
   return true;
 }
 
-std::string DiscordError(int code, const discord_rpc::String& text) {
-  std::string message = text.value_or(std::string());
-  message.erase(std::remove_if(message.begin(), message.end(),
-                               [](char c) { return static_cast<unsigned char>(c) < 0x20; }),
-                message.end());
-  if (message.size() > 120) message.resize(120);
-  return std::to_string(code) + (message.empty() ? std::string() : ": " + message);
+struct RpcClient;
+using RpcEvent = void (*)(void*, unsigned, unsigned);
+extern "C" RpcClient* elixir_rpc_create(const char*, std::size_t, const wchar_t*, std::size_t, void*, RpcEvent);
+extern "C" bool elixir_rpc_update(const RpcClient*, const char*, std::size_t, unsigned);
+extern "C" void elixir_rpc_destroy(RpcClient*);
+
+std::string ActivityInput(const DiscordActivity& a) {
+  return json{{"details", a.details}, {"state", a.state}, {"start", a.start}, {"end", a.end},
+              {"large_image", a.large_image}, {"large_text", a.large_text}, {"small_image", a.small_image},
+              {"small_text", a.small_text}, {"buttons", a.buttons}}
+      .dump(-1, ' ', false, json::error_handler_t::replace);
 }
 
 }
@@ -230,70 +185,6 @@ std::string_view BloxstrapRpcPayload(std::string_view line) {
   return payload;
 }
 
-std::shared_ptr<discord_rpc::RichPresence> DiscordRichPresence(const DiscordActivity& activity) {
-  using discord_rpc::String;
-  const auto set = [](const auto& setter, const std::string& value) {
-    try {
-      setter(String(value));
-    } catch (const discord_rpc::Exception&) {
-      setter(String());
-    }
-  };
-  auto presence = std::make_shared<discord_rpc::RichPresence>();
-  if (!activity.details.empty()) set([&](const String& text) { presence->SetDetails(text); }, Text(activity.details));
-  if (!activity.state.empty()) set([&](const String& text) { presence->SetState(text); }, Text(activity.state));
-
-  const auto milliseconds = [](std::int64_t seconds) {
-    return static_cast<std::uint64_t>(std::min(seconds, kLastUnixSecond)) * 1000u;
-  };
-  auto timestamps = std::make_shared<discord_rpc::Timestamps>();
-  try {
-    if (activity.start > 0) timestamps->SetStartUnixMilliseconds(milliseconds(activity.start));
-    if (activity.end > 0) timestamps->SetEndUnixMilliseconds(milliseconds(activity.end));
-  } catch (const discord_rpc::Exception&) {
-  }
-  if (timestamps->Start.has_value() || timestamps->End.has_value()) presence->Timestamps = timestamps;
-
-  auto assets = std::make_shared<discord_rpc::Assets>();
-  const auto image = [](const std::string& key) { return !key.empty() && Utf16Units(key) <= kImageLimit; };
-  if (image(activity.large_image)) {
-    set([&](const String& text) { assets->SetLargeImageKey(text); }, activity.large_image);
-  }
-  if (!activity.large_text.empty()) {
-    set([&](const String& text) { assets->SetLargeImageText(text); }, Text(activity.large_text));
-  }
-  if (image(activity.small_image)) {
-    set([&](const String& text) { assets->SetSmallImageKey(text); }, activity.small_image);
-  }
-  if (!activity.small_text.empty()) {
-    set([&](const String& text) { assets->SetSmallImageText(text); }, Text(activity.small_text));
-  }
-  if (assets->LargeImageKey().has_value() || assets->LargeImageText().has_value() ||
-      assets->SmallImageKey().has_value() || assets->SmallImageText().has_value()) {
-    presence->Assets = assets;
-  }
-
-  auto buttons = std::make_shared<discord_rpc::RichPresence::ButtonArray>();
-  for (const auto& [raw_label, raw_url] : activity.buttons) {
-    const std::string label = Trimmed(raw_label), url = Trimmed(raw_url);
-    if (buttons->size() == 2 || label.empty() || label.size() > kButtonLabelBytes || url.empty() ||
-        Utf16Units(url) > kButtonUrlLimit) {
-      continue;
-    }
-    auto button = std::make_shared<discord_rpc::Button>();
-    try {
-      button->SetLabel(label);
-      button->SetUrl(url);
-    } catch (const discord_rpc::Exception&) {
-      continue;
-    }
-    if (!button->Label().has_value() || !button->Url().has_value()) continue;
-    buttons->push_back(button);
-  }
-  if (!buttons->empty()) presence->Buttons = buttons;
-  return presence;
-}
-
 std::string RobloxJoinUrl(std::int64_t place_id, std::string_view job_id) {
   if (place_id <= 0 || job_id.size() != 36) return {};
   for (const char c : job_id) {
@@ -313,7 +204,6 @@ class DiscordPresence::Impl {
 
   ~Impl() {
     Stop();
-    client_.reset();
     if (stop_ != nullptr) CloseHandle(stop_);
     if (wake_ != nullptr) CloseHandle(wake_);
   }
@@ -321,6 +211,14 @@ class DiscordPresence::Impl {
   void Start() {
     if (worker_.joinable() || stop_ == nullptr || wake_ == nullptr) return;
     ResetEvent(stop_);
+    client_.reset(elixir_rpc_create(options_.application_id.data(), options_.application_id.size(),
+                                    options_.pipe_prefix.data(), options_.pipe_prefix.size(), this, &Impl::RpcStatus));
+    if (!client_) {
+      Log("discord: unable to start Rich Presence");
+      EmitEvent(3, "discord", "rejected");
+      return;
+    }
+    EmitEvent(3, "discord", "idle");
     worker_ = std::thread([this] { Run(); });
     AddGuestLineObserver(&Impl::GuestLine, this);
   }
@@ -330,6 +228,18 @@ class DiscordPresence::Impl {
     RemoveGuestLineObserver(&Impl::GuestLine, this);
     SetEvent(stop_);
     worker_.join();
+    std::lock_guard<std::mutex> lock(mutex_);
+    client_.reset();
+    playing_ = false;
+    shared_ = {};
+    lines_.clear();
+    game_ = {};
+    overrides_ = {};
+    joined_line_job_.clear();
+    joined_line_place_ = 0;
+    connected_ = false;
+    last_activity_.reset();
+    delayed_ = false;
   }
 
   static void Notify(void* context, mr::RobloxExperiencePresencePhase phase,
@@ -338,6 +248,17 @@ class DiscordPresence::Impl {
     try {
       std::lock_guard<std::mutex> lock(self.mutex_);
       Shared& shared = self.shared_;
+      if (phase != mr::RobloxExperiencePresencePhase::kPlaying) {
+        ++shared.visit;
+        self.lines_.clear();
+      }
+      if (phase != mr::RobloxExperiencePresencePhase::kPlaying && self.client_) {
+        elixir_rpc_update(self.client_.get(), nullptr, 0, 0);
+        self.last_activity_.reset();
+        self.delayed_ = false;
+        EmitEvent(3, "discord", "idle");
+      }
+      self.playing_ = phase == mr::RobloxExperiencePresencePhase::kPlaying;
       shared.phase = phase;
       if (request != nullptr) {
         shared.place_id = request->place_id;
@@ -349,7 +270,7 @@ class DiscordPresence::Impl {
                         : origin == kReservedJoinSeenInClientLog                          ? Server::kReserved
                         : !request->reserved_server_access_code.empty()                   ? Server::kReserved
                         : !request->access_code.empty() || !request->link_code.empty() ? Server::kPrivate
-                                                                                        : Server::kPublic;
+                                                                                        : request->user_id != 0 ? Server::kUnknown : Server::kPublic;
       }
       ++shared.revision;
     } catch (...) {
@@ -390,6 +311,7 @@ class DiscordPresence::Impl {
     std::string request_job_id;
     Server server = Server::kPublic;
     unsigned revision = 0;
+    unsigned visit = 0;
   };
 
   struct Game {
@@ -428,6 +350,7 @@ class DiscordPresence::Impl {
 
   void Run() {
     unsigned seen_revision = 0;
+    unsigned seen_visit = 0;
     DWORD wait = INFINITE;
     for (;;) {
       const HANDLE handles[2] = {stop_, wake_};
@@ -439,30 +362,29 @@ class DiscordPresence::Impl {
         shared = shared_;
         lines.swap(lines_);
       }
-      for (const std::string& message : lines) OnLog(message);
-      if (shared.revision != seen_revision) {
+      if (seen_visit != shared.visit) {
+        seen_visit = shared.visit;
+        game_ = {};
+        overrides_ = {};
+        joined_line_place_ = 0;
+        joined_line_job_.clear();
+      }
+      const bool changed = shared.revision != seen_revision;
+      if (changed) {
         seen_revision = shared.revision;
         OnPhase(shared);
       }
-      if (client_ == nullptr && game_.in_game && !start_failed_) StartClient();
-      if (client_ != nullptr) {
-        if (refused_.exchange(false)) overrides_ = Overrides{};
-        if (connected_.load()) {
-          FetchWhatIsMissing();
-          if (WaitForSingleObject(stop_, 0) == WAIT_OBJECT_0) break;
-          Publish(Desired());
-        }
+      for (const std::string& message : lines) OnLog(message);
+      if (changed && game_.in_game) {
+        if (!connected_.load()) EmitEvent(3, "discord", "connecting");
+        Publish(seen_revision, true);
       }
-      wait = client_ != nullptr && (game_.in_game || publish_pending_) ? 1000 : INFINITE;
-    }
-    if (client_ != nullptr) {
-      try {
-        client_->ClearPresence();
-      } catch (const discord_rpc::Exception&) {
+      if (connected_.load() && game_.in_game) {
+        FetchWhatIsMissing();
+        if (WaitForSingleObject(stop_, 0) == WAIT_OBJECT_0) break;
+        Publish(seen_revision, false);
       }
-      client_->Dispose();
-      client_.reset();
-      connected_ = false;
+      wait = game_.in_game && connected_.load() ? 1000 : INFINITE;
     }
   }
 
@@ -482,6 +404,8 @@ class DiscordPresence::Impl {
         game_.job_id = !shared.request_job_id.empty()           ? shared.request_job_id
                        : joined_line_place_ == shared.place_id ? joined_line_job_
                                                                : std::string();
+        joined_line_place_ = 0;
+        joined_line_job_.clear();
         if (!same) {
           game_.joined_at = UnixNow();
           overrides_ = Overrides{};
@@ -552,7 +476,7 @@ class DiscordPresence::Impl {
     const auto found = games_.find(game_.place_id);
     const GameInfo* info = found != games_.end() && found->second.done ? &found->second : nullptr;
     const std::string name = info != nullptr ? info->name : std::string("a Roblox experience");
-    activity.details = "Playing " + name;
+    activity.details = name;
     activity.state = game_.server == Server::kPrivate    ? "In a private server"
                      : game_.server == Server::kReserved ? "In a reserved server"
                      : info != nullptr && !info->creator.empty() ? "by " + info->creator
@@ -589,7 +513,7 @@ class DiscordPresence::Impl {
     if (!options_.http || WaitForSingleObject(stop_, 0) == WAIT_OBJECT_0) return std::nullopt;
     mocktail::services::HttpRequest request;
     request.url = url;
-    request.timeout_ms = 4000;
+    request.timeout_ms = 2000;
     request.maximum_body_bytes = 256 * 1024;
     request.follow_redirects = false;
     const mocktail::services::HttpResponse response = options_.http->Get(request);
@@ -654,86 +578,74 @@ class DiscordPresence::Impl {
     }
   }
 
-  void StartClient() {
-    namespace dr = discord_rpc;
+  static void RpcStatus(void* context, unsigned event, unsigned code) noexcept {
+    auto& self = *static_cast<Impl*>(context);
     try {
-      std::shared_ptr<dr::io::INamedPipeClient> pipe;
-      if (!options_.pipe_prefix.empty()) pipe = std::make_shared<dr::io::ManagedNamedPipeClient>(options_.pipe_prefix);
-      client_ = std::make_unique<dr::DiscordRpcClient>(options_.application_id, -1, nullptr, true, pipe);
-      client_->OnReady += [this](dr::DiscordRpcClient*, const std::shared_ptr<dr::message::ReadyMessage>&) {
-        waiting_logged_ = false;
-        refusal_logged_ = false;
-        ++ready_generation_;
-        connected_ = true;
-        Log("discord: connected to Discord");
-        SetEvent(wake_);
-      };
-      client_->OnConnectionEstablished +=
-          [this](dr::DiscordRpcClient*, const std::shared_ptr<dr::message::ConnectionEstablishedMessage>&) { Lost(); };
-      client_->OnConnectionFailed +=
-          [this](dr::DiscordRpcClient*, const std::shared_ptr<dr::message::ConnectionFailedMessage>&) {
-            Lost();
-            if (!waiting_logged_.exchange(true)) Log("discord: Discord isn't running; Elixir keeps looking for it");
-          };
-      client_->OnClose += [this](dr::DiscordRpcClient*, const std::shared_ptr<dr::message::CloseMessage>& message) {
-        Lost();
-        if (message != nullptr && !refusal_logged_.exchange(true)) {
-          Log("discord: Discord refused the connection (" + DiscordError(message->Code, message->Reason) + ")");
-        }
-      };
-      client_->OnError += [this](dr::DiscordRpcClient*, const std::shared_ptr<dr::message::ErrorMessage>& message) {
-        if (message != nullptr) {
-          Log("discord: Discord did not take the activity (" +
-              DiscordError(static_cast<int>(message->Code), message->Message) + ")");
-        }
-        refused_ = true;
-        SetEvent(wake_);
-      };
-      if (client_->Initialize()) return;
-      Log("discord: Rich Presence could not start");
-    } catch (const dr::Exception& e) {
-      Log(std::string("discord: Rich Presence could not start (") + e.TypeName() + ")");
+      if (!self.playing_.load()) {
+        if (event == 1) self.connected_ = true;
+        if (event >= 6) self.connected_ = false;
+        EmitEvent(3, "discord", "idle");
+        return;
+      }
+      switch (event) {
+        case 1:
+          self.connected_ = true;
+          Log("discord: connected, waiting for activity acknowledgement");
+          EmitEvent(3, "discord", "connected");
+          SetEvent(self.wake_);
+          break;
+        case 2:
+        case 5:
+          ++self.activities_sent_;
+          Log(event == 5 ? "discord: text activity acknowledged" : "discord: activity acknowledged");
+          EmitEvent(3, "discord", event == 5 ? "fallback" : "active");
+          break;
+        case 3:
+          EmitEvent(3, "discord", "idle");
+          break;
+        case 4:
+          Log("discord: rich activity rejected (code " + std::to_string(code) + "), trying text only");
+          break;
+        case 6:
+          self.connected_ = false;
+          Log("discord: request rejected (code " + std::to_string(code) + ")");
+          EmitEvent(3, "discord", "rejected");
+          break;
+        case 7:
+        case 8:
+        case 9:
+          self.connected_ = false;
+          if (event == 7) Log("discord: acknowledgement timed out, reconnecting");
+          if (event == 8) Log("discord: connection lost, reconnecting");
+          if (event == 9) Log("discord: waiting for the Discord desktop app");
+          EmitEvent(3, "discord", event == 9 ? "waiting" : "retrying");
+          break;
+      }
+    } catch (...) {
     }
-    client_.reset();
-    start_failed_ = true;
   }
 
-  void Lost() {
-    if (connected_.exchange(false)) Log("discord: disconnected from Discord");
-  }
-
-  void Publish(const std::optional<DiscordActivity>& desired) {
-    publish_pending_ = false;
-    const unsigned generation = ready_generation_.load();
-    if (generation != published_generation_) {
-      published_generation_ = generation;
-      sent_any_ = false;
-    }
-    if (sent_any_ && sent_activity_ == desired) return;
-    if (!sent_any_ && !desired && !handed_over_) {
-      sent_any_ = true;
-      sent_activity_.reset();
+  void Publish(unsigned revision, bool preliminary) {
+    const auto desired = Desired();
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (revision != shared_.revision || !client_) return;
+    if (last_activity_ == desired && (!delayed_ || preliminary)) return;
+    if (!desired) {
+      elixir_rpc_update(client_.get(), nullptr, 0, 0);
+      EmitEvent(3, "discord", "idle");
+      last_activity_.reset();
+      delayed_ = false;
       return;
     }
-    const ULONGLONG now = GetTickCount64();
-    while (!sends_.empty() && now - sends_.front() >= kActivityWindowMs) sends_.pop_front();
-    if (sends_.size() >= kActivityBudget) {
-      publish_pending_ = true;
+    const auto input = ActivityInput(*desired);
+    const bool delay = preliminary && options_.show_game && options_.http;
+    if (!elixir_rpc_update(client_.get(), input.data(), input.size(), delay ? 750 : 0)) {
+      Log("discord: invalid activity");
+      EmitEvent(3, "discord", "rejected");
       return;
     }
-    try {
-      client_->SetSkipIdenticalPresence(false);
-      client_->SetPresence(desired ? DiscordRichPresence(*desired) : nullptr);
-      client_->SetSkipIdenticalPresence(true);
-    } catch (const discord_rpc::Exception& e) {
-      client_->SetSkipIdenticalPresence(true);
-      Log(std::string("discord: the activity could not be set (") + e.TypeName() + ")");
-    }
-    sends_.push_back(now);
-    sent_any_ = true;
-    handed_over_ = true;
-    sent_activity_ = desired;
-    ++activities_sent_;
+    last_activity_ = desired;
+    delayed_ = delay;
   }
 
   const DiscordPresenceOptions options_;
@@ -751,20 +663,12 @@ class DiscordPresence::Impl {
   std::int64_t joined_line_place_ = 0;
   std::map<std::int64_t, GameInfo> games_;
   std::map<std::uint64_t, std::string> assets_;
-  std::unique_ptr<discord_rpc::DiscordRpcClient> client_;
-  bool start_failed_ = false;
-  unsigned published_generation_ = 0;
-  bool sent_any_ = false;
-  bool handed_over_ = false;
-  bool publish_pending_ = false;
-  std::optional<DiscordActivity> sent_activity_;
-  std::deque<ULONGLONG> sends_;
+  std::unique_ptr<RpcClient, decltype(&elixir_rpc_destroy)> client_{nullptr, elixir_rpc_destroy};
+  std::optional<DiscordActivity> last_activity_;
+  bool delayed_ = false;
   std::atomic<unsigned> activities_sent_{0};
   std::atomic<bool> connected_{false};
-  std::atomic<unsigned> ready_generation_{0};
-  std::atomic<bool> refused_{false};
-  std::atomic<bool> waiting_logged_{false};
-  std::atomic<bool> refusal_logged_{false};
+  std::atomic<bool> playing_{false};
 };
 
 DiscordPresence::DiscordPresence(DiscordPresenceOptions options) : impl_(std::make_unique<Impl>(std::move(options))) {}

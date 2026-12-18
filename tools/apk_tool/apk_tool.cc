@@ -52,10 +52,10 @@ constexpr int kUsage = 2;
 void Usage(std::ostream& errors) {
   errors << "Usage: elixir_apk_tool COMMAND ...\n\n"
             "  verify  APK [--trust TRUST.json | --no-trust-pin]\n"
-            "  inspect APK [--trust TRUST.json] [--abi x86_64|arm64-v8a]\n"
-            "  extract APK OUTPUT_DIR [--prefix PREFIX | --abi x86_64|arm64-v8a]\n"
+            "  inspect APK [--trust TRUST.json] [--abi x86_64]\n"
+            "  extract APK OUTPUT_DIR [--prefix PREFIX | --abi x86_64]\n"
             "          [--trust TRUST.json | --no-trust-pin]\n"
-            "  prepare WORKSPACE APK [APK...] [--trust TRUST.json] [--abi x86_64|arm64-v8a]\n"
+            "  prepare WORKSPACE APK [APK...] [--trust TRUST.json] [--abi x86_64]\n"
             "          [--compat CATALOG.json | --version-name NAME\n"
             "           --version-code CODE [--build-id HEX]]\n"
             "  build-id ELF\n\n"
@@ -91,7 +91,7 @@ Options Parse(const std::vector<std::string>& arguments, std::size_t first,
       if (argument == "--abi") {
         options.target = update::FindApkAbi(arguments[index]);
         if (!options.target) {
-          options.error = "--abi must be x86_64 or arm64-v8a";
+          options.error = "--abi must be x86_64";
           return options;
         }
       }

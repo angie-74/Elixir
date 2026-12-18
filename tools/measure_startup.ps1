@@ -4,7 +4,7 @@ param(
   [Parameter(Mandatory)][string]$GuestRuntime,
   [Parameter(Mandatory)][string]$ClientSettings,
   [Parameter(Mandatory)][string]$VersionCode,
-  [ValidateSet('arm64-v8a','x86_64')][string]$Abi = 'arm64-v8a',
+  [ValidateSet('x86_64')][string]$Abi = 'x86_64',
   [ValidateRange(1,100)][int]$Pairs = 3,
   [ValidateRange(1000,300000)][int]$StopAfter = 70000,
   [switch]$Trace

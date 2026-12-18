@@ -360,6 +360,18 @@ std::string App::HomeAction(std::string_view request) {
   }
   result.Set("config", ConfigToJson(config_));
   result.Set("running", HasPlayWindows());
+  if (runtime_.running && !runtime_.stopping) {
+    const auto& applied = runtime_.discord_settings;
+    const auto& saved = config_.integrations;
+    const bool details_changed = applied.discord_show_game != saved.discord_show_game ||
+        (saved.discord_show_game && (applied.discord_join_button != saved.discord_join_button ||
+         applied.discord_allow_game_presence != saved.discord_allow_game_presence));
+    result.Set("discordStatus", runtime_.discord_status);
+    result.Set("discordRestartRequired", applied.discord_rich_presence != saved.discord_rich_presence ||
+               (saved.discord_rich_presence && details_changed));
+  } else {
+    result.Set("discordStatus", runtime_.running ? "stopping" : "closed");
+  }
   result.Set("busy", RobloxUpdateRunning() || PackageWorkRunning() || preparing_assets_ || switching_ || opening_window_ ||
                      !desktop_progress_.empty() || update_.stage == UpdateFlow::Stage::kDownloading ||
                      update_.stage == UpdateFlow::Stage::kInstalling);

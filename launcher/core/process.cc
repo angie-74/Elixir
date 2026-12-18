@@ -266,7 +266,6 @@ std::vector<std::wstring> BuildRuntimeArguments(const LauncherConfig& config, co
   wchar_t stretch[32];
   std::swprintf(stretch, 32, L"%.2f", StretchOrDefault(config.graphics.stretch));
   std::vector<std::wstring> args;
-  if (Arm64Available()) args.insert(args.end(), {L"--abi", Utf8ToWide(config.roblox.abi)});
   if (config.installed.present()) {
     args.insert(args.end(), {L"--package", Utf8ToWide(config.installed.package), L"--version-code",
                              std::to_wstring(config.installed.version_code), L"--app-dir",

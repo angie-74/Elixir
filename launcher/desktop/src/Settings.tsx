@@ -2,7 +2,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import type { CSSProperties, KeyboardEvent as ReactKeyEvent, ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import {
-  ArrowClockwise, CaretDown, Check, DownloadSimple, FileArrowUp, Flag, FolderOpen,
+  ArrowClockwise, CaretDown, Check, DiscordLogo, DownloadSimple, FileArrowUp, Flag, FolderOpen,
   Gauge, Info, MagnifyingGlass, Monitor, PencilSimple, PlugsConnected, Plus, SlidersHorizontal,
   SpeakerHigh, Trash, WarningCircle, Wrench, X,
 } from '@phosphor-icons/react'
@@ -60,6 +60,45 @@ function Row({ label, hint, children }: { label: string; hint?: string; children
   return <div className="cfg-row">
     <div className="cfg-name"><span>{label}</span>{hint && <small>{hint}</small>}</div>
     {children && <div className="cfg-actions">{children}</div>}
+  </div>
+}
+
+const presenceLabels = {
+  starting: 'Starting Roblox',
+  idle: 'Waiting for an experience',
+  connecting: 'Connecting to Discord',
+  waiting: 'Open Discord on this PC',
+  connected: 'Connected to Discord',
+  active: 'Discord accepted your activity',
+  fallback: 'Discord accepted text-only activity',
+  rejected: 'Discord rejected the update',
+  retrying: 'Reconnecting to Discord',
+  unavailable: 'Live status unavailable',
+  stopping: 'Closing Roblox',
+  off: 'Off for this session',
+  closed: 'Roblox is closed',
+}
+
+function DiscordStatus({ state, enabled, pending }: { state: Data; enabled: boolean; pending: boolean }) {
+  const token = state.discordStatus ?? 'closed'
+  const running = token !== 'closed' && token !== 'stopping'
+  const restart = running && (pending || state.discordRestartRequired)
+  const label = token === 'closed'
+    ? (enabled ? 'Ready for your next game' : 'Sharing is off')
+    : Object.hasOwn(presenceLabels, token) ? presenceLabels[token as keyof typeof presenceLabels] : presenceLabels.unavailable
+  const sent = token === 'active' || token === 'fallback'
+  return <div className="cfg-row cfg-discord">
+    <DiscordLogo size={23} aria-hidden="true" />
+    <div className="cfg-name">
+      <span role="status" aria-live="polite" key={label}>
+        {sent && <Check size={15} weight="bold" aria-hidden="true" />}{label}
+      </span>
+      <small>Sign in to the Discord desktop app and enable activity sharing under User Settings → Activity Privacy.</small>
+      {restart && <small className="cfg-discord-restart">
+        {!enabled && token !== 'off' ? 'Sharing can continue until you close Roblox. ' : ''}
+        {pending ? 'Save your changes and relaunch Roblox.' : 'Relaunch Roblox to apply your changes.'}
+      </small>}
+    </div>
   </div>
 }
 
@@ -699,8 +738,8 @@ export default function Settings({ state, section, onSection, notify, refresh, l
 
   const read = (path: string) => edits[path] ?? valueAt(config, path)
   const setting = (key: string) => globalEdits[key] ?? globalInfo[key]
-  function toggle(label: string, path: string, hint?: string) {
-    return <Row label={label} hint={hint}><Toggle label={label} checked={!!read(path)} onChange={value => change(path, value)} /></Row>
+  function toggle(label: string, path: string, hint?: string, disabled = false) {
+    return <Row label={label} hint={hint}><Toggle label={label} checked={!!read(path)} disabled={disabled} onChange={value => change(path, value)} /></Row>
   }
 
   function device(label: string, path: string, options: Choice[]) {
@@ -847,10 +886,16 @@ export default function Settings({ state, section, onSection, notify, refresh, l
       case 'Device': return <AudioDevices select={device} />
       case 'Integrations': return <>
         <Section title="Discord">
-          {toggle('Rich Presence', 'integrations.discord_rich_presence', 'Share your Roblox activity on Discord.')}
-          {toggle('Show experience name', 'integrations.discord_show_game', 'Include the game you’re playing.')}
-          {toggle('Show Join button', 'integrations.discord_join_button', 'Let friends join from your Discord profile.')}
-          {toggle('Game presence', 'integrations.discord_allow_game_presence', 'Let experiences customize your activity text.')}
+          <DiscordStatus state={state} enabled={!!read('integrations.discord_rich_presence')}
+            pending={Object.keys(edits).some(key => key.startsWith('integrations.discord_'))} />
+          {toggle('Rich Presence', 'integrations.discord_rich_presence',
+            'Share games from your primary Roblox window only. Changes apply the next time you start Roblox.')}
+          {toggle('Show experience name', 'integrations.discord_show_game', 'Include the game you’re playing.',
+            !read('integrations.discord_rich_presence'))}
+          {toggle('Show Join button', 'integrations.discord_join_button', 'Let friends join from your Discord profile.',
+            !read('integrations.discord_rich_presence') || !read('integrations.discord_show_game'))}
+          {toggle('Game presence', 'integrations.discord_allow_game_presence', 'Let experiences customize your activity text.',
+            !read('integrations.discord_rich_presence') || !read('integrations.discord_show_game'))}
         </Section>
         <Section title="Activity">
           {toggle('Activity history', 'integrations.activity_history', 'Keep a local record of recent games.')}
@@ -864,7 +909,7 @@ export default function Settings({ state, section, onSection, notify, refresh, l
             reload={() => void loadFlags()} notify={notify} />}
       </>
       case 'About': return <About />
-      case 'Installation': return <Installation state={state} notify={notify} refresh={refresh} Toggle={Toggle} Select={Select} />
+      case 'Installation': return <Installation state={state} notify={notify} refresh={refresh} Toggle={Toggle} />
     }
   }
 

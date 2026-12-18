@@ -11,7 +11,6 @@
 #include <utility>
 #include <vector>
 
-#include "discord_rpc/entities.h"
 #include "runtime/roblox_experience_presence.h"
 #include "services/http_client.h"
 
@@ -61,8 +60,6 @@ struct BloxstrapRpcUpdate {
 bool ParseBloxstrapRpc(std::string_view json, BloxstrapRpcUpdate* update);
 
 std::string_view BloxstrapRpcPayload(std::string_view line);
-
-std::shared_ptr<discord_rpc::RichPresence> DiscordRichPresence(const DiscordActivity& activity);
 
 std::string RobloxJoinUrl(std::int64_t place_id, std::string_view job_id);
 

@@ -52,8 +52,8 @@ std::string App::DesktopInstall(const Json& request) {
   };
   if (action != "install-read") {
     if (!hwnd_) return InstallError("The launcher is still starting.");
-    if (action != "install-abi" && request.GetString("abi", config_.roblox.abi) != config_.roblox.abi)
-      return InstallError("The architecture changed. Refresh Installation before continuing.");
+    if (request.GetString("abi", "x86_64") != "x86_64")
+      return InstallError("Elixir requires the x86_64 Android package.");
     if (action == "install-versions") {
       roblox_list_.asked = true;
       LoadRobloxVersions();
@@ -76,30 +76,6 @@ std::string App::DesktopInstall(const Json& request) {
       save_error_.clear();
       install_ = {};
       Invalidate();
-    } else if (action == "install-abi") {
-      if (staged_roblox_ || opening_window_ || runtime_.stopping || pending_join_ || play_after_roblox_install_ ||
-          launch_progress_.open() || !desktop_progress_.empty() || account_picker_.open() || AccountMenuOpen() ||
-          HasPlayWindows() || RuntimeRunningNow()) {
-        return InstallError("Close all Roblox windows before switching architectures.");
-      }
-      const auto desired = request.GetString("abi");
-      if (desired != config_.roblox.abi) {
-        LauncherConfig next = config_;
-        if (!SelectAndroidAbi(next, desired)) return InstallError("This architecture is unavailable in this build.");
-        std::wstring reason;
-        if (!store_.Save(next, &reason)) return InstallError(WideToUtf8(reason));
-        config_ = std::move(next);
-        save_error_.clear();
-        if (roblox_list_.cancel) roblox_list_.cancel->store(true);
-        if (roblox_version_.pending) roblox_version_.pending->store(true);
-        roblox_list_ = {};
-        roblox_version_ = {};
-        roblox_update_ = {};
-        install_ = {};
-        roblox_list_.asked = true;
-        LoadRobloxVersions();
-        Invalidate();
-      }
     } else if (action == "install-version" || action == "install-latest") {
       if (!can_download) return InstallError("Roblox downloads are unavailable. Choose a local APK.");
       const RobloxRelease* release = nullptr;
@@ -155,7 +131,6 @@ std::string App::DesktopInstall(const Json& request) {
 
   Json result = Json::MakeObject();
   result.Set("abi", config_.roblox.abi);
-  result.Set("armAvailable", Arm64Available());
   result.Set("installed", current.version_name);
   result.Set("code", current.version_code);
   result.Set("previous", previous.version_name);
@@ -196,8 +171,7 @@ std::string App::DesktopInstall(const Json& request) {
   } else if (install_.stage == Local::kInstallFailed) {
     problem = WideToUtf8(install_.install.error);
   } else if (install_.stage == Local::kValidated && !validated()) {
-    problem = config_.roblox.abi == "arm64-v8a" ? "Choose a Roblox package with the ARM64 engine."
-                                                : "Choose a Roblox package with the x86_64 engine.";
+    problem = "Choose a Roblox package with the x86_64 engine.";
   }
   if (cancel && cancel->load()) status = "Cancelling…";
   result.Set("status", ShortText(status, 2048));

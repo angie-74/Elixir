@@ -292,6 +292,8 @@ class App final : public AccessibilityHost {
     bool window_shown = false;
     bool slow_start_noted = false;
     bool launcher_requested = false;
+    IntegrationSettings discord_settings;
+    std::string discord_status;
   };
   void NoteRuntimeEnding(const RuntimeEnding& ending, const FILETIME& started, bool append_to_log, bool report);
   struct PendingJoin {

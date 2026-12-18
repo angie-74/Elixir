@@ -28,7 +28,7 @@ $pythonArgs=@()
 if (!$python) { $python=Get-Command python.exe } else { $pythonArgs=@('-3') }
 $test=Join-Path $PSScriptRoot 'test.cc'
 $fixtures=Join-Path $PSScriptRoot 'fixture'
-$flags=@('/nologo','/std:c++17','/MT','/EHsc','/O2','/Gw','/Gy','/utf-8','/DNDEBUG','/DNOMINMAX','/DWIN32_LEAN_AND_MEAN','/DUNICODE','/D_UNICODE','/D_WIN32_WINNT=0x0A00','/DELIXIR_HAS_ARM64=1','/DELIXIR_WITH_ROBLOX_DOWNLOAD=1',"/I$src\include","/I$src\src","/I$src\launcher","/I$src\tools\apk_tool")
+$flags=@('/nologo','/std:c++17','/MT','/EHsc','/O2','/Gw','/Gy','/utf-8','/DNDEBUG','/DNOMINMAX','/DWIN32_LEAN_AND_MEAN','/DUNICODE','/D_UNICODE','/D_WIN32_WINNT=0x0A00','/DELIXIR_WITH_ROBLOX_DOWNLOAD=1',"/I$src\include","/I$src\src","/I$src\launcher","/I$src\tools\apk_tool")
 $links=@('/nologo','/ENTRY:wmainCRTStartup','/OPT:REF','/OPT:ICF',"/LIBPATH:$buildDir","/LIBPATH:$buildDir\_deps\zlib-build",'elixir_apk.lib','elixir_minizip.lib','zlibstatic.lib','bcrypt.lib','crypt32.lib','kernel32.lib','user32.lib','shell32.lib','advapi32.lib','ole32.lib','oleaut32.lib','propsys.lib','uuid.lib','gdi32.lib')
 $work=Join-Path (Resolve-Path -LiteralPath $WorkRoot).Path ('apk-'+[guid]::NewGuid().ToString('N').Substring(0,10))
 New-Item -ItemType Directory -Path $work | Out-Null

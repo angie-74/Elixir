@@ -115,6 +115,11 @@
 }
 .cfg-name small { display: block; margin-top: 3px; max-width: 62ch }
 .cfg-loading { padding: 15px 17px }
+.cfg-discord { align-items: flex-start }
+.cfg-discord > svg { flex: none; margin-top: 1px; color: var(--muted) }
+.cfg-discord .cfg-name span { display: flex; gap: 6px; align-items: center; font-weight: 620; animation: cfg-page-in .19s var(--ease) }
+.cfg-discord .cfg-name small { max-width: none }
+.cfg-discord .cfg-name .cfg-discord-restart { color: var(--text); margin-top: 7px }
 .cfg-actions, .cfg-actions form, .cfg-tools, .cfg-footer, .cfg-notice, .cfg-slider, .cfg-search {
   display: flex;
   align-items: center;

@@ -18,7 +18,7 @@ Leave **Settings → Graphics → Renderer** on **Automatic** to try Vulkan firs
 
 Windows Task Manager lists the launcher as `Elixir.exe` and each Roblox game process as **Elixir Game Client** (`ElixirGameClient.exe`). The launcher extracts the matching client automatically. Keep using the single launcher download for updates.
 
-Choose **x86_64** or **ARM** under **Settings → Installation → Architecture**. ARM runs the 64-bit Android build inside Elixir on x64 Windows. It is experimental and starts more slowly. The two builds install side by side. See [architecture and storage](docs/arm64.md) for setup, folder locations and testing.
+Elixir runs the x86_64 Android client directly on x64 Windows. Use **Settings → Installation** to install Roblox or select a compatible APK. See [Android installation and storage](docs/android.md) for package requirements and folder locations.
 
 ## Desktop launcher
 
@@ -34,6 +34,19 @@ To play on two accounts, reopen Elixir while Roblox is running. Choose **Profile
 
 Use **Settings → Display** to change launcher animations or hide news on Home. Use **Settings → Installation** to manage Roblox versions. The **Fast Flags** page
 includes presets, a searchable editor and JSON import. **Mods** manages local assets.
+
+## Discord Rich Presence
+
+1. Open the Discord desktop app and sign in.
+2. In Elixir, open **Settings → Integrations → Discord** and enable **Rich Presence**. Enable **Show experience name** to share the title. Save and relaunch Roblox after changing these settings.
+3. Join an experience in the primary Roblox window. Browsing and extra windows do not publish activity.
+4. Check the status in **Integrations**. “Discord accepted your activity” means the desktop app acknowledged the update. “Discord accepted text-only activity” means the client retried without images and buttons.
+
+If others still cannot see your activity, check **User Settings → Activity Privacy** in Discord, the individual game under **Registered Games**, and the server's activity privacy setting. See [Discord's activity sharing guide](https://support.discord.com/hc/en-us/articles/7931156448919-Activity-Sharing-on-Discord-FAQ). Elixir cannot change those permissions or check another person's view.
+
+The optional Join button is available for known public servers. Private, reserved and unknown sessions never include a server join link. **Game presence** lets an experience supply custom text or images when the experience name is visible.
+
+The Windows client uses a Rust implementation of the [Lachee Discord RPC client](https://github.com/Lachee/discord-rpc-csharp) and the [Discord IPC protocol](https://docs.discord.com/developers/topics/rpc). The transport uses local pipes and does not require a Discord account token.
 
 ## Game window
 

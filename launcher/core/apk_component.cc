@@ -27,7 +27,7 @@ constexpr wchar_t kComponentBroken[] = ELIXIR_TR(L"Part of Elixir isn’t workin
 constexpr wchar_t kNotRoblox[] = ELIXIR_TR(L"The file isn’t Roblox, or it’s damaged.");
 constexpr wchar_t kNotOfficial[] = ELIXIR_TR(L"This isn’t an official Roblox file.");
 constexpr wchar_t kInstallFailed[] = ELIXIR_TR(L"Try again.");
-constexpr wchar_t kWrongAbi[] = ELIXIR_TR(L"This Roblox file doesn’t contain the selected architecture.");
+constexpr wchar_t kWrongAbi[] = ELIXIR_TR(L"Choose a Roblox package with the x86_64 engine.");
 
 class LocalApk {
  public:
@@ -238,9 +238,7 @@ std::wstring AppInstallDirectory(const std::wstring& apps_dir, const std::string
   }
   while (!safe.empty() && safe.front() == L'.') safe.erase(safe.begin());
   if (safe.empty()) safe = L"unknown";
-  auto root = JoinPath(apps_dir, safe);
-  if (abi == apk::kApkArm64.name) root = JoinPath(root, L"arm64-v8a");
-  return JoinPath(root, std::to_wstring(version_code));
+  return JoinPath(JoinPath(apps_dir, safe), std::to_wstring(version_code));
 }
 
 bool ParseInspectReport(std::string_view json_text, ApkFileReport* report, std::string* error) {
@@ -289,7 +287,6 @@ bool ParseInspectReport(std::string_view json_text, ApkFileReport* report, std::
       const auto entry = library.GetString("entry");
       const auto machine = library.GetInt("machine", 0);
       if (entry == apk::kApkX64.engine && machine == apk::kApkX64.machine) result.has_x86_64_engine = true;
-      if (entry == apk::kApkArm64.engine && machine == apk::kApkArm64.machine) result.has_arm64_engine = true;
     }
   }
   *report = std::move(result);
@@ -312,8 +309,7 @@ std::vector<std::string> ParseVerifyCertificates(std::string_view verify_stdout)
 
 std::string PrimaryAbi(const std::vector<std::string>& abis) {
   if (Contains(abis, apk::kApkX64.name)) return std::string(apk::kApkX64.name);
-  if (Contains(abis, apk::kApkArm64.name)) return std::string(apk::kApkArm64.name);
-  return abis.empty() ? std::string() : abis.front();
+  return {};
 }
 
 ApkResult ValidateApk(const ApkComponent& component, const std::wstring& input, const std::wstring& work_dir,
@@ -397,7 +393,7 @@ std::vector<std::wstring> CompanionApkFiles(const std::wstring& chosen, std::str
   std::wstring base;
   std::wstring split;
   const std::size_t config = lower.find(kConfig);
-  if (lower == L"base.apk" || lower == L"split_config.x86_64.apk" || lower == L"split_config.arm64_v8a.apk") {
+  if (lower == L"base.apk" || lower == split_name) {
     base = L"base.apk";
     split = split_name;
   } else if (config != std::wstring::npos) {
@@ -489,10 +485,9 @@ ApkResult ValidateApkFiles(const ApkComponent& component, const std::vector<std:
       return result;
     }
     for (const std::string& abi : report.abis) {
-      if (!Contains(metadata.abis, abi)) metadata.abis.push_back(abi);
+      if (apk::FindApkAbi(abi) && !Contains(metadata.abis, abi)) metadata.abis.push_back(abi);
     }
     if (report.has_x86_64_engine) metadata.has_x86_64_engine = true;
-    if (report.has_arm64_engine) metadata.has_arm64_engine = true;
     if (i != base) {
       metadata.splits.push_back(report.split);
       metadata.apk_files.push_back(report.path);
@@ -529,12 +524,16 @@ ApkResult ValidateApkFiles(const ApkComponent& component, const std::vector<std:
   metadata.signature_verified = all_verified;
   if (all_verified) {
     metadata.signer_status = "Official Roblox file";
-    result.ok = true;
+    if (metadata.HasSelectedEngine() && Contains(metadata.abis, abi)) {
+      result.ok = true;
+    } else {
+      result.error = T(kWrongAbi);
+    }
   } else {
     metadata.signer_status = "Not an official Roblox file";
     result.error = T(kNotOfficial);
   }
-  Report(progress, 100, all_verified ? "Done" : "Check failed");
+  Report(progress, 100, result.ok ? "Done" : "Check failed");
   return result;
 }
 
@@ -568,7 +567,7 @@ ApkResult InstallApk(const ApkComponent& component, const ApkMetadata& validated
   }
   const auto* target = apk::FindApkAbi(validated.abi);
   if (!target || !Contains(validated.abis, validated.abi) || !validated.HasSelectedEngine()) {
-    result.error = T(kWrongAbi) + L" " + T(L"Choose another file.");
+    result.error = T(kWrongAbi);
     return result;
   }
   std::wstring destination = AppInstallDirectory(apps_dir, validated.package, validated.version_code, validated.abi);
@@ -622,9 +621,8 @@ ApkResult InstallApk(const ApkComponent& component, const ApkMetadata& validated
         !Contains(report.certificates, validated.signer_sha256)) {
       return fail(T(kNotOfficial));
     }
-    const bool engine = target == &apk::kApkArm64 ? report.has_arm64_engine : report.has_x86_64_engine;
-    if (engine && (i == 0 || report.split == target->split)) {
-      if (!native_source.empty()) return fail(T(L"More than one Roblox engine matches the selected architecture."));
+    if (report.has_x86_64_engine && (i == 0 || report.split == target->split)) {
+      if (!native_source.empty()) return fail(T(L"This package contains more than one x86_64 Roblox engine."));
       native_source = copies[i];
     }
   }

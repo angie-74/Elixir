@@ -469,7 +469,6 @@ bool ApplyProtection(Work& work, RegionMap::iterator it, int prot) {
       break;
   }
   const bool now_accessible = (region.prot & kProtRWX) == 0 && (prot & kProtRWX) != 0;
-  if (region.prot != prot && ((region.prot | prot) & guest::kPROT_EXEC)) work.CodeChanged(start, region.end);
   region.prot = static_cast<std::uint8_t>(prot);
   if (now_accessible && (region.flags & kFlagLocked) != 0 && (region.flags & kFlagLockOnFault) == 0) {
     LockPages(start, region.end);
@@ -535,7 +534,6 @@ int DoMprotect(std::uintptr_t start, std::uint64_t length, int prot) {
             break;
           }
         }
-        if (previous != applied && ((previous | applied) & kExecutablePages)) work->CodeChanged(run.lo, run.hi);
         exec_changed = exec_changed || (prot & guest::kPROT_EXEC) != 0;
       }
       cursor = gap_hi;

@@ -29,6 +29,12 @@ namespace elixir::launcher {
 
 namespace {
 
+RobloxReleaseList UnsupportedArchitecture() {
+  RobloxReleaseList result;
+  result.error = T(L"Elixir requires the x86_64 Roblox engine.");
+  return result;
+}
+
 constexpr char kGitHubAssetPrefix[] =
     "https://github.com/Roblox-DeployHistory-Updates/android-runner/releases/download/";
 constexpr std::uint64_t kMaximumApkBytes = 1024ull * 1024ull * 1024ull;
@@ -337,6 +343,7 @@ GitHubApiFailure DescribeGitHubApiFailure(const GitHubApiResponse& response, std
 }
 
 RobloxReleaseList ReleaseListFromGitHubResponse(const GitHubApiResponse& response, std::int64_t received_at, std::string_view abi) {
+  if (!mocktail::update::FindApkAbi(abi)) return UnsupportedArchitecture();
   RobloxReleaseList list;
   if (response.error.empty() && response.status >= 200 && response.status < 300) {
     std::string parse_error;
@@ -504,6 +511,7 @@ GitHubApiResponse FetchGitHubApi(const std::wstring& path, const std::atomic<boo
 }
 
 RobloxReleaseList LatestRobloxVersionFromGitHubResponse(const GitHubApiResponse& response, std::int64_t received_at, std::string_view abi) {
+  if (!mocktail::update::FindApkAbi(abi)) return UnsupportedArchitecture();
   RobloxReleaseList list;
   if (!response.error.empty() || response.status != 200) {
     const GitHubApiFailure failure = DescribeGitHubApiFailure(response, received_at);
@@ -516,10 +524,6 @@ RobloxReleaseList LatestRobloxVersionFromGitHubResponse(const GitHubApiResponse&
   const auto json = Json::Parse(response.body, &parse_error);
   if (!json || !json->is_object() || json->GetBool("draft", true) || json->GetBool("prerelease", true)) {
     list.error = T(L"The Android release tracker didn’t return a stable version. Try again later.");
-    return list;
-  }
-  if (!mocktail::update::FindApkAbi(abi)) {
-    list.error = T(L"Choose a supported Roblox architecture.");
     return list;
   }
   RobloxRelease release;
@@ -541,6 +545,7 @@ RobloxReleaseList LatestRobloxVersionFromGitHubResponse(const GitHubApiResponse&
 }
 
 RobloxReleaseList FetchRobloxVersions(const std::atomic<bool>* cancel, std::string_view abi) {
+  if (!mocktail::update::FindApkAbi(abi)) return UnsupportedArchitecture();
   const GitHubApiResponse response = GetGitHubReleases(kLatestAndroidVersionPath, cancel);
   if (Cancelled(cancel)) {
     RobloxReleaseList list;
@@ -551,6 +556,7 @@ RobloxReleaseList FetchRobloxVersions(const std::atomic<bool>* cancel, std::stri
 }
 
 RobloxReleaseList FetchRobloxReleases(const std::atomic<bool>* cancel, std::string_view abi) {
+  if (!mocktail::update::FindApkAbi(abi)) return UnsupportedArchitecture();
 #if defined(ELIXIR_WITH_ROBLOX_DOWNLOAD)
   const GitHubApiResponse response = GetGitHubReleases(kGitHubReleasesPath, cancel);
   if (Cancelled(cancel)) {
@@ -568,6 +574,7 @@ RobloxReleaseList FetchRobloxReleases(const std::atomic<bool>* cancel, std::stri
 }
 
 RobloxReleaseList FetchAllRobloxReleases(const std::atomic<bool>* cancel, std::string_view abi) {
+  if (!mocktail::update::FindApkAbi(abi)) return UnsupportedArchitecture();
 #if defined(ELIXIR_WITH_ROBLOX_DOWNLOAD)
   constexpr std::size_t kPageSize = 100;
   constexpr int kMaximumPages = 5;
@@ -605,6 +612,7 @@ RobloxReleaseList FetchAllRobloxReleases(const std::atomic<bool>* cancel, std::s
 }
 
 RobloxReleaseList WithPinnedFallback(RobloxReleaseList list, const std::wstring& pinned_sources, std::string_view abi) {
+  if (!mocktail::update::FindApkAbi(abi)) return UnsupportedArchitecture();
   if (list.ok) return list;
   if (pinned_sources.empty()) return list;
   std::string bytes;
@@ -677,8 +685,7 @@ bool LoadSigningPins(const std::wstring& path, SigningPins* pins, std::wstring* 
 
 std::wstring RobloxDownloadDirectory(const std::wstring& downloads_dir, const RobloxRelease& release) {
   if (!mocktail::update::FindApkAbi(release.abi)) return {};
-  const auto prefix = release.abi == mocktail::update::kApkArm64.name ? L"github-arm64-" : L"github-";
-  return JoinPath(JoinPath(downloads_dir, L"roblox"), prefix + std::to_wstring(release.version_code));
+  return JoinPath(JoinPath(downloads_dir, L"roblox"), L"github-" + std::to_wstring(release.version_code));
 }
 
 bool AcceptDownloadedFile(const std::wstring& path, const RobloxPackageFile& published, std::string* measured,
@@ -915,7 +922,7 @@ ApkResult VerifyRobloxPackage(const ApkComponent& component, const std::vector<s
   }
   if (!result.metadata.HasSelectedEngine()) {
     return reject("missing " + std::string(abi) + " Roblox engine",
-                  T(L"This Roblox file doesn’t contain the selected architecture."));
+                  T(L"Choose a Roblox package with the x86_64 engine."));
   }
   result.metadata.signer_status = "Official Roblox file";
   return result;

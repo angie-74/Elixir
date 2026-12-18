@@ -78,6 +78,8 @@ struct WindowSettings {
 int BackgroundFpsOrDefault(std::int64_t fps);
 int MemoryLimitOrDefault(std::int64_t megabytes);
 
+inline constexpr char kAndroidAbi[] = "x86_64";
+
 struct InstalledApp {
   std::string package;
   std::int64_t version_code = 0;
@@ -89,17 +91,10 @@ struct InstalledApp {
   std::string installed_at;
   std::string source_file;
   std::string local_sha256;
-  bool present() const { return !package.empty(); }
+  bool present() const { return !package.empty() && (abi.empty() || abi == kAndroidAbi); }
 };
 
 inline constexpr char kPlatformAndroid[] = "android";
-struct AlternateAndroidInstall {
-  InstalledApp installed;
-  InstalledApp previous;
-  std::string previous_snapshot;
-  bool auto_update = true;
-  std::int64_t last_check = 0;
-};
 
 struct RobloxSourceSettings {
   bool auto_update = true;
@@ -107,8 +102,7 @@ struct RobloxSourceSettings {
   std::int64_t last_check = 0;
   InstalledApp previous;
   std::string previous_snapshot;
-  std::string abi = "x86_64";
-  AlternateAndroidInstall alternate;
+  std::string abi = kAndroidAbi;
   bool allow_unofficial_apks = false;
 };
 
@@ -129,8 +123,6 @@ struct LauncherConfig {
 
 inline constexpr int kConfigSchemaVersion = 2;
 
-bool Arm64Available();
-bool SelectAndroidAbi(LauncherConfig& config, std::string_view abi);
 Json ConfigToJson(const LauncherConfig& config);
 LauncherConfig ConfigFromJson(const Json& json, std::vector<std::string>* warnings);
 int ConfigSchemaOf(const Json& json);

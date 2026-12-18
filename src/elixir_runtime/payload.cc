@@ -50,8 +50,7 @@ std::vector<std::string> InstalledSplitApks(const std::filesystem::path& app_dir
       }
     }
   } else {
-    for (const char* name : {"split_config.arm64_v8a.apk", "split_config.armeabi_v7a.apk",
-                             "split_config.x86_64.apk"}) add(name);
+    add("split_config.x86_64.apk");
   }
   std::sort(files.begin(), files.end());
   files.erase(std::unique(files.begin(), files.end()), files.end());
@@ -78,10 +77,9 @@ bool ValidateLibrary(PayloadLocation* location, std::string* error) {
     *error = Shown(location->roblox_library) + " is not a usable Android library: " + problem;
     return false;
   }
-  const bool arm = location->abi == "arm64-v8a";
-  if (info.machine != (arm ? 183 : kElfMachineX86_64)) {
+  if (info.machine != kElfMachineX86_64) {
     *error = Shown(location->roblox_library) + " is built for ELF machine " + std::to_string(info.machine) +
-             (arm ? ", not ARM64 (183)" : ", not x86-64 (62)") + ". Select the matching architecture in Installation.";
+             ", not x86-64 (62). Install the x86_64 Android APK.";
     return false;
   }
   location->build_id = info.build_id;
@@ -94,17 +92,11 @@ bool ValidateLibrary(PayloadLocation* location, std::string* error) {
 PayloadResolution ResolveInstalledPayload(const PayloadRequest& request) {
   PayloadResolution result;
   PayloadLocation& location = result.location;
-  location.abi = request.abi.empty() ? "x86_64" : request.abi;
-  if (location.abi != "x86_64" && location.abi != "arm64-v8a") {
-    result.error = "Unsupported Android architecture";
+  location.abi = "x86_64";
+  if (!request.abi.empty() && request.abi != location.abi) {
+    result.error = "Unsupported Android architecture. Install the x86_64 Android APK.";
     return result;
   }
-#if !defined(ELIXIR_HAS_ARM64)
-  if (location.abi == "arm64-v8a") {
-    result.error = "This Elixir build does not include ARM64 translation.";
-    return result;
-  }
-#endif
   if (!CheckPackageName(request.expected_package, "the requested app (--package or config.json installed.package)",
                         &result.error)) {
     return result;
@@ -145,6 +137,10 @@ PayloadResolution ResolveInstalledPayload(const PayloadRequest& request) {
     const nlohmann::json json = nlohmann::json::parse(text.str(), nullptr, false, false);
     if (json.is_discarded() || !json.is_object()) {
       result.error = Shown(record) + " is not valid JSON; reinstall the APK with Elixir.exe";
+      return result;
+    }
+    if (const auto it = json.find("abi"); it != json.end() && *it != location.abi) {
+      result.error = Shown(record) + " does not describe an x86_64 install. Reinstall the x86_64 Android APK.";
       return result;
     }
     location.install_record = true;

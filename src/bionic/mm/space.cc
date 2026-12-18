@@ -11,16 +11,6 @@
 #include "bionic/mm/mm.h"
 #include "bionic/mm/mm_internal.h"
 
-namespace elixir::bionic {
-namespace {
-std::atomic<void (*)(std::uint64_t, std::size_t)> g_code_invalidator{};
-}
-
-void SetGuestCodeInvalidator(void (*invalidate)(std::uint64_t, std::size_t)) noexcept {
-  g_code_invalidator.store(invalidate, std::memory_order_release);
-}
-}
-
 namespace elixir::bionic::mm {
 
 thread_local int t_lock_depth = 0;
@@ -471,22 +461,7 @@ LONG Space::GrowDown(std::uintptr_t page, std::uintptr_t region_start) noexcept 
   }
 }
 
-void Work::CodeChanged(std::uintptr_t lo, std::uintptr_t hi) noexcept {
-  if (lo >= hi) return;
-  const auto& first = code_changes_[0];
-  auto& range = code_changes_[first.hi && (lo > first.hi || hi < first.lo) ? 1 : 0];
-  range.lo = range.hi ? std::min(range.lo, lo) : lo;
-  range.hi = std::max(range.hi, hi);
-}
-
 Work::~Work() {
-  if (code_changes_[0].hi) {
-    if (const auto invalidate = g_code_invalidator.load(std::memory_order_acquire)) {
-      for (const Range& range : code_changes_) {
-        if (range.hi) invalidate(range.lo, range.hi - range.lo);
-      }
-    }
-  }
   for (auto& entry : sections_) {
     if (entry.second.first != nullptr) CloseHandle(entry.second.first);
   }
@@ -554,7 +529,6 @@ bool Work::MakePrivate(std::uintptr_t lo, std::uintptr_t hi, const Region& attrs
   region.arena = arena;
   region.backing = Backing::kPrivate;
   region.view = 0;
-  if (attrs.prot & guest::kPROT_EXEC) CodeChanged(lo, hi);
   if (!do_commit && (attrs.prot & kProtRWX) != 0) region.flags |= kFlagLazy;
   if (std::find(arenas_touched.begin(), arenas_touched.end(), arena) == arenas_touched.end()) {
     arenas_touched.push_back(arena);
@@ -633,7 +607,6 @@ bool Work::MakeView(std::uintptr_t lo, std::uintptr_t hi, const Region& attrs) {
   region.arena = arena;
   region.backing = Backing::kView;
   region.view = lo;
-  if (attrs.prot & guest::kPROT_EXEC) CodeChanged(lo, hi);
   region.flags &= ~kFlagLazy;
   if (attrs.file->reserve_only) {
     region.flags |= kFlagLazy;
@@ -929,7 +902,6 @@ bool Work::ReleaseArena(std::uintptr_t base, std::uintptr_t end) {
   std::uintptr_t last_private_end = 0;
   for (auto it = regions.lower_bound(base); it != regions.end() && it->first < end; ++it) {
     const Region& region = it->second;
-    if (region.prot & guest::kPROT_EXEC) CodeChanged(it->first, region.end);
     const std::uintptr_t start = it->first;
     switch (region.backing) {
       case Backing::kPlaceholder:
@@ -979,7 +951,6 @@ bool Work::Unmap(std::uintptr_t lo, std::uintptr_t hi, bool release_arenas) {
       if (previous->second.end > lo) it = previous;
     }
     for (; it != regions.end() && it->first < hi; ++it) {
-      if (it->second.prot & guest::kPROT_EXEC) CodeChanged(std::max(lo, it->first), std::min(hi, it->second.end));
       if (it->second.backing != Backing::kView) continue;
       const std::uintptr_t view = it->second.view;
       if (!partial_views.empty() && partial_views.back() == view) continue;

@@ -37,7 +37,6 @@ struct ApkFileReport {
   std::string manifest_error;
   std::string signature_error;
   std::string trust_error;
-  bool has_arm64_engine = false;
 };
 
 struct ApkMetadata {
@@ -54,10 +53,9 @@ struct ApkMetadata {
   std::vector<std::wstring> apk_files;
   std::string install_dir;
   std::string abi = "x86_64";
-  bool has_arm64_engine = false;
 
   bool HasSelectedEngine() const {
-    return abi == "arm64-v8a" ? has_arm64_engine : abi == "x86_64" && has_x86_64_engine;
+    return abi == "x86_64" && has_x86_64_engine;
   }
 };
 
