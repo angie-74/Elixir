@@ -1,19 +1,6 @@
 (function () {
   var items = document.querySelectorAll("[data-reveal]");
-  var notice = document.querySelector(".notice");
   var i;
-
-  if (notice) {
-    document.addEventListener("click", function (event) {
-      var link = event.target.closest ? event.target.closest('a[href$="Elixir.exe"]') : null;
-      if (!link) {
-        return;
-      }
-      notice.classList.remove("again");
-      void notice.offsetWidth;
-      notice.classList.add("again");
-    });
-  }
 
   var calm = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   var questions = document.querySelectorAll(".answers details");

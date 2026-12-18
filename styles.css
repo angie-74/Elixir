@@ -6,8 +6,6 @@
   --edge-strong: rgba(255, 255, 255, 0.2);
   --text: #f2f2f3;
   --muted: #a1a1a8;
-  --accent: #f4f4f4;
-  --accent-hover: #ddd;
   --radius: 16px;
   --page: 1080px;
   --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
@@ -182,16 +180,9 @@ main > section,
 }
 
 .top nav .nav-download {
-  color: #101011;
   font-weight: 600;
-  background: var(--accent);
   padding: 8px 14px;
   margin-left: 6px;
-}
-
-.top nav .nav-download:hover {
-  color: #101011;
-  background: var(--accent-hover);
 }
 
 .hero {
@@ -241,62 +232,17 @@ main > section,
   transform: translateY(0);
 }
 
-.button.primary {
-  color: #101011;
-  background: var(--accent);
-}
-
-.button.primary:hover {
-  background: var(--accent-hover);
-}
-
-.button.quiet {
+.button,
+.top nav .nav-download {
   color: var(--text);
+  background: var(--bg);
   border: 1px solid var(--edge);
 }
 
-.button.quiet:hover {
-  background: rgba(255, 255, 255, 0.06);
+.button:hover,
+.top nav .nav-download:hover {
+  background: #1d1d1e;
   border-color: var(--edge-strong);
-}
-
-.notice {
-  max-width: 480px;
-  margin: 22px auto 0;
-  padding: 13px 18px;
-  border: 1px solid rgba(250, 204, 21, 0.5);
-  border-radius: 12px;
-  background: rgba(250, 204, 21, 0.1);
-  color: #f4dc8a;
-  font-size: 14.5px;
-  line-height: 1.5;
-  transform-origin: 50% 0;
-}
-
-.notice strong {
-  color: #fff3c4;
-  font-weight: 650;
-}
-
-.notice.again {
-  animation: pop 0.5s var(--ease) both;
-}
-
-@keyframes pop {
-  0% {
-    opacity: 0;
-    transform: translateY(-12px) scale(0.92);
-  }
-
-  60% {
-    opacity: 1;
-    transform: translateY(0) scale(1.03);
-  }
-
-  100% {
-    opacity: 1;
-    transform: none;
-  }
 }
 
 .window {
@@ -317,14 +263,6 @@ main > section,
 .hero .actions,
 .hero .window {
   animation: rise 0.7s var(--ease) both;
-}
-
-.hero .notice {
-  animation: pop 0.55s var(--ease) 0.55s both;
-}
-
-.hero .notice.again {
-  animation: pop 0.5s var(--ease) both;
 }
 
 .hero .lead {
@@ -627,9 +565,7 @@ main > section,
   .hero h1,
   .hero .lead,
   .hero .actions,
-  .hero .notice,
-  .hero .window,
-  .hero .notice.again {
+  .hero .window {
     animation: none;
   }
 
