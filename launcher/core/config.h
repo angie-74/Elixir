@@ -92,12 +92,22 @@ struct InstalledApp {
 };
 
 inline constexpr char kPlatformAndroid[] = "android";
+struct AlternateAndroidInstall {
+  InstalledApp installed;
+  InstalledApp previous;
+  std::string previous_snapshot;
+  bool auto_update = true;
+  std::int64_t last_check = 0;
+};
+
 struct RobloxSourceSettings {
   bool auto_update = true;
   bool check_for_new_version = true;
   std::int64_t last_check = 0;
   InstalledApp previous;
   std::string previous_snapshot;
+  std::string abi = "x86_64";
+  AlternateAndroidInstall alternate;
 };
 
 struct LauncherConfig {
@@ -117,6 +127,8 @@ struct LauncherConfig {
 
 inline constexpr int kConfigSchemaVersion = 2;
 
+bool Arm64Available();
+bool SelectAndroidAbi(LauncherConfig& config, std::string_view abi);
 Json ConfigToJson(const LauncherConfig& config);
 LauncherConfig ConfigFromJson(const Json& json, std::vector<std::string>* warnings);
 int ConfigSchemaOf(const Json& json);

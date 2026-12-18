@@ -3,6 +3,7 @@
 //
 // Ported from Mocktail src/legacy/legacy_runtime.cc (Apache-2.0, Copyright 2026
 // Mocktail Project Authors). Modified by Elixir.
+#include "elixir_runtime/guest_symbol.h"
 #include "elixir_runtime/roblox_startup.h"
 
 #include <windows.h>
@@ -87,7 +88,7 @@ struct Symbols {
 
 template <typename Fn>
 void Resolve(void* handle, const char* name, bool required, Fn* out, std::vector<std::string>* missing) {
-  *out = reinterpret_cast<Fn>(linker::dlsym(handle, name));
+  *out = reinterpret_cast<Fn>(elixir::runtime::GuestSymbol(handle, name));
   if (*out == nullptr && required) missing->push_back(name);
 }
 

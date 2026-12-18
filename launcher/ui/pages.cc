@@ -596,7 +596,7 @@ float App::BuildAndroidInstall(Ui& ui, float x, float y, float width) {
     if (!beside) cy += theme::kButtonHeight + 10.0f;
     const bool chosen = !install_.file.empty();
     const std::wstring info = chosen ? FileNameOf(install_.file) + L"  ·  " + FormatByteSize(install_.size)
-                                     : std::wstring(T(L"An APK, APKM or XAPK with the x86_64 engine. You can drop it here too."));
+                                     : std::wstring(T(L"An APK, APKM or XAPK for the selected architecture. You can drop it here too."));
     const TextStyle style = chosen ? TextStyle::kBodyStrong : TextStyle::kSecondary;
     const float info_height = ui.TextHeight(info, style, info_width);
     const float info_top = beside ? cy + std::max(0.0f, (theme::kButtonHeight - info_height) / 2.0f) : cy;
@@ -633,9 +633,9 @@ float App::BuildAndroidInstall(Ui& ui, float x, float y, float width) {
     cy += ui.Text(cx, cy, cw, T(L"File check"), TextStyle::kCardTitle, theme::kText) + 12.0f;
     if (!metadata.package.empty()) {
       cy = KeyValue(ui, cx, cy, cw, T(L"Version"), Utf8ToWide(metadata.version_name));
-      if (metadata.signature_verified && !metadata.has_x86_64_engine) {
+      if (metadata.signature_verified && !metadata.HasSelectedEngine()) {
         cy += 4.0f + ui.Text(cx, cy + 4.0f, cw,
-                             T(L"This file doesn’t contain the x86-64 Roblox engine. Choose a package that includes it."),
+                             T(L"Choose a Roblox file that matches the selected architecture."),
                              TextStyle::kSecondary, theme::kWarn);
       }
     }
@@ -648,7 +648,7 @@ float App::BuildAndroidInstall(Ui& ui, float x, float y, float width) {
     if (install_.stage == InstallFlow::Stage::kValidated) {
       cy += 4.0f;
       if (ui.Button(L"install.install", D2D1::RectF(cx, cy, cx + 140.0f, cy + 36.0f), T(L"Install"),
-                    ButtonStyle::kStandard, metadata.has_x86_64_engine && !other_work, glyph::kDownload)) {
+                    ButtonStyle::kStandard, metadata.HasSelectedEngine() && !other_work, glyph::kDownload)) {
         Defer([this] { StartInstall(); });
       }
       cy += 36.0f;

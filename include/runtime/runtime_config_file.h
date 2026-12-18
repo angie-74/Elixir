@@ -28,6 +28,7 @@ struct LauncherConfigValues {
   std::string audio_output_device_id;
   std::string audio_input_device_id;
   std::string fflags_path;
+  std::string installed_abi;
   std::string installed_package;
   std::int64_t installed_version_code = 0;
   std::string installed_install_dir;

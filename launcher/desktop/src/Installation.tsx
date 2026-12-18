@@ -1,12 +1,12 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { ArrowClockwise, ArrowCounterClockwise, CaretDown, CaretLeft, CaretRight, DownloadSimple, FileArrowUp, WarningCircle } from '@phosphor-icons/react'
 import { host, chooseApk, confirmAction } from './bridge'
-import type { Toggle } from './Settings'
+import type { Select, Toggle } from './Settings'
 import {ProgressBar} from './Progress'
 import './installation.css'
 
 type Data = Record<string, any>
-type Props = { state: Data; notify: (text: string) => void; refresh: () => Promise<void>; Toggle: typeof Toggle }
+type Props = { state: Data; notify: (text: string) => void; refresh: () => Promise<void>; Toggle: typeof Toggle; Select: typeof Select }
 type UpdateKey = 'roblox' | 'updates'
 type Build = { name: string; code: number; date: string; bytes: number }
 type Release = { version: string; name: string; date: string; notes: string; installed: boolean; prerelease: boolean }
@@ -75,7 +75,7 @@ function ReleaseRow({ item }: { item: Release }) {
   </div>
 }
 
-export default function Installation({ state, notify, refresh, Toggle }: Props) {
+export default function Installation({ state, notify, refresh, Toggle, Select }: Props) {
   const [info, setInfo] = useState<Data>()
   const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
@@ -142,7 +142,9 @@ export default function Installation({ state, notify, refresh, Toggle }: Props) 
     }
   }
 
-  const send = (command: string, args?: Data) => run(() => host('install-' + command, args))
+  const abi = info?.abi ?? 'x86_64'
+  const arm = abi === 'arm64-v8a'
+  const send = (command: string, args?: Data) => run(() => host('install-' + command, { abi, ...args }))
   const retry = <button type="button" className="cfg-button" onClick={() => setAttempt(attempt + 1)}>Retry</button>
   if (!info) return error ? <Row title="Installation unavailable" hint={error}>{retry}</Row>
     : <div className="cfg-loading" role="status">Loading installation details…</div>
@@ -180,7 +182,7 @@ export default function Installation({ state, notify, refresh, Toggle }: Props) 
   const install = (kind: 'local' | 'version', code: number, name: string) => run(async () => {
     if (code < Math.max(current, latest) && info.autoUpdate && !await confirmAction('Install Roblox ' + name + '?',
       'This is an older build. Elixir will pause automatic Roblox updates after switching versions.', 'Install version')) return null
-    return host('install-' + kind, { code })
+    return host('install-' + kind, { code, abi })
   })
 
   return <div className="installation">
@@ -188,14 +190,23 @@ export default function Installation({ state, notify, refresh, Toggle }: Props) 
     <section className="cfg-group">
       <h3>Roblox for Android</h3>
       <div className="cfg-rows">
+        {info.armAvailable && <Row title="Architecture" hint={running
+          ? 'Close all Roblox windows before switching architectures.'
+          : staged ? 'Finish applying the staged update before switching architectures.'
+            : arm ? 'Experimental. Elixir translates the ARM64 Android client on this PC.'
+              : 'Run the x86_64 Android client directly. Each architecture has its own installation.'}>
+          <Select label="Architecture" value={abi} disabled={blocked || running}
+            options={[{ id: 'x86_64', name: 'x86_64' }, { id: 'arm64-v8a', name: 'ARM' }]}
+            onChange={abi => send('abi', { abi })} />
+        </Row>}
         <Row title={current ? 'Roblox ' + info.installed : 'Not installed'}
-          hint={details('Android x86-64', !!current && 'Build ' + current, running && 'Running')}>
+          hint={details(arm ? 'Android ARM64' : 'Android x86-64', !!current && 'Build ' + current, running && 'Running')}>
           {info.canCancel ? <button type="button" className="cfg-button" disabled={pending} onClick={() => send('cancel')}>Cancel</button>
             : <>
               <button type="button" className="cfg-button" disabled={blocked || !info.canValidate}
                 title="Select an APK, APKM or XAPK file" onClick={() => run(async () => {
                   const path = await chooseApk()
-                  return path ? host('install-validate', { path }) : null
+                  return path ? host('install-validate', { path, abi }) : null
                 })}><FileArrowUp size={16} />Choose APK</button>
               <button type="button" className="cfg-button cfg-primary"
                 disabled={blocked || !info.canDownload || (checking && info.versionsLoading)}
@@ -225,12 +236,12 @@ export default function Installation({ state, notify, refresh, Toggle }: Props) 
               : 'Your game data will stay as it is.'
             const pause = info.previousCode < current && info.autoUpdate ? ' Automatic Roblox updates will pause.' : ''
             return await confirmAction('Switch back to Roblox ' + info.previous + '?', message + pause, 'Roll back')
-              ? host('install-rollback', { code: info.previousCode }) : null
+              ? host('install-rollback', { code: info.previousCode, abi }) : null
           })}><ArrowCounterClockwise size={16} />Roll back</button>
         </Row>}
       </div>
     </section>
-    <Catalog title="Roblox versions" items={builds} loading={!!info.versionsLoading} locked={locked}
+    <Catalog key={abi} title="Roblox versions" items={builds} loading={!!info.versionsLoading} locked={locked}
       reload={() => send('versions')} note={info.versionsError || (info.pinned ? 'The live list is unavailable. Showing the bundled release.' : '')}>
       {build => <Row key={build.code} title={details(build.name, build.code === latest && !info.pinned && 'Latest')}
         hint={details('Build ' + build.code, date(build.date), build.bytes > 0 && (build.bytes / 1048576).toFixed(1) + ' MB')}>

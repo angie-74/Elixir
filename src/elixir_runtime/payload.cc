@@ -78,9 +78,10 @@ bool ValidateLibrary(PayloadLocation* location, std::string* error) {
     *error = Shown(location->roblox_library) + " is not a usable Android library: " + problem;
     return false;
   }
-  if (info.machine != kElfMachineX86_64) {
+  const bool arm = location->abi == "arm64-v8a";
+  if (info.machine != (arm ? 183 : kElfMachineX86_64)) {
     *error = Shown(location->roblox_library) + " is built for ELF machine " + std::to_string(info.machine) +
-             ", not x86-64 (62); Elixir runs only the x86_64 build of the app";
+             (arm ? ", not ARM64 (183)" : ", not x86-64 (62)") + ". Select the matching architecture in Installation.";
     return false;
   }
   location->build_id = info.build_id;
@@ -93,6 +94,17 @@ bool ValidateLibrary(PayloadLocation* location, std::string* error) {
 PayloadResolution ResolveInstalledPayload(const PayloadRequest& request) {
   PayloadResolution result;
   PayloadLocation& location = result.location;
+  location.abi = request.abi.empty() ? "x86_64" : request.abi;
+  if (location.abi != "x86_64" && location.abi != "arm64-v8a") {
+    result.error = "Unsupported Android architecture";
+    return result;
+  }
+#if !defined(ELIXIR_HAS_ARM64)
+  if (location.abi == "arm64-v8a") {
+    result.error = "This Elixir build does not include ARM64 translation.";
+    return result;
+  }
+#endif
   if (!CheckPackageName(request.expected_package, "the requested app (--package or config.json installed.package)",
                         &result.error)) {
     return result;
@@ -166,7 +178,7 @@ PayloadResolution ResolveInstalledPayload(const PayloadRequest& request) {
   }
 
   for (const std::filesystem::path& candidate :
-       {location.app_dir / L"lib" / L"x86_64", location.app_dir / L"lib"}) {
+       {location.app_dir / L"lib" / location.abi, location.app_dir / L"lib"}) {
     if (IsFile(candidate / kRobloxLibraryName)) {
       location.library_dir = candidate;
       location.roblox_library = candidate / kRobloxLibraryName;
@@ -175,7 +187,7 @@ PayloadResolution ResolveInstalledPayload(const PayloadRequest& request) {
   }
   if (location.roblox_library.empty()) {
     result.error = "no " + std::string(kRobloxLibraryName) + " in " + Shown(location.app_dir / L"lib") +
-                   ": the installed APK has no x86_64 Roblox library; install the x86_64 Roblox APK "
+                   ": the installed APK has no " + location.abi + " Roblox library. Install the matching APK "
                    "with Elixir.exe";
     return result;
   }

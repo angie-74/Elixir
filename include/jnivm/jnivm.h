@@ -68,6 +68,8 @@ struct PlatformIdentity {
 
 using MicrophoneAvailabilityQuery = bool (*)() noexcept;
 using EnsureDirectoryQuery = bool (*)(const std::string&);
+enum class FileOperation { kMkdir, kMkdirs, kExists, kIsDirectory, kIsFile };
+using FileQuery = bool (*)(const std::string&, FileOperation);
 using VideoCodecsQuery = jobjectArray (*)(JNIEnv*);
 
 struct RobloxCredentialView {
@@ -313,6 +315,19 @@ public:
   void SetPlatformIdentity(const PlatformIdentity &identity);
   PlatformIdentity GetPlatformIdentitySnapshot() const;
   void SetApplicationSplitSourceDirs(const std::vector<std::string>& paths);
+  void SetFileQuery(FileQuery query, std::string package = "com.roblox.client") {
+    std::lock_guard<std::mutex> lock(platform_identity_mutex_);
+    application_package_ = std::move(package);
+    file_query_.store(query);
+  }
+  std::string ApplicationPackage() const {
+    std::lock_guard<std::mutex> lock(platform_identity_mutex_);
+    return application_package_;
+  }
+  bool QueryFile(const std::string& path, FileOperation op) const {
+    const auto query = file_query_.load();
+    return query && query(path, op);
+  }
   void SetEnsureDirectoryQuery(EnsureDirectoryQuery query) { ensure_directory_.store(query); }
   bool EnsureAppDirectory(const std::string& path) const {
     const auto ensure = ensure_directory_.load();
@@ -487,6 +502,8 @@ private:
   PlatformIdentity platform_identity_;
   std::atomic<MicrophoneAvailabilityQuery> microphone_availability_query_{nullptr};
   std::atomic<EnsureDirectoryQuery> ensure_directory_{nullptr};
+  std::atomic<FileQuery> file_query_{nullptr};
+  std::string application_package_ = "com.roblox.client";
   std::atomic<VideoCodecsQuery> video_codecs_query_{nullptr};
 
   mutable std::mutex roblox_credential_provider_mutex_;

@@ -864,7 +864,7 @@ export default function Settings({ state, section, onSection, notify, refresh, l
             reload={() => void loadFlags()} notify={notify} />}
       </>
       case 'About': return <About />
-      case 'Installation': return <Installation state={state} notify={notify} refresh={refresh} Toggle={Toggle} />
+      case 'Installation': return <Installation state={state} notify={notify} refresh={refresh} Toggle={Toggle} Select={Select} />
     }
   }
 

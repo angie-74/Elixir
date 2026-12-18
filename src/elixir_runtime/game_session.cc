@@ -3,6 +3,7 @@
 //
 // The main loop is Mocktail's (src/legacy/legacy_runtime.cc, Apache-2.0).
 // Modified by Elixir.
+#include "elixir_runtime/guest_symbol.h"
 #include "elixir_runtime/game_session.h"
 
 #include <windows.h>
@@ -187,7 +188,7 @@ void PublishWindowSize(std::uint32_t width, std::uint32_t height) {
   _putenv_s(mocktail::runtime::kWindowSizeEnvironment, text.c_str());
 }
 
-void* ResolveRobloxSymbol(void* context, const char* name) { return linker::dlsym(context, name); }
+void* ResolveRobloxSymbol(void* context, const char* name) { return elixir::runtime::GuestSymbol(context, name); }
 
 void RestoreJniFunctions(void* context) { static_cast<jnivm::VM*>(context)->RestoreFunctions(); }
 

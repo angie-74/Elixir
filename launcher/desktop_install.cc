@@ -46,10 +46,13 @@ std::string App::DesktopInstall(const Json& request) {
   const auto& metadata = install_.validation.metadata;
   const auto validated = [&] {
     return install_.stage == Local::kValidated && install_.validation.ok && metadata.signature_verified &&
-           metadata.package == kRobloxPackage && metadata.has_x86_64_engine && metadata.version_code > 0;
+           metadata.package == kRobloxPackage && metadata.abi == config_.roblox.abi &&
+           metadata.HasSelectedEngine() && metadata.version_code > 0;
   };
   if (action != "install-read") {
     if (!hwnd_) return InstallError("The launcher is still starting.");
+    if (action != "install-abi" && request.GetString("abi", config_.roblox.abi) != config_.roblox.abi)
+      return InstallError("The architecture changed. Refresh Installation before continuing.");
     if (action == "install-versions") {
       roblox_list_.asked = true;
       LoadRobloxVersions();
@@ -61,6 +64,30 @@ std::string App::DesktopInstall(const Json& request) {
       cancel->store(true);
     } else if (active()) {
       return InstallError("Wait for the current installation to finish.");
+    } else if (action == "install-abi") {
+      if (staged_roblox_ || opening_window_ || runtime_.stopping || pending_join_ || play_after_roblox_install_ ||
+          launch_progress_.open() || !desktop_progress_.empty() || account_picker_.open() || AccountMenuOpen() ||
+          HasPlayWindows() || RuntimeRunningNow()) {
+        return InstallError("Close all Roblox windows before switching architectures.");
+      }
+      const auto desired = request.GetString("abi");
+      if (desired != config_.roblox.abi) {
+        LauncherConfig next = config_;
+        if (!SelectAndroidAbi(next, desired)) return InstallError("This architecture is unavailable in this build.");
+        std::wstring reason;
+        if (!store_.Save(next, &reason)) return InstallError(WideToUtf8(reason));
+        config_ = std::move(next);
+        save_error_.clear();
+        if (roblox_list_.cancel) roblox_list_.cancel->store(true);
+        if (roblox_version_.pending) roblox_version_.pending->store(true);
+        roblox_list_ = {};
+        roblox_version_ = {};
+        roblox_update_ = {};
+        install_ = {};
+        roblox_list_.asked = true;
+        LoadRobloxVersions();
+        Invalidate();
+      }
     } else if (action == "install-version" || action == "install-latest") {
       if (!can_download) return InstallError("Roblox downloads are unavailable. Choose a local APK.");
       const RobloxRelease* release = nullptr;
@@ -111,6 +138,8 @@ std::string App::DesktopInstall(const Json& request) {
   }
 
   Json result = Json::MakeObject();
+  result.Set("abi", config_.roblox.abi);
+  result.Set("armAvailable", Arm64Available());
   result.Set("installed", current.version_name);
   result.Set("code", current.version_code);
   result.Set("previous", previous.version_name);
@@ -118,7 +147,7 @@ std::string App::DesktopInstall(const Json& request) {
   result.Set("previousRestoresData", !config_.roblox.previous_snapshot.empty());
   result.Set("staged", staged_roblox_ ? staged_roblox_->version_name : "");
   result.Set("stagedCode", staged_roblox_ ? staged_roblox_->version_code : 0);
-  result.Set("running", runtime_.running || (hwnd_ && RuntimeRunning()));
+  result.Set("running", HasPlayWindows() || runtime_.running || (hwnd_ && RuntimeRunning()));
   result.Set("autoUpdate", config_.roblox.auto_update);
   result.Set("busy", active());
   const auto cancel = cancellation();
@@ -146,7 +175,8 @@ std::string App::DesktopInstall(const Json& request) {
   } else if (install_.stage == Local::kInstallFailed) {
     problem = WideToUtf8(install_.install.error);
   } else if (install_.stage == Local::kValidated && !validated()) {
-    problem = "Choose a Roblox package with the Android x86-64 engine.";
+    problem = config_.roblox.abi == "arm64-v8a" ? "Choose a Roblox package with the ARM64 engine."
+                                                : "Choose a Roblox package with the x86_64 engine.";
   }
   if (cancel && cancel->load()) status = "Cancelling…";
   result.Set("status", ShortText(status, 2048));

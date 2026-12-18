@@ -427,8 +427,8 @@ void App::LoadRobloxVersions() {
   roblox_list_.cancel = std::make_shared<std::atomic<bool>>(false);
   const auto cancel = roblox_list_.cancel;
   const std::wstring pinned = LocateDownloadSources(paths_.exe_dir);
-  RunInBackground([this, cancel, probe, pinned]() -> std::function<void()> {
-    RobloxReleaseList list = probe ? probe() : WithPinnedFallback(FetchAllRobloxReleases(cancel.get()), pinned);
+  RunInBackground([this, cancel, probe, pinned, abi = config_.roblox.abi]() -> std::function<void()> {
+    RobloxReleaseList list = probe ? probe() : WithPinnedFallback(FetchAllRobloxReleases(cancel.get(), abi), pinned, abi);
     return [this, list = std::move(list), cancel]() mutable {
       if (roblox_list_.cancel != cancel) return;
       roblox_list_.cancel.reset();
@@ -471,12 +471,12 @@ void App::CheckRobloxVersion(bool notify) {
   roblox_version_.error.clear();
   const auto probe = options_.roblox_version_probe;
   const bool offline = options_.test_mode;
-  RunInBackground([this, cancel, probe, offline, notify]() -> std::function<void()> {
+  RunInBackground([this, cancel, probe, offline, notify, abi = config_.roblox.abi]() -> std::function<void()> {
     RobloxReleaseList list;
     if (probe) {
       list = probe();
     } else if (!offline) {
-      list = FetchRobloxVersions(cancel.get());
+      list = FetchRobloxVersions(cancel.get(), abi);
     }
     return [this, list = std::move(list), notify, cancel] {
       if (roblox_version_.pending != cancel) return;
@@ -511,6 +511,10 @@ void App::CheckRobloxVersion(bool notify) {
 }
 
 void App::SwitchToInstalledVersion(const InstalledApp& next, SwitchDone done) {
+  if ((next.abi.empty() ? "x86_64" : next.abi) != config_.roblox.abi) {
+    done(SwitchOutcome::kFailed, T(L"Choose a version that matches the selected architecture."));
+    return;
+  }
   if (runtime_.running || RuntimeRunningNow()) {
     staged_roblox_ = next;
     done(SwitchOutcome::kStaged,
@@ -579,10 +583,10 @@ void App::SwitchToInstalledVersion(const InstalledApp& next, SwitchDone done) {
       const std::wstring package_dir = ParentDirectory(Utf8ToWide(next.install_dir));
       const std::vector<std::wstring> keep = {Utf8ToWide(next.install_dir), Utf8ToWide(current.install_dir)};
       const std::int64_t below = next.version_code;
-      const std::wstring protect = snapshot.path;
+      const std::vector<std::wstring> protect = {snapshot.path, Utf8ToWide(config_.roblox.alternate.previous_snapshot)};
       RunInBackground([package_dir, keep, below, backups, protect]() -> std::function<void()> {
         PruneVersions(package_dir, keep, below);
-        PruneSnapshots(backups, 2, {protect});
+        PruneSnapshots(backups, 2, protect);
         return [] {};
       });
       done(SwitchOutcome::kSwitched, switched);

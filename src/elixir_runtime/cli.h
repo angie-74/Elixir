@@ -57,6 +57,7 @@ struct LaunchOptions {
   std::optional<bool> discord_rpc;
   std::filesystem::path guest_runtime_dir;
   std::filesystem::path roblox_library;
+  std::string abi;
   std::string renderer;
   std::string gpu;
   int frame_rate_cap = 0;

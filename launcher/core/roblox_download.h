@@ -33,15 +33,16 @@ struct RobloxRelease {
   std::string published_at;
   bool pinned = false;
   std::vector<RobloxPackageFile> files;
+  std::string abi = "x86_64";
   std::uint64_t TotalSize() const;
 };
 
 std::string ParseGitHubAssetDigest(std::string_view digest);
 
 bool ParseGitHubReleases(std::string_view json, std::vector<RobloxRelease>* releases, std::size_t* skipped,
-                         std::string* error);
+                         std::string* error, std::string_view abi = "x86_64");
 
-bool ParsePinnedRobloxReleases(std::string_view json, std::vector<RobloxRelease>* releases, std::string* error);
+bool ParsePinnedRobloxReleases(std::string_view json, std::vector<RobloxRelease>* releases, std::string* error, std::string_view abi = "x86_64");
 
 std::wstring LocateDownloadSources(const std::wstring& exe_dir);
 
@@ -76,16 +77,16 @@ struct RobloxReleaseList {
   std::int64_t retry_at = 0;
 };
 
-RobloxReleaseList LatestRobloxVersionFromGitHubResponse(const GitHubApiResponse& response, std::int64_t received_at);
-RobloxReleaseList FetchRobloxVersions(const std::atomic<bool>* cancel);
+RobloxReleaseList LatestRobloxVersionFromGitHubResponse(const GitHubApiResponse& response, std::int64_t received_at, std::string_view abi = "x86_64");
+RobloxReleaseList FetchRobloxVersions(const std::atomic<bool>* cancel, std::string_view abi = "x86_64");
 
-RobloxReleaseList ReleaseListFromGitHubResponse(const GitHubApiResponse& response, std::int64_t received_at);
+RobloxReleaseList ReleaseListFromGitHubResponse(const GitHubApiResponse& response, std::int64_t received_at, std::string_view abi = "x86_64");
 
-RobloxReleaseList FetchRobloxReleases(const std::atomic<bool>* cancel);
+RobloxReleaseList FetchRobloxReleases(const std::atomic<bool>* cancel, std::string_view abi = "x86_64");
 
-RobloxReleaseList FetchAllRobloxReleases(const std::atomic<bool>* cancel);
+RobloxReleaseList FetchAllRobloxReleases(const std::atomic<bool>* cancel, std::string_view abi = "x86_64");
 
-RobloxReleaseList WithPinnedFallback(RobloxReleaseList list, const std::wstring& pinned_sources);
+RobloxReleaseList WithPinnedFallback(RobloxReleaseList list, const std::wstring& pinned_sources, std::string_view abi = "x86_64");
 
 std::int64_t UnixNow();
 std::wstring FormatLocalClockTime(std::int64_t unix_time, std::int64_t now);
@@ -136,7 +137,7 @@ RobloxDownloadResult DownloadRobloxRelease(const RobloxRelease& release, const s
 
 ApkResult VerifyRobloxPackage(const ApkComponent& component, const std::vector<std::wstring>& files,
                               const SigningPins& pins, const std::wstring& work_dir,
-                              const ApkProgressCallback& progress, const std::atomic<bool>* cancel);
+                              const ApkProgressCallback& progress, const std::atomic<bool>* cancel, std::string_view abi = "x86_64");
 
 void DeleteRobloxDownload(const std::wstring& directory, const std::wstring& downloads_dir);
 

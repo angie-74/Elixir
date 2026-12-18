@@ -24,7 +24,7 @@
 #include <thread>
 #include <vector>
 
-#include "compat/guest_abi.h"
+#include "update/apk_abi.h"
 
 namespace mocktail::update {
 namespace {
@@ -412,20 +412,17 @@ PayloadIntegrityResult InspectPreparedPayload(
     result.error = "payload root is not a real directory";
     return result;
   }
-  for (const std::filesystem::path& relative : {
-           std::filesystem::path("libroblox.so"),
-           std::filesystem::path("sober_apk/base.apk"),
-           std::filesystem::path("sober_apk") / compat::kGuestSplitApkFile,
-           std::filesystem::path("roblox_payload.json"),
-       }) {
+  const auto regular = [&](const std::filesystem::path& relative) {
     const auto status =
         std::filesystem::symlink_status(directory / relative, filesystem_error);
     if (filesystem_error || !std::filesystem::is_regular_file(status) ||
         std::filesystem::is_symlink(status)) {
       result.error = "payload is missing regular file: " + relative.string();
-      return result;
+      return false;
     }
-  }
+    return true;
+  };
+  if (!regular("libroblox.so") || !regular("sober_apk/base.apk") || !regular("roblox_payload.json")) return result;
   for (const std::filesystem::path& relative : {
            std::filesystem::path("assets"),
            std::filesystem::path("assets/content"),
@@ -444,7 +441,8 @@ PayloadIntegrityResult InspectPreparedPayload(
   const nlohmann::json document =
       nlohmann::json::parse(contents, nullptr, false, true);
   if (document.is_discarded() || !document.is_object() ||
-      document.value("schema_version", 0) != 1 ||
+      !document.contains("schema_version") || document["schema_version"] != 1 ||
+      !document.contains("abi") || !document["abi"].is_string() ||
       !document.contains("version_code") ||
       !document["version_code"].is_number_unsigned() ||
       !document.contains("sha256") || !document["sha256"].is_object() ||
@@ -452,6 +450,13 @@ PayloadIntegrityResult InspectPreparedPayload(
     result.error = "payload metadata schema is invalid";
     return result;
   }
+  result.metadata.abi = document["abi"].get<std::string>();
+  const ApkAbi* target = FindApkAbi(result.metadata.abi);
+  if (!target) {
+    result.error = "unsupported APK ABI";
+    return result;
+  }
+  if (!regular(std::filesystem::path("sober_apk") / target->split_file)) return result;
   result.metadata.package_name = document.value("package", "");
   result.metadata.version_name = document.value("version_name", "");
   result.metadata.version_code = document["version_code"].get<std::uint64_t>();
@@ -459,7 +464,7 @@ PayloadIntegrityResult InspectPreparedPayload(
   result.metadata.library_sha256 = document["sha256"].value("libroblox", "");
   result.metadata.base_apk_sha256 = document["sha256"].value("base_apk", "");
   result.metadata.split_apk_sha256 =
-      document["sha256"].value(std::string(compat::kGuestSplitApkHashKey), "");
+      document["sha256"].value(std::string(target->split_hash_key), "");
   if (!document["assets"].contains("file_count") ||
       !document["assets"]["file_count"].is_number_unsigned()) {
     result.error = "payload metadata asset count is invalid";
@@ -492,7 +497,7 @@ PayloadIntegrityResult VerifyPreparedPayload(
   const std::array<std::pair<std::filesystem::path, std::string>, 3> files = {{
       {"libroblox.so", result.metadata.library_sha256},
       {"sober_apk/base.apk", result.metadata.base_apk_sha256},
-      {std::filesystem::path("sober_apk") / compat::kGuestSplitApkFile,
+      {std::filesystem::path("sober_apk") / FindApkAbi(result.metadata.abi)->split_file,
        result.metadata.split_apk_sha256},
   }};
   for (const auto& [relative, expected] : files) {

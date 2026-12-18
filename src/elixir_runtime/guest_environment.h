@@ -13,6 +13,8 @@
 
 #include "bionic/runtime.h"
 
+namespace jnivm { enum class FileOperation; }
+
 namespace elixir::runtime {
 
 struct GuestEnvironmentOptions {
@@ -25,6 +27,7 @@ struct GuestEnvironmentOptions {
 };
 
 bool EnsureAndroidDirectory(const std::string& guest_path);
+bool QueryAndroidFile(const std::string& guest_path, jnivm::FileOperation op);
 
 struct GuestEnvironmentStatus {
   bool ok = false;

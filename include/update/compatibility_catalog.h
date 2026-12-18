@@ -9,12 +9,15 @@
 #include <string_view>
 #include <vector>
 
+#include "compat/guest_abi.h"
+
 namespace mocktail::update {
 
 struct SupportedPayloadProfile {
   std::string version_name;
   std::uint64_t version_code = 0;
   std::string elf_build_id;
+  std::string abi{compat::kGuestAbi};
 };
 
 struct CompatibilityCatalogResult {
@@ -25,7 +28,7 @@ struct CompatibilityCatalogResult {
 };
 
 CompatibilityCatalogResult LoadCompatibilityCatalog(
-    const std::filesystem::path& path);
+    const std::filesystem::path& path, std::string_view abi = compat::kGuestAbi);
 
 std::optional<SupportedPayloadProfile> PreferredSupportedProfile(
     const std::vector<SupportedPayloadProfile>& profiles);

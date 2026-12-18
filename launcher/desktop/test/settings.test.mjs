@@ -315,3 +315,56 @@ test('installation shows version pages and release notes, validates an APK and c
   assert.equal((await calls(page, 'install-validate'))[0].path, 'C:\\fixtures\\sample.apk')
   assert.equal((await calls(page, 'install-local'))[0].code, 7)
 })
+
+test('Installation switches architectures, clears stale versions and targets the selected APK', async t => {
+  const page = await settings(t, {
+    'install-read': (_, state) => state.info,
+    'install-abi': (req, state) => {
+      state.info = req.abi === 'arm64-v8a'
+        ? { ...state.info, abi: req.abi, code: 0, installed: '', previousCode: 0, previous: '',
+          versions: [{ code: 21, name: '2.21' }] }
+        : { ...state.info, abi: req.abi, code: 20, installed: '2.20', previousCode: 19, previous: '2.19',
+          versions: [{ code: 20, name: '2.20' }] }
+      return state.info
+    },
+    'install-latest': (_, state) => state.info,
+    'install-validate': (req, state) => ({ ...state.info, validated: '2.21', validatedCode: 21, file: 'arm.apk' }),
+    'install-local': (_, state) => state.info,
+  }, { info: { abi: 'x86_64', armAvailable: true, code: 20, installed: '2.20', previous: '2.19', previousCode: 19,
+    launcherStage: 'current', canValidate: true, canDownload: true, versions: [{ code: 20, name: '2.20' }] } })
+  await section(page, 'Installation')
+  const selector = combo(page, 'Architecture')
+  await selector.click()
+  assert.deepEqual(await page.getByRole('option').allTextContents(), ['x86_64', 'ARM'])
+  await option(page, 'ARM').click()
+  await page.getByText(/translates the ARM64 Android client/).waitFor()
+  await button(page, 'Install Roblox 2.21').waitFor()
+  assert.equal(await button(page, 'Install Roblox 2.20').count(), 0)
+  assert.equal(await button(page, 'Roll back').count(), 0)
+  await button(page, 'Install Roblox').click()
+  await sent(page, 'install-latest')
+  await page.evaluate(() => { window.apkPath = 'C:\\fixtures\\arm.apk' })
+  await button(page, 'Choose APK').click()
+  await button(page, 'Install file').click()
+  await sent(page, 'install-local')
+  for (const action of ['install-abi', 'install-latest', 'install-validate', 'install-local'])
+    assert.equal((await calls(page, action))[0].abi, 'arm64-v8a')
+  await selector.click()
+  await option(page, 'x86_64').click()
+  await button(page, 'Roll back').waitFor()
+  assert.ok(await button(page, 'Install Roblox 2.20').isDisabled())
+})
+
+test('Architecture is locked while a game is open and hidden on builds without translation', async t => {
+  const page = await settings(t, {
+    'install-read': { abi: 'x86_64', armAvailable: true, running: true, versions: [{ code: 21, name: '2.21' }] },
+  })
+  await section(page, 'Installation')
+  await combo(page, 'Architecture').waitFor()
+  assert.ok(await combo(page, 'Architecture').isDisabled())
+  await page.evaluate(() => { window.replies['install-read'].armAvailable = false })
+  await section(page, 'Display')
+  await section(page, 'Installation')
+  await button(page, 'Install Roblox 2.21').waitFor()
+  assert.equal(await combo(page, 'Architecture').count(), 0)
+})

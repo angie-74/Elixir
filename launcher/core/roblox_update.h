@@ -35,6 +35,7 @@ struct RobloxUpdateRequest {
   std::wstring work_dir;
   std::int64_t installed_code = 0;
   std::optional<RobloxRelease> target;
+  std::string abi = "x86_64";
 };
 
 struct RobloxUpdateSteps {

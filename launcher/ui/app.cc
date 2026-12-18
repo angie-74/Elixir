@@ -1777,7 +1777,7 @@ void App::ValidatePackage(const std::wstring& path) {
   }
   install_.file = path;
   install_.size = 0;
-  for (const std::wstring& file : CompanionApkFiles(install_.file)) {
+  for (const std::wstring& file : CompanionApkFiles(install_.file, config_.roblox.abi)) {
     WIN32_FILE_ATTRIBUTE_DATA data{};
     if (GetFileAttributesExW(file.c_str(), GetFileExInfoStandard, &data)) {
       install_.size += (static_cast<std::uint64_t>(data.nFileSizeHigh) << 32) | data.nFileSizeLow;
@@ -1799,16 +1799,16 @@ void App::StartValidation() {
   const std::wstring work = JoinPath(paths_.data_root, L"tmp");
   const auto cancel = install_.cancel;
   HWND hwnd = hwnd_;
-  RunInBackground([this, component, file, work, cancel, hwnd]() -> std::function<void()> {
+  RunInBackground([this, component, file, work, cancel, hwnd, abi = config_.roblox.abi]() -> std::function<void()> {
     const ApkProgressCallback progress = [this, hwnd](const ApkProgress& progress) {
       PostTask(hwnd, this, [this, percent = progress.percent] {
         install_.progress.percent = percent;
         Invalidate();
       });
     };
-    const std::vector<std::wstring> files = CompanionApkFiles(file);
-    ApkResult result = files.size() > 1 ? ValidateApkFiles(component, files, progress, cancel.get())
-                                        : ValidateApk(component, file, work, progress, cancel.get());
+    const std::vector<std::wstring> files = CompanionApkFiles(file, abi);
+    ApkResult result = files.size() > 1 ? ValidateApkFiles(component, files, progress, cancel.get(), abi)
+                                        : ValidateApk(component, file, work, progress, cancel.get(), abi);
     return [this, result = std::move(result), cancel] {
       if (install_.cancel != cancel || install_.stage != InstallFlow::Stage::kValidating) return;
       install_.validation = result;
@@ -1820,7 +1820,8 @@ void App::StartValidation() {
 }
 
 void App::StartInstall() {
-  if (install_.stage != InstallFlow::Stage::kValidated || PackageWorkRunning() || cache_.clearing ||
+  if (install_.stage != InstallFlow::Stage::kValidated || install_.validation.metadata.abi != config_.roblox.abi ||
+      PackageWorkRunning() || cache_.clearing ||
       RobloxUpdateRunning()) {
     return;
   }
@@ -1853,7 +1854,7 @@ void App::StartInstall() {
         app.version_name = m.version_name;
         app.signer_sha256 = m.signer_sha256;
         app.signer_status = m.signer_status;
-        app.abi = PrimaryAbi(m.abis);
+        app.abi = m.abi;
         app.install_dir = m.install_dir;
         app.installed_at = UtcIsoTimestamp();
         app.source_file = WideToUtf8(install_.file);
@@ -1884,6 +1885,7 @@ void App::StartRobloxUpdate(bool announce, const RobloxRelease* target) {
   if (target != nullptr) roblox_update_.version_name = target->version_name;
   roblox_update_.cancel = std::make_shared<std::atomic<bool>>(false);
   RobloxUpdateRequest request;
+  request.abi = config_.roblox.abi;
   request.component = apk_;
   request.exe_dir = paths_.exe_dir;
   request.downloads_dir = paths_.downloads_dir;
@@ -1949,7 +1951,7 @@ void App::FinishRobloxUpdate(const RobloxUpdateOutcome& outcome) {
       app.version_name = m.version_name;
       app.signer_sha256 = m.signer_sha256;
       app.signer_status = m.signer_status;
-      app.abi = PrimaryAbi(m.abis);
+      app.abi = m.abi;
       app.install_dir = m.install_dir;
       app.installed_at = UtcIsoTimestamp();
       app.source_file = "github.com/Roblox-DeployHistory-Updates/android-runner release " + std::to_string(m.version_code);

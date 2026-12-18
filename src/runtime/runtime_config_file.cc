@@ -866,6 +866,7 @@ bool LoadLauncherJson(const std::filesystem::path& path, LauncherConfigValues* v
     }
   }
   reader.String("advanced", "fflags_path", &values->fflags_path);
+  reader.String("installed", "abi", &values->installed_abi);
   reader.String("installed", "package", &values->installed_package);
   reader.Integer("installed", "version_code", 0, INT64_MAX, &values->installed_version_code);
   reader.String("installed", "install_dir", &values->installed_install_dir);

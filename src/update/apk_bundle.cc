@@ -34,7 +34,7 @@
 #include <vector>
 
 #include "compat/elf_build_id.h"
-#include "compat/guest_abi.h"
+#include "update/apk_abi.h"
 #include "update/android_manifest.h"
 #include "update/apk_signature.h"
 #include "update/payload_integrity.h"
@@ -228,11 +228,6 @@ struct ApkCandidate {
   bool has_assets = false;
 };
 
-std::string GuestLibEntryName() {
-  return std::string(compat::kGuestLibApkEntryPrefix) +
-         std::string(compat::kGuestAbi) + "/libroblox.so";
-}
-
 bool CollectCandidates(const std::vector<std::filesystem::path>& archives,
                        const std::filesystem::path& directory,
                        std::vector<std::filesystem::path>* candidates,
@@ -287,7 +282,7 @@ bool CollectCandidates(const std::vector<std::filesystem::path>& archives,
 }
 
 bool InspectCandidates(const std::vector<std::filesystem::path>& paths,
-                       const ExpectedPayloadIdentity& expected,
+                       const ExpectedPayloadIdentity& expected, const ApkAbi& abi,
                        std::vector<ApkCandidate>* candidates,
                        std::string* error) {
   for (const std::filesystem::path& path : paths) {
@@ -306,7 +301,7 @@ bool InspectCandidates(const std::vector<std::filesystem::path>& paths,
     ApkCandidate candidate;
     candidate.path = path;
     candidate.identity = std::move(identity);
-    candidate.has_guest_library = HasEntry(list, GuestLibEntryName());
+    candidate.has_guest_library = HasEntry(list, abi.engine);
     candidate.has_assets = std::any_of(
         list.entries.begin(), list.entries.end(), [](const ZipEntry& entry) {
           return entry.name.size() > 7 && entry.name.substr(0, 7) == "assets/";
@@ -370,8 +365,7 @@ std::vector<std::string> CommonTrustedCertificates(
   const ApkSignatureResult split_signature =
       base == split ? base_signature : VerifyApkSignature(split);
   if (!split_signature) {
-    *error = std::string(compat::kGuestAbi) +
-             " APK signature: " + split_signature.error;
+    *error = "engine APK signature: " + split_signature.error;
     return {};
   }
   std::vector<std::string> accepted;
@@ -390,7 +384,7 @@ std::vector<std::string> CommonTrustedCertificates(
 }
 
 #if defined(_WIN32)
-bool ValidateElf(const std::filesystem::path& path, std::string* build_id,
+bool ValidateElf(const std::filesystem::path& path, const ApkAbi& abi, std::string* build_id,
                  std::string* error) {
   bool android_note = false;
   std::set<std::string> exports;
@@ -412,8 +406,8 @@ bool ValidateElf(const std::filesystem::path& path, std::string* build_id,
                                  static_cast<unsigned char>(bytes[19]))
                                  << 8U;
     if (bytes[4] != 2 || bytes[5] != 1 ||
-        machine != static_cast<unsigned>(compat::kGuestElfMachine)) {
-      *error = "libroblox.so is not a " + std::string(compat::kGuestAbi) +
+        machine != abi.machine) {
+      *error = "libroblox.so is not a " + std::string(abi.name) +
                " ELF";
       return false;
     }
@@ -474,7 +468,7 @@ bool ValidateElf(const std::filesystem::path& path, std::string* build_id,
   return true;
 }
 #else
-bool ValidateElf(const std::filesystem::path& path, std::string* build_id,
+bool ValidateElf(const std::filesystem::path& path, const ApkAbi& abi, std::string* build_id,
                  std::string* error) {
   if (elf_version(EV_CURRENT) == EV_NONE) {
     *error = "libelf cannot initialise";
@@ -498,10 +492,10 @@ bool ValidateElf(const std::filesystem::path& path, std::string* build_id,
   }
   GElf_Ehdr header{};
   if (gelf_getehdr(elf.get(), &header) == nullptr ||
-      header.e_machine != compat::kGuestElfMachine ||
+      header.e_machine != abi.machine ||
       gelf_getclass(elf.get()) != ELFCLASS64) {
     close_elf();
-    *error = "libroblox.so is not a " + std::string(compat::kGuestAbi) +
+    *error = "libroblox.so is not a " + std::string(abi.name) +
              " ELF";
     return false;
   }
@@ -580,6 +574,11 @@ PreparedPayload PreparePayloadFromArchives(
     const std::filesystem::path& signing_trust_manifest,
     const std::filesystem::path& workspace, std::string_view source) {
   PreparedPayload result;
+  const ApkAbi* target = FindApkAbi(expected.abi);
+  if (!target) {
+    result.error = "unsupported APK ABI";
+    return result;
+  }
   if (archives.empty()) {
     result.error = "provider returned no archives";
     return result;
@@ -609,7 +608,7 @@ PreparedPayload PreparePayloadFromArchives(
   }
 #endif
   std::vector<ApkCandidate> candidates;
-  if (!InspectCandidates(candidate_paths, expected, &candidates,
+  if (!InspectCandidates(candidate_paths, expected, *target, &candidates,
                          &result.error)) {
     return result;
   }
@@ -621,10 +620,9 @@ PreparedPayload PreparePayloadFromArchives(
       base = &candidate;
     }
   }
-  const std::string guest_split_name(compat::kGuestApkSplitName);
   for (const ApkCandidate& candidate : candidates) {
     if (candidate.has_guest_library &&
-        (candidate.identity.split_name == guest_split_name ||
+        (candidate.identity.split_name == target->split ||
          candidate.identity.split_name.empty()) &&
         split == nullptr) {
       split = &candidate;
@@ -632,7 +630,7 @@ PreparedPayload PreparePayloadFromArchives(
   }
   if (base == nullptr || split == nullptr) {
     result.error = "no matching Roblox base and " +
-                   std::string(compat::kGuestAbi) + " APK pair was found";
+                   expected.abi + " APK pair was found";
     return result;
   }
   const std::set<std::string> trusted =
@@ -648,12 +646,12 @@ PreparedPayload PreparePayloadFromArchives(
       !CopyRegular(base->path, prepared / "sober_apk/base.apk",
                    &result.error) ||
       !CopyRegular(split->path,
-                   prepared / "sober_apk" / compat::kGuestSplitApkFile,
+                   prepared / "sober_apk" / target->split_file,
                    &result.error)) {
     if (result.error.empty()) result.error = "cannot create prepared payload";
     return result;
   }
-  if (!ExtractZipEntry(split->path, GuestLibEntryName(),
+  if (!ExtractZipEntry(split->path, target->engine,
                        prepared / "libroblox.so", kMaximumApkBytes,
                        &result.error)) {
     return result;
@@ -666,7 +664,7 @@ PreparedPayload PreparePayloadFromArchives(
     return result;
   }
   std::string build_id;
-  if (!ValidateElf(prepared / "libroblox.so", &build_id, &result.error)) {
+  if (!ValidateElf(prepared / "libroblox.so", *target, &build_id, &result.error)) {
     return result;
   }
   if (expected.exact_build_id.has_value() &&
@@ -687,7 +685,7 @@ PreparedPayload PreparePayloadFromArchives(
   const std::string base_hash =
       HashRegularFile(prepared / "sober_apk/base.apk", &hash_error);
   const std::string split_hash = HashRegularFile(
-      prepared / "sober_apk" / compat::kGuestSplitApkFile, &hash_error);
+      prepared / "sober_apk" / target->split_file, &hash_error);
   if (!hash_error.empty()) {
     result.error = hash_error;
     return result;
@@ -697,12 +695,12 @@ PreparedPayload PreparePayloadFromArchives(
       {"package", "com.roblox.client"},
       {"version_name", expected.version_name},
       {"version_code", expected.version_code},
-      {"abi", std::string(compat::kGuestAbi)},
+      {"abi", expected.abi},
       {"elf_build_id", build_id},
       {"sha256",
        {{"libroblox", library_hash},
         {"base_apk", base_hash},
-        {std::string(compat::kGuestSplitApkHashKey), split_hash}}},
+        {std::string(target->split_hash_key), split_hash}}},
       {"signing_certificates_sha256", accepted},
       {"assets",
        {{"file_count", asset_count_verified},
@@ -735,7 +733,7 @@ PreparedPayload PreparePayloadFromArchives(
 
 ExpectedPayloadIdentity ExactPayloadIdentity(
     const SupportedPayloadProfile& profile) {
-  return {profile.version_name, profile.version_code, profile.elf_build_id};
+  return {profile.version_name, profile.version_code, profile.elf_build_id, profile.abi};
 }
 
 std::vector<std::string> LoadTrustedSigningCertificates(

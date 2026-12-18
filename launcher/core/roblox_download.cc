@@ -15,6 +15,7 @@
 #include "core/sha256.h"
 #include "core/util.h"
 #include "core/i18n.h"
+#include "update/apk_abi.h"
 
 #if defined(ELIXIR_WITH_ROBLOX_DOWNLOAD)
 #include "update/http_download.h"
@@ -131,7 +132,12 @@ std::string ParseGitHubAssetDigest(std::string_view digest) {
 }
 
 bool ParseGitHubReleases(std::string_view text, std::vector<RobloxRelease>* releases, std::size_t* skipped,
-                         std::string* error) {
+                         std::string* error, std::string_view abi) {
+  const auto* target = mocktail::update::FindApkAbi(abi);
+  if (!target) {
+    if (error) *error = "unsupported APK ABI";
+    return false;
+  }
   std::string parse_error;
   const auto json = Json::Parse(text, &parse_error);
   if (!json) {
@@ -158,12 +164,13 @@ bool ParseGitHubReleases(std::string_view text, std::vector<RobloxRelease>* rele
       continue;
     }
     RobloxRelease release;
+    release.abi = abi;
     release.version_code = std::stoll(tag);
     release.version_name = VersionNameOf(item.GetString("name"), release.version_code);
     if (release.version_name.empty()) release.version_name = tag;
     release.published_at = item.GetString("published_at");
     const std::string base_name = "com.roblox.client-" + tag + ".apk";
-    const std::string split_name = "com.roblox.client-config.x86_64-" + tag + ".apk";
+    const std::string split_name = "com.roblox.client-" + std::string(target->split) + "-" + tag + ".apk";
     RobloxPackageFile base;
     RobloxPackageFile split;
     if (const Json* assets = item.Find("assets"); assets != nullptr && assets->is_array()) {
@@ -199,11 +206,16 @@ bool ParseGitHubReleases(std::string_view text, std::vector<RobloxRelease>* rele
   return true;
 }
 
-bool ParsePinnedRobloxReleases(std::string_view text, std::vector<RobloxRelease>* releases, std::string* error) {
+bool ParsePinnedRobloxReleases(std::string_view text, std::vector<RobloxRelease>* releases, std::string* error, std::string_view abi) {
   const auto fail = [&](std::string message) {
     if (error != nullptr) *error = std::move(message);
     return false;
   };
+  const auto* target = mocktail::update::FindApkAbi(abi);
+  if (!target) {
+    if (error) *error = "unsupported APK ABI";
+    return false;
+  }
   std::string parse_error;
   const auto json = Json::Parse(text, &parse_error);
   if (!json) return fail("it is not JSON: " + parse_error);
@@ -217,22 +229,23 @@ bool ParsePinnedRobloxReleases(std::string_view text, std::vector<RobloxRelease>
   std::vector<RobloxRelease> out;
   for (const Json& source : sources->items()) {
     if (!source.is_object() || source.GetString("package") != "com.roblox.client" ||
-        source.GetString("abi") != "x86_64") {
+        source.GetString("abi") != abi) {
       continue;
     }
     const std::int64_t code = source.GetInt("version_code", 0);
-    if (code <= 0) return fail("an x86_64 entry has no version_code");
+    if (code <= 0) return fail("an entry has no version_code");
     const std::string tag = std::to_string(code);
     for (const RobloxRelease& earlier : out) {
       if (earlier.version_code == code) return fail("versionCode " + tag + " is pinned twice");
     }
     RobloxRelease release;
+    release.abi = abi;
     release.pinned = true;
     release.version_code = code;
     release.version_name = TrimAscii(source.GetString("version_name"));
     if (release.version_name.empty()) release.version_name = tag;
     const std::string base_name = "com.roblox.client-" + tag + ".apk";
-    const std::string split_name = "com.roblox.client-config.x86_64-" + tag + ".apk";
+    const std::string split_name = "com.roblox.client-" + std::string(target->split) + "-" + tag + ".apk";
     const std::string base_url = kGitHubAssetPrefix + tag + "/" + base_name;
     const std::string split_url = kGitHubAssetPrefix + tag + "/" + split_name;
     const Json* archives = source.Find("archives");
@@ -267,7 +280,7 @@ bool ParsePinnedRobloxReleases(std::string_view text, std::vector<RobloxRelease>
     release.files = {base, split};
     out.push_back(std::move(release));
   }
-  if (out.empty()) return fail("it pins no com.roblox.client x86_64 release");
+  if (out.empty()) return fail("it pins no com.roblox.client " + std::string(abi) + " release");
   std::stable_sort(out.begin(), out.end(),
                    [](const RobloxRelease& a, const RobloxRelease& b) { return a.version_code > b.version_code; });
   *releases = std::move(out);
@@ -323,11 +336,11 @@ GitHubApiFailure DescribeGitHubApiFailure(const GitHubApiResponse& response, std
   return failure;
 }
 
-RobloxReleaseList ReleaseListFromGitHubResponse(const GitHubApiResponse& response, std::int64_t received_at) {
+RobloxReleaseList ReleaseListFromGitHubResponse(const GitHubApiResponse& response, std::int64_t received_at, std::string_view abi) {
   RobloxReleaseList list;
   if (response.error.empty() && response.status >= 200 && response.status < 300) {
     std::string parse_error;
-    if (!ParseGitHubReleases(response.body, &list.releases, &list.skipped, &parse_error)) {
+    if (!ParseGitHubReleases(response.body, &list.releases, &list.skipped, &parse_error, abi)) {
       list.error = T(L"The version list couldn’t be read. Try again later.");
     } else if (list.releases.empty()) {
       list.error = T(L"No Roblox versions are available right now. Try again later.");
@@ -490,7 +503,7 @@ GitHubApiResponse FetchGitHubApi(const std::wstring& path, const std::atomic<boo
   return GetGitHubReleases(path.c_str(), cancel);
 }
 
-RobloxReleaseList LatestRobloxVersionFromGitHubResponse(const GitHubApiResponse& response, std::int64_t received_at) {
+RobloxReleaseList LatestRobloxVersionFromGitHubResponse(const GitHubApiResponse& response, std::int64_t received_at, std::string_view abi) {
   RobloxReleaseList list;
   if (!response.error.empty() || response.status != 200) {
     const GitHubApiFailure failure = DescribeGitHubApiFailure(response, received_at);
@@ -505,7 +518,12 @@ RobloxReleaseList LatestRobloxVersionFromGitHubResponse(const GitHubApiResponse&
     list.error = T(L"The Android release tracker didn’t return a stable version. Try again later.");
     return list;
   }
+  if (!mocktail::update::FindApkAbi(abi)) {
+    list.error = T(L"Choose a supported Roblox architecture.");
+    return list;
+  }
   RobloxRelease release;
+  release.abi = abi;
   if (!ParseCount(json->GetString("tag_name"), &release.version_code) || release.version_code <= 0 ||
       release.version_code > INT32_MAX) {
     list.error = T(L"The Android release tracker returned an invalid version code. Try again later.");
@@ -522,17 +540,17 @@ RobloxReleaseList LatestRobloxVersionFromGitHubResponse(const GitHubApiResponse&
   return list;
 }
 
-RobloxReleaseList FetchRobloxVersions(const std::atomic<bool>* cancel) {
+RobloxReleaseList FetchRobloxVersions(const std::atomic<bool>* cancel, std::string_view abi) {
   const GitHubApiResponse response = GetGitHubReleases(kLatestAndroidVersionPath, cancel);
   if (Cancelled(cancel)) {
     RobloxReleaseList list;
     list.error = L"Cancelled.";
     return list;
   }
-  return LatestRobloxVersionFromGitHubResponse(response, UnixNow());
+  return LatestRobloxVersionFromGitHubResponse(response, UnixNow(), abi);
 }
 
-RobloxReleaseList FetchRobloxReleases(const std::atomic<bool>* cancel) {
+RobloxReleaseList FetchRobloxReleases(const std::atomic<bool>* cancel, std::string_view abi) {
 #if defined(ELIXIR_WITH_ROBLOX_DOWNLOAD)
   const GitHubApiResponse response = GetGitHubReleases(kGitHubReleasesPath, cancel);
   if (Cancelled(cancel)) {
@@ -540,7 +558,7 @@ RobloxReleaseList FetchRobloxReleases(const std::atomic<bool>* cancel) {
     list.error = L"Cancelled.";
     return list;
   }
-  return ReleaseListFromGitHubResponse(response, UnixNow());
+  return ReleaseListFromGitHubResponse(response, UnixNow(), abi);
 #else
   (void)cancel;
   RobloxReleaseList list;
@@ -549,7 +567,7 @@ RobloxReleaseList FetchRobloxReleases(const std::atomic<bool>* cancel) {
 #endif
 }
 
-RobloxReleaseList FetchAllRobloxReleases(const std::atomic<bool>* cancel) {
+RobloxReleaseList FetchAllRobloxReleases(const std::atomic<bool>* cancel, std::string_view abi) {
 #if defined(ELIXIR_WITH_ROBLOX_DOWNLOAD)
   constexpr std::size_t kPageSize = 100;
   constexpr int kMaximumPages = 5;
@@ -563,7 +581,7 @@ RobloxReleaseList FetchAllRobloxReleases(const std::atomic<bool>* cancel) {
       list.error = L"Cancelled.";
       return list;
     }
-    RobloxReleaseList list = ReleaseListFromGitHubResponse(response, UnixNow());
+    RobloxReleaseList list = ReleaseListFromGitHubResponse(response, UnixNow(), abi);
     if (!list.ok) {
       if (page == 1) return list;
       break;
@@ -582,17 +600,17 @@ RobloxReleaseList FetchAllRobloxReleases(const std::atomic<bool>* cancel) {
                    [](const RobloxRelease& a, const RobloxRelease& b) { return a.version_code > b.version_code; });
   return all;
 #else
-  return FetchRobloxReleases(cancel);
+  return FetchRobloxReleases(cancel, abi);
 #endif
 }
 
-RobloxReleaseList WithPinnedFallback(RobloxReleaseList list, const std::wstring& pinned_sources) {
+RobloxReleaseList WithPinnedFallback(RobloxReleaseList list, const std::wstring& pinned_sources, std::string_view abi) {
   if (list.ok) return list;
   if (pinned_sources.empty()) return list;
   std::string bytes;
   if (!ReadFileBytes(pinned_sources, &bytes, nullptr, 1u << 20)) return list;
   std::vector<RobloxRelease> pinned;
-  if (!ParsePinnedRobloxReleases(bytes, &pinned, nullptr)) return list;
+  if (!ParsePinnedRobloxReleases(bytes, &pinned, nullptr, abi)) return list;
   list.releases = std::move(pinned);
   list.skipped = 0;
   list.pinned = true;
@@ -658,7 +676,9 @@ bool LoadSigningPins(const std::wstring& path, SigningPins* pins, std::wstring* 
 }
 
 std::wstring RobloxDownloadDirectory(const std::wstring& downloads_dir, const RobloxRelease& release) {
-  return JoinPath(JoinPath(downloads_dir, L"roblox"), L"github-" + std::to_wstring(release.version_code));
+  if (!mocktail::update::FindApkAbi(release.abi)) return {};
+  const auto prefix = release.abi == mocktail::update::kApkArm64.name ? L"github-arm64-" : L"github-";
+  return JoinPath(JoinPath(downloads_dir, L"roblox"), prefix + std::to_wstring(release.version_code));
 }
 
 bool AcceptDownloadedFile(const std::wstring& path, const RobloxPackageFile& published, std::string* measured,
@@ -739,13 +759,16 @@ RobloxDownloadResult DownloadRobloxRelease(const RobloxRelease& release, const s
   RobloxDownloadResult result;
   result.directory = RobloxDownloadDirectory(downloads_dir, release);
 #if defined(ELIXIR_WITH_ROBLOX_DOWNLOAD)
-  if (release.files.empty()) {
+  const auto* target = mocktail::update::FindApkAbi(release.abi);
+  if (!target || release.files.size() != 2 || release.files[0].split || !release.files[1].split) {
     result.error = T(L"This version can’t be downloaded.");
     return result;
   }
   const std::string tag = std::to_string(release.version_code);
   for (const RobloxPackageFile& file : release.files) {
-    if (!SafeFileName(file.name) || !IsSha256Hex(file.sha256) || file.size == 0 || file.size > kMaximumApkBytes ||
+    const std::string expected = "com.roblox.client-" + (file.split ? std::string(target->split) + "-" : "") + tag + ".apk";
+    if (file.name != expected || !SafeFileName(file.name) || !IsSha256Hex(file.sha256) || file.size == 0 ||
+        file.size > kMaximumApkBytes ||
         file.url != kGitHubAssetPrefix + tag + "/" + file.name) {
       AppendLog(&result.log, "refused " + file.name + " (" + file.url + ")");
       result.error = T(L"This version can’t be downloaded.");
@@ -850,7 +873,7 @@ RobloxDownloadResult DownloadRobloxRelease(const RobloxRelease& release, const s
 
 ApkResult VerifyRobloxPackage(const ApkComponent& component, const std::vector<std::wstring>& files,
                               const SigningPins& pins, const std::wstring& work_dir,
-                              const ApkProgressCallback& progress, const std::atomic<bool>* cancel) {
+                              const ApkProgressCallback& progress, const std::atomic<bool>* cancel, std::string_view abi) {
   ApkResult result;
   if (pins.sha256.empty() || pins.path.empty()) {
     result.error = T(L"Part of Elixir is missing. Reinstall Elixir.");
@@ -859,9 +882,9 @@ ApkResult VerifyRobloxPackage(const ApkComponent& component, const std::vector<s
   ApkComponent pinned = component;
   pinned.trust_manifest = pins.path;
   if (files.size() == 1 && (ExtensionOf(files.front()) == L".xapk" || ExtensionOf(files.front()) == L".apkm")) {
-    result = ValidateApk(pinned, files.front(), work_dir, progress, cancel);
+    result = ValidateApk(pinned, files.front(), work_dir, progress, cancel, abi);
   } else {
-    result = ValidateApkFiles(pinned, files, progress, cancel);
+    result = ValidateApkFiles(pinned, files, progress, cancel, abi);
   }
   if (!result.ok) return result;
   const auto pinned_digest = [&](const std::string& digest) {
@@ -890,8 +913,9 @@ ApkResult VerifyRobloxPackage(const ApkComponent& component, const std::vector<s
       return reject(WideToUtf8(FileNameOf(report.path)) + ": signer " + signer + " is not pinned", T(kNotOfficial));
     }
   }
-  if (!result.metadata.has_x86_64_engine) {
-    return reject("missing x86-64 Roblox engine", T(L"This package doesn’t contain the x86-64 Roblox engine."));
+  if (!result.metadata.HasSelectedEngine()) {
+    return reject("missing " + std::string(abi) + " Roblox engine",
+                  T(L"This Roblox file doesn’t contain the selected architecture."));
   }
   result.metadata.signer_status = "Official Roblox file";
   return result;

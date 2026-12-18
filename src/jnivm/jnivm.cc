@@ -1735,6 +1735,92 @@ jobject MakeFileObject(const char* path) {
   return file;
 }
 
+constexpr std::string_view kFileResult = "()Ljava/io/File;";
+
+std::string FilePath(jobject file) {
+  return StringFromJString(static_cast<jstring>(ObjectFieldValue(file, "path")));
+}
+
+std::string AppDataPath(VM* vm) { return "/data/user/0/" + vm->ApplicationPackage(); }
+
+std::string AbsoluteFilePath(VM* vm, const std::string& path) {
+  if (path.empty() || path.front() == '/') return path;
+  return AppDataPath(vm) + "/files/" + path;
+}
+
+bool ValidDirectoryName(std::string_view name) {
+  return !name.empty() && name != "." && name != ".." && name.find_first_of("/\\:") == std::string_view::npos &&
+         name.find('\0') == std::string_view::npos;
+}
+
+template <class Argument>
+bool AppDirectoryMethod(jmethodID method, Argument argument, jobject* out) {
+  const std::string_view signature = MethodSignature(method);
+  const std::string_view name = MethodName(method);
+  const bool custom = name == "getDir" && signature == "(Ljava/lang/String;I)Ljava/io/File;";
+  const bool external = name == "getExternalFilesDir" && signature == "(Ljava/lang/String;)Ljava/io/File;";
+  if (!custom && !external && signature != kFileResult) return false;
+  auto* vm = CurrentVM();
+  if (!vm) return false;
+  std::string path;
+  if (custom || external) {
+    const auto value = static_cast<jstring>(argument());
+    const auto child = StringFromJString(value);
+    if ((custom || value) && !ValidDirectoryName(child)) return true;
+    if (custom) {
+      path = AppDataPath(vm) + "/app_" + child;
+    } else {
+      path = "/sdcard/Android/data/" + vm->ApplicationPackage() + "/files";
+      if (!child.empty()) path += "/" + child;
+    }
+  } else if (name == "getDataDir") {
+    path = AppDataPath(vm);
+  } else if (name == "getFilesDir") {
+    path = AppDataPath(vm) + "/files";
+  } else if (name == "getCacheDir") {
+    path = AppDataPath(vm) + "/cache";
+  } else if (name == "getCodeCacheDir") {
+    path = AppDataPath(vm) + "/code_cache";
+  } else if (name == "getNoBackupFilesDir") {
+    path = AppDataPath(vm) + "/no_backup";
+  } else if (name == "getExternalCacheDir") {
+    path = "/sdcard/Android/data/" + vm->ApplicationPackage() + "/cache";
+  } else if (name == "getObbDir") {
+    path = "/sdcard/Android/obb/" + vm->ApplicationPackage();
+  } else {
+    return false;
+  }
+  if (vm->EnsureAppDirectory(path)) *out = MakeFileObject(path.c_str());
+  return true;
+}
+
+template <class Argument>
+void ConstructFile(jobject file, jmethodID method, Argument argument) {
+  const std::string_view signature = MethodSignature(method);
+  std::string parent;
+  if (signature == "(Ljava/io/File;Ljava/lang/String;)V" ||
+      signature == "(Ljava/lang/String;Ljava/lang/String;)V") {
+    const auto value = argument();
+    if (value) {
+      parent = signature == "(Ljava/io/File;Ljava/lang/String;)V" ? FilePath(value)
+                                                                 : StringFromJString(static_cast<jstring>(value));
+      if (parent.empty() || parent.back() != '/') parent += '/';
+    }
+  } else if (signature != "(Ljava/lang/String;)V") {
+    return;
+  }
+  const auto child = static_cast<jstring>(argument());
+  if (!child) return;
+  const auto name = StringFromJString(child);
+  if (name.find('\0') != std::string::npos) return;
+  if (!parent.empty() && !name.empty() && name.front() == '/') parent.pop_back();
+  auto path = parent + name;
+  path.erase(std::unique(path.begin(), path.end(), [](char a, char b) { return a == '/' && b == '/'; }), path.end());
+  if (path.size() > 1 && path.back() == '/') path.pop_back();
+  SetStringFieldRaw(file, "path", path.c_str());
+}
+
+
 jobject MakeApplicationInfoObject() {
   jobject object = SingletonObject("android/content/pm/ApplicationInfo");
   SetStringFieldRaw(object, "packageName", "com.roblox.client");
@@ -2117,23 +2203,6 @@ jobject AndroidObjectForMethod(const char* name) {
   if (std::strcmp(name, "getSurface") == 0) {
     return SingletonObject("android/view/Surface");
   }
-  if (std::strcmp(name, "getFilesDir") == 0) {
-    return MakeFileObject("/data/user/0/com.roblox.client/files");
-  }
-  if (std::strcmp(name, "getCacheDir") == 0) {
-    return MakeFileObject("/data/user/0/com.roblox.client/cache");
-  }
-  if (std::strcmp(name, "getCodeCacheDir") == 0 || std::strcmp(name, "getExternalCacheDir") == 0) {
-    const char* path = std::strcmp(name, "getCodeCacheDir") == 0
-                           ? "/data/user/0/com.roblox.client/code_cache"
-                           : "/sdcard/Android/data/com.roblox.client/cache";
-    VM* vm = CurrentVM();
-    return vm && vm->EnsureAppDirectory(path) ? MakeFileObject(path) : nullptr;
-  }
-  if (std::strcmp(name, "getExternalFilesDir") == 0) {
-    return MakeFileObject(
-        "/sdcard/Android/data/com.roblox.client/files");
-  }
   if (std::strcmp(name, "loadClass") == 0 ||
       std::strcmp(name, "findClass") == 0) {
     return SingletonObject("java/lang/Class");
@@ -2146,10 +2215,21 @@ jobject ObjectResultForReceiverMethod(jobject obj, const char* name) {
     return nullptr;
   }
   EnsureAndroidObjectGraph();
-  if ((std::strcmp(name, "getAbsolutePath") == 0 || std::strcmp(name, "getCanonicalPath") == 0 ||
-       std::strcmp(name, "getPath") == 0) && ObjectClassName(obj) == "java/io/File") {
-    if (jobject path = ObjectFieldValue(obj, "path")) {
-      return MakeString(StringFromJString(static_cast<jstring>(path)).c_str());
+  if (ObjectClassName(obj) == "java/io/File") {
+    const auto path = FilePath(obj);
+    const std::string_view method = name;
+    if (method == "getPath" || method == "toString") return MakeString(path.c_str());
+    if (method == "getAbsolutePath" || method == "getCanonicalPath") {
+      if (auto* vm = CurrentVM()) return MakeString(AbsoluteFilePath(vm, path).c_str());
+    }
+    if (method == "getAbsoluteFile" || method == "getCanonicalFile") {
+      if (auto* vm = CurrentVM()) return MakeFileObject(AbsoluteFilePath(vm, path).c_str());
+    }
+    const auto slash = path.find_last_of('/');
+    if (method == "getName") return MakeString(path.substr(slash + 1).c_str());
+    if ((method == "getParentFile" || method == "getParent") && slash != path.npos && path != "/") {
+      const auto parent = path.substr(0, std::max<std::size_t>(1, slash));
+      return method == "getParent" ? MakeString(parent.c_str()) : MakeFileObject(parent.c_str());
     }
   }
   if (std::strcmp(name, "getBaseUrl") == 0 ||
@@ -2274,6 +2354,8 @@ jobject ClassObjectForName(const std::string& requested_name) {
 }
 
 jobject ObjectResultForMethodV(jobject obj, jmethodID method_id, JniVaArgs& args) {
+  jobject directory = nullptr;
+  if (AppDirectoryMethod(method_id, [&] { return args.Next<jobject>(); }, &directory)) return directory;
   const char* name = MethodName(method_id);
   if (IsJavaStringGetBytesMethod(obj, method_id)) {
     return JavaStringGetUtf8Bytes(obj, args.Next<jstring>());
@@ -2337,6 +2419,19 @@ jobject ObjectResultForMethodV(jobject obj, jmethodID method_id, JniVaArgs& args
 jboolean BooleanResultForReceiverMethod(jobject obj, const char* name) {
   if (!name) {
     return JNI_FALSE;
+  }
+  const std::string_view method = name;
+  if ((method == "mkdir" || method == "mkdirs" || method == "exists" || method == "isFile" ||
+       method == "isDirectory" || method == "isAbsolute") && ObjectClassName(obj) == "java/io/File") {
+    auto* vm = CurrentVM();
+    const auto path = FilePath(obj);
+    if (!vm || path.empty()) return JNI_FALSE;
+    if (method == "isAbsolute") return path.front() == '/' ? JNI_TRUE : JNI_FALSE;
+    const auto operation = method == "mkdir" ? FileOperation::kMkdir :
+                           method == "mkdirs" ? FileOperation::kMkdirs :
+                           method == "exists" ? FileOperation::kExists :
+                           method == "isFile" ? FileOperation::kIsFile : FileOperation::kIsDirectory;
+    return vm->QueryFile(AbsoluteFilePath(vm, path), operation) ? JNI_TRUE : JNI_FALSE;
   }
   if (std::strcmp(name, "isValid") == 0) {
     jboolean value = BooleanFieldValue(obj, "isValid");
@@ -4033,6 +4128,10 @@ jobject ConstructObjectV(jclass clazz, jmethodID methodID, JniVaArgs& args) {
   if (object_class == nullptr) {
     return object;
   }
+  if (object_class->GetName() == "java/io/File") {
+    ConstructFile(object, methodID, [&] { return args.Next<jobject>(); });
+    return object;
+  }
   NoteRobloxTextBoxInfoConstructor(object_class->GetName(), methodID);
   if (object_class->GetName() ==
           "com/roblox/universalapp/messagebus/Connection" &&
@@ -4132,6 +4231,10 @@ jobject ConstructObjectA(jclass clazz, jmethodID methodID, const jvalue *args) {
   jobject object = MakeObject(clazz);
   const std::shared_ptr<Class> object_class = ClassFromJClass(clazz);
   if (object_class == nullptr || args == nullptr) {
+    return object;
+  }
+  if (object_class->GetName() == "java/io/File") {
+    ConstructFile(object, methodID, [&] { return (args++)->l; });
     return object;
   }
   NoteRobloxTextBoxInfoConstructor(object_class->GetName(), methodID);
@@ -4504,6 +4607,8 @@ jobject JNICALL CallObjectMethodA(JNIEnv* , jobject obj,
                                   jmethodID methodID,
                                   const jvalue* args) noexcept {
   TraceJniCall("CallObjectMethodA", methodID);
+  jobject directory = nullptr;
+  if (AppDirectoryMethod(methodID, [&] { return args ? args[0].l : nullptr; }, &directory)) return directory;
   const char* name = MethodName(methodID);
   if (IsJavaStringGetBytesMethod(obj, methodID)) {
     return args != nullptr

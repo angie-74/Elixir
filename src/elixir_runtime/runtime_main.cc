@@ -1,5 +1,7 @@
 // Copyright 2026 Elixir Project Authors
 // Licensed under the Apache License, Version 2.0
+#include "elixir_runtime/guest_symbol.h"
+#include "bionic/core/properties.h"
 #include "elixir_runtime/runtime_main.h"
 
 #include <windows.h>
@@ -198,6 +200,7 @@ int Fail(int code, const std::string& message) {
 }
 
 std::atomic<bool> g_stop_requested{false};
+std::atomic<bool> g_translation_failure{false};
 
 struct LoadedModule {
   std::string name;
@@ -596,6 +599,9 @@ int RunElixirRuntime(const std::vector<std::string>& arguments) {
     }
   } guest_code_check;
   const auto shutdown = [&](int code) {
+#if defined(ELIXIR_HAS_ARM64)
+    arm64::Stop();
+#endif
     if (guest_code_check.thread.joinable()) guest_code_check.thread.join();
     memory_watchdog.Stop();
     StopGuestSymbolizer();
@@ -639,6 +645,8 @@ int RunElixirRuntime(const std::vector<std::string>& arguments) {
   }
 
   PayloadRequest request;
+  request.abi = options.abi.empty() && options.app_dir.empty() && options.roblox_library.empty()
+                    ? config.launcher.installed_abi : options.abi;
   request.roblox_library = options.roblox_library;
   request.app_dir = !options.app_dir.empty() ? options.app_dir : PathFromUtf8(config.launcher.installed_install_dir);
   request.expected_package = !options.package.empty() ? options.package : config.launcher.installed_package;
@@ -844,7 +852,24 @@ int RunElixirRuntime(const std::vector<std::string>& arguments) {
   }
   platform::EnsureGuestThread();
   const ULONGLONG load_start = GetTickCount64();
-  void* handle = linker::dlopen(GenericUtf8(location.roblox_library).c_str(), RTLD_NOW);
+  void* handle = nullptr;
+#if defined(ELIXIR_HAS_ARM64)
+  if (location.abi == "arm64-v8a") {
+    std::string message;
+    bionic::properties::SetProperties({{"ro.product.cpu.abi", location.abi}, {"ro.product.cpu.abilist", location.abi},
+                                      {"ro.product.cpu.abilist64", location.abi}, {"ro.system.product.cpu.abilist", location.abi},
+                                      {"ro.system.product.cpu.abilist64", location.abi}, {"ro.vendor.product.cpu.abilist", location.abi},
+                                      {"ro.vendor.product.cpu.abilist64", location.abi}, {"ro.arch", "aarch64"}});
+    Log("Loading the arm64-v8a guest through Dynarmic.");
+    auto imports = Arm64Imports();
+    imports.failed = [] { g_translation_failure.store(true); g_stop_requested.store(true); };
+    handle = arm64::Load(location.roblox_library, imports, message);
+    if (!handle) return shutdown(Fail(kExitPayloadLoad, message));
+  } else
+#endif
+  {
+    handle = linker::dlopen(GenericUtf8(location.roblox_library).c_str(), RTLD_NOW);
+  }
   if (handle == nullptr) {
     const char* error = linker::dlerror();
     return shutdown(Fail(kExitPayloadLoad, std::string("cannot load ") + NativeUtf8(location.roblox_library) + ": " +
@@ -871,7 +896,7 @@ int RunElixirRuntime(const std::vector<std::string>& arguments) {
     LogGuestCodeCheck();
   });
 #if defined(ELIXIR_RUNTIME_HAS_JNI)
-  const auto on_load = reinterpret_cast<abi::SysvFn<jint(JavaVM*, void*)>>(linker::dlsym(handle, "JNI_OnLoad"));
+  const auto on_load = reinterpret_cast<abi::SysvFn<jint(JavaVM*, void*)>>(elixir::runtime::GuestSymbol(handle, "JNI_OnLoad"));
   if (on_load == nullptr) return shutdown(Fail(kExitPayloadLoad, "libroblox.so does not export JNI_OnLoad"));
   if (g_stop_requested.load()) {
     Log("stop requested: ending before JNI_OnLoad");
@@ -922,6 +947,7 @@ int RunElixirRuntime(const std::vector<std::string>& arguments) {
   }
   java_vm->SetApplicationSplitSourceDirs(guest_split_paths);
   java_vm->SetEnsureDirectoryQuery(&EnsureAndroidDirectory);
+  java_vm->SetFileQuery(&QueryAndroidFile, guest.package_name);
   RegisterRobloxJavaClasses(java_vm);
   const mr::DeviceProfile& device = config.config.device_profile();
   const mr::InputCapabilityConfig& input = config.config.input_capabilities();
@@ -1180,6 +1206,7 @@ int RunElixirRuntime(const std::vector<std::string>& arguments) {
   constexpr unsigned kStartupTimeoutMs = 120000;
   const RobloxStartupResult started =
       RunRobloxStartup(handle, java_vm, startup, g_stop_requested, kStartupTimeoutMs, pump);
+  if (g_translation_failure.load()) return shutdown(Fail(kExitGuestRuntime, "ARM64 translation stopped during game initialization. See the session log."));
   if (!started.missing.empty()) {
     std::string names;
     for (const std::string& name : started.missing) names += "\n  " + name;
@@ -1253,6 +1280,7 @@ int RunElixirRuntime(const std::vector<std::string>& arguments) {
                                    ? "Roblox presented " + std::to_string(game.frames()) + " frames"
                                    : std::string("Roblox presented no frame");
     Log("session: " + frames);
+    if (g_translation_failure.load()) return shutdown(Fail(kExitGuestRuntime, "ARM64 translation stopped. See the session log."));
     if (BackgroundFramesPaced() != 0) {
       Log("background: " + std::to_string(BackgroundFramesPaced()) + " frames were held back while another program was "
           "in front");
@@ -1276,7 +1304,7 @@ int RunElixirRuntime(const std::vector<std::string>& arguments) {
   EmitEvent(3, "not-implemented",
             "Roblox's start-up natives have run; a headless session has no window, so Roblox stops here");
 #else
-  Log(std::string("JNI_OnLoad ") + (linker::dlsym(handle, "JNI_OnLoad") != nullptr ? "found" : "not exported"));
+  Log(std::string("JNI_OnLoad ") + (elixir::runtime::GuestSymbol(handle, "JNI_OnLoad") != nullptr ? "found" : "not exported"));
   Log("libroblox.so is loaded. JNI, the Android activity lifecycle, the window, rendering, input and audio "
       "are not implemented in elixir-runtime yet; Roblox does not run. Stopping.");
   EmitEvent(3, "not-implemented",
@@ -1288,6 +1316,9 @@ int RunElixirRuntime(const std::vector<std::string>& arguments) {
 
 void RequestStop() noexcept {
   g_stop_requested.store(true);
+#if defined(ELIXIR_HAS_ARM64)
+  arm64::Stop();
+#endif
 }
 
 }

@@ -259,13 +259,14 @@ CaptureResult ExtractWithSystemTar(const std::wstring& archive, const std::wstri
 }
 
 std::vector<std::wstring> BuildRuntimeArguments(const LauncherConfig& config, const LauncherPaths& paths,
-                                                const LauncherPaths*) {
+                                                const LauncherPaths* shared) {
   const auto on_off = [](bool value) { return std::wstring(value ? L"on" : L"off"); };
   wchar_t scale[32];
   std::swprintf(scale, 32, L"%.2f", ResolutionScaleOrDefault(config.graphics.resolution_scale));
   wchar_t stretch[32];
   std::swprintf(stretch, 32, L"%.2f", StretchOrDefault(config.graphics.stretch));
   std::vector<std::wstring> args;
+  if (Arm64Available()) args.insert(args.end(), {L"--abi", Utf8ToWide(config.roblox.abi)});
   if (config.installed.present()) {
     args.insert(args.end(), {L"--package", Utf8ToWide(config.installed.package), L"--version-code",
                              std::to_wstring(config.installed.version_code), L"--app-dir",
@@ -305,7 +306,8 @@ std::vector<std::wstring> BuildRuntimeArguments(const LauncherConfig& config, co
   }
   if (!config.advanced.manage_fast_flags) args.insert(args.end(), {L"--user-fflags", L"off"});
   if (config.mods.enabled) {
-    const std::wstring mods = ModsDirectory(paths);
+    auto mods = ModsDirectory(paths);
+    if (shared && !PathIsDirectory(mods)) mods = ModsDirectory(*shared);
     if (PathIsDirectory(mods)) args.insert(args.end(), {L"--mods-dir", mods});
   }
   if (config.windows.background_fps_on) {

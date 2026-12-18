@@ -140,7 +140,7 @@ bool NewerRobloxRelease(const RobloxReleaseList& list, std::int64_t installed_co
 
 RobloxUpdateSteps RealRobloxUpdateSteps(const RobloxUpdateRequest& request) {
   RobloxUpdateSteps steps;
-  steps.list = [](const std::atomic<bool>* cancel) { return FetchRobloxReleases(cancel); };
+  steps.list = [abi = request.abi](const std::atomic<bool>* cancel) { return FetchRobloxReleases(cancel, abi); };
   steps.download = [request](const RobloxRelease& release, const RobloxProgressCallback& progress,
                              const std::atomic<bool>* cancel) {
     return DownloadRobloxRelease(release, request.downloads_dir, progress, cancel);
@@ -155,7 +155,7 @@ RobloxUpdateSteps RealRobloxUpdateSteps(const RobloxUpdateRequest& request) {
       failed.log = "signing pins: " + WideToUtf8(error) + "\n";
       return failed;
     }
-    return VerifyRobloxPackage(request.component, files, pins, request.work_dir, progress, cancel);
+    return VerifyRobloxPackage(request.component, files, pins, request.work_dir, progress, cancel, request.abi);
   };
   steps.install = [request](const ApkMetadata& verified, const ApkProgressCallback& progress,
                             const std::atomic<bool>* cancel) {
@@ -197,6 +197,7 @@ RobloxUpdateOutcome UpdateRoblox(const RobloxUpdateRequest& request, const Roblo
   RobloxRelease release;
   if (request.target) {
     release = *request.target;
+    if (release.abi != request.abi) return fail(T(L"Refresh the Roblox versions for this architecture."));
     if (release.version_code == request.installed_code) {
       outcome.result = Result::kUpToDate;
       return outcome;
@@ -212,6 +213,7 @@ RobloxUpdateOutcome UpdateRoblox(const RobloxUpdateRequest& request, const Roblo
       return outcome;
     }
   }
+  if (release.abi != request.abi) return fail(T(L"Refresh the Roblox versions for this architecture."));
   outcome.release = release;
   const std::string& version = release.version_name;
 
@@ -247,6 +249,10 @@ RobloxUpdateOutcome UpdateRoblox(const RobloxUpdateRequest& request, const Roblo
     return fail(verified.error.empty()
                     ? std::wstring(T(L"The downloaded Roblox files didn’t pass Elixir’s checks, so they were deleted."))
                     : verified.error);
+  }
+  if (verified.metadata.abi != request.abi) {
+    steps.discard(download.directory);
+    return fail(T(L"The Roblox download uses a different architecture."));
   }
   if (verified.metadata.version_code != release.version_code) {
     steps.discard(download.directory);

@@ -37,6 +37,7 @@ struct ApkFileReport {
   std::string manifest_error;
   std::string signature_error;
   std::string trust_error;
+  bool has_arm64_engine = false;
 };
 
 struct ApkMetadata {
@@ -51,6 +52,12 @@ struct ApkMetadata {
   bool signature_verified = false;
   std::vector<std::wstring> apk_files;
   std::string install_dir;
+  std::string abi = "x86_64";
+  bool has_arm64_engine = false;
+
+  bool HasSelectedEngine() const {
+    return abi == "arm64-v8a" ? has_arm64_engine : abi == "x86_64" && has_x86_64_engine;
+  }
 };
 
 struct ApkProgress {
@@ -70,12 +77,14 @@ struct ApkResult {
 using ApkProgressCallback = std::function<void(const ApkProgress&)>;
 
 ApkResult ValidateApk(const ApkComponent& component, const std::wstring& input, const std::wstring& work_dir,
-                      const ApkProgressCallback& progress, const std::atomic<bool>* cancel);
+                      const ApkProgressCallback& progress, const std::atomic<bool>* cancel,
+                      std::string_view abi = "x86_64");
 
 ApkResult ValidateApkFiles(const ApkComponent& component, const std::vector<std::wstring>& apks,
-                           const ApkProgressCallback& progress, const std::atomic<bool>* cancel);
+                           const ApkProgressCallback& progress, const std::atomic<bool>* cancel,
+                           std::string_view abi = "x86_64");
 
-std::vector<std::wstring> CompanionApkFiles(const std::wstring& chosen);
+std::vector<std::wstring> CompanionApkFiles(const std::wstring& chosen, std::string_view abi = "x86_64");
 
 ApkResult InstallApk(const ApkComponent& component, const ApkMetadata& validated, const std::wstring& apps_dir,
                      const ApkProgressCallback& progress, const std::atomic<bool>* cancel);
@@ -85,7 +94,8 @@ ApkResult EnsureInstalledAssets(const ApkComponent& component, const std::wstrin
 
 void CleanupApkWorkDirectory(const std::wstring& work_dir);
 
-std::wstring AppInstallDirectory(const std::wstring& apps_dir, const std::string& package, std::int64_t version_code);
+std::wstring AppInstallDirectory(const std::wstring& apps_dir, const std::string& package, std::int64_t version_code,
+                                 std::string_view abi = "x86_64");
 
 bool ParseInspectReport(std::string_view json_text, ApkFileReport* report, std::string* error);
 std::vector<std::string> ParseVerifyCertificates(std::string_view verify_stdout);

@@ -10,6 +10,7 @@
 
 #include "core/json.h"
 #include "core/paths.h"
+#include "update/apk_abi.h"
 #include "core/process.h"
 #include "core/sha256.h"
 #include "core/util.h"
@@ -20,13 +21,13 @@ namespace elixir::launcher {
 namespace {
 
 constexpr DWORD kToolTimeoutMs = 10 * 60 * 1000;
-constexpr char kGuestAbi[] = "x86_64";
+namespace apk = mocktail::update;
 
 constexpr wchar_t kComponentBroken[] = ELIXIR_TR(L"Part of Elixir isn’t working. Reinstall Elixir and try again.");
 constexpr wchar_t kNotRoblox[] = ELIXIR_TR(L"The file isn’t Roblox, or it’s damaged.");
 constexpr wchar_t kNotOfficial[] = ELIXIR_TR(L"This isn’t an official Roblox file.");
 constexpr wchar_t kInstallFailed[] = ELIXIR_TR(L"Try again.");
-constexpr wchar_t kNotForPc[] = ELIXIR_TR(L"This version of Roblox doesn’t work on PCs.");
+constexpr wchar_t kWrongAbi[] = ELIXIR_TR(L"This Roblox file doesn’t contain the selected architecture.");
 
 struct ToolRun {
   bool started = false;
@@ -169,7 +170,9 @@ void CleanupApkWorkDirectory(const std::wstring& work_dir) {
   RemoveDirectoryW(work_dir.c_str());
 }
 
-std::wstring AppInstallDirectory(const std::wstring& apps_dir, const std::string& package, std::int64_t version_code) {
+std::wstring AppInstallDirectory(const std::wstring& apps_dir, const std::string& package, std::int64_t version_code,
+                                 std::string_view abi) {
+  if (!apk::FindApkAbi(abi)) return {};
   std::wstring safe;
   for (const char c : package) {
     const bool allowed =
@@ -178,7 +181,9 @@ std::wstring AppInstallDirectory(const std::wstring& apps_dir, const std::string
   }
   while (!safe.empty() && safe.front() == L'.') safe.erase(safe.begin());
   if (safe.empty()) safe = L"unknown";
-  return JoinPath(JoinPath(apps_dir, safe), std::to_wstring(version_code));
+  auto root = JoinPath(apps_dir, safe);
+  if (abi == apk::kApkArm64.name) root = JoinPath(root, L"arm64-v8a");
+  return JoinPath(root, std::to_wstring(version_code));
 }
 
 bool ParseInspectReport(std::string_view json_text, ApkFileReport* report, std::string* error) {
@@ -224,10 +229,10 @@ bool ParseInspectReport(std::string_view json_text, ApkFileReport* report, std::
   }
   if (const Json* libraries = json->Find("native_libraries"); libraries != nullptr && libraries->is_array()) {
     for (const Json& library : libraries->items()) {
-      if (library.GetString("entry") == "lib/x86_64/libroblox.so" && library.GetInt("machine", 0) == 62) {
-        result.has_x86_64_engine = true;
-        break;
-      }
+      const auto entry = library.GetString("entry");
+      const auto machine = library.GetInt("machine", 0);
+      if (entry == apk::kApkX64.engine && machine == apk::kApkX64.machine) result.has_x86_64_engine = true;
+      if (entry == apk::kApkArm64.engine && machine == apk::kApkArm64.machine) result.has_arm64_engine = true;
     }
   }
   *report = std::move(result);
@@ -249,13 +254,20 @@ std::vector<std::string> ParseVerifyCertificates(std::string_view verify_stdout)
 }
 
 std::string PrimaryAbi(const std::vector<std::string>& abis) {
-  if (Contains(abis, kGuestAbi)) return kGuestAbi;
+  if (Contains(abis, apk::kApkX64.name)) return std::string(apk::kApkX64.name);
+  if (Contains(abis, apk::kApkArm64.name)) return std::string(apk::kApkArm64.name);
   return abis.empty() ? std::string() : abis.front();
 }
 
 ApkResult ValidateApk(const ApkComponent& component, const std::wstring& input, const std::wstring& work_dir,
-                      const ApkProgressCallback& progress, const std::atomic<bool>* cancel) {
+                      const ApkProgressCallback& progress, const std::atomic<bool>* cancel,
+                      std::string_view abi) {
   ApkResult result;
+  if (!apk::FindApkAbi(abi)) {
+    result.error = T(kWrongAbi);
+    return result;
+  }
+  result.metadata.abi = abi;
   if (!component.configured || !component.found) {
     result.component_missing = true;
     result.error = component.explanation;
@@ -287,12 +299,14 @@ ApkResult ValidateApk(const ApkComponent& component, const std::wstring& input, 
     result.error = T(L"That file isn’t Roblox. Choose another file.");
     return result;
   }
-  ApkResult files = ValidateApkFiles(component, apks, progress, cancel);
+  ApkResult files = ValidateApkFiles(component, apks, progress, cancel, abi);
   files.log = result.log + files.log;
   return files;
 }
 
-std::vector<std::wstring> CompanionApkFiles(const std::wstring& chosen) {
+std::vector<std::wstring> CompanionApkFiles(const std::wstring& chosen, std::string_view abi) {
+  const auto* target = apk::FindApkAbi(abi);
+  if (!target) return {};
   const std::vector<std::wstring> only{chosen};
   const std::wstring name = FileNameOf(chosen);
   std::wstring lower = name;
@@ -301,24 +315,25 @@ std::vector<std::wstring> CompanionApkFiles(const std::wstring& chosen) {
   }
   constexpr std::wstring_view kApk = L".apk";
   constexpr std::wstring_view kConfig = L"-config.";
-  constexpr std::wstring_view kEngineSplit = L"-config.x86_64";
+  const auto engine_split = L"-" + Utf8ToWide(target->split);
+  const auto split_name = Utf8ToWide(target->split_file);
   if (lower.size() <= kApk.size() || lower.compare(lower.size() - kApk.size(), kApk.size(), kApk) != 0) return only;
   std::wstring base;
   std::wstring split;
   const std::size_t config = lower.find(kConfig);
-  if (lower == L"base.apk" || lower == L"split_config.x86_64.apk") {
+  if (lower == L"base.apk" || lower == L"split_config.x86_64.apk" || lower == L"split_config.arm64_v8a.apk") {
     base = L"base.apk";
-    split = L"split_config.x86_64.apk";
+    split = split_name;
   } else if (config != std::wstring::npos) {
     const std::size_t code = lower.find(L'-', config + kConfig.size());
     if (code == std::wstring::npos) return only;
     base = name.substr(0, config) + name.substr(code);
-    split = name.substr(0, config) + std::wstring(kEngineSplit) + name.substr(code);
+    split = name.substr(0, config) + engine_split + name.substr(code);
   } else {
     const std::size_t code = lower.rfind(L'-');
     if (code == std::wstring::npos || code == 0) return only;
     base = name;
-    split = name.substr(0, code) + std::wstring(kEngineSplit) + name.substr(code);
+    split = name.substr(0, code) + engine_split + name.substr(code);
   }
   const std::wstring folder = ParentDirectory(chosen);
   const std::wstring base_path = JoinPath(folder, base);
@@ -328,8 +343,14 @@ std::vector<std::wstring> CompanionApkFiles(const std::wstring& chosen) {
 }
 
 ApkResult ValidateApkFiles(const ApkComponent& component, const std::vector<std::wstring>& apks,
-                           const ApkProgressCallback& progress, const std::atomic<bool>* cancel) {
+                           const ApkProgressCallback& progress, const std::atomic<bool>* cancel,
+                           std::string_view abi) {
   ApkResult result;
+  if (!apk::FindApkAbi(abi)) {
+    result.error = T(kWrongAbi);
+    return result;
+  }
+  result.metadata.abi = abi;
   if (!component.configured || !component.found) {
     result.component_missing = true;
     result.error = component.explanation;
@@ -342,7 +363,7 @@ ApkResult ValidateApkFiles(const ApkComponent& component, const std::vector<std:
   std::vector<ApkFileReport> reports;
   for (std::size_t i = 0; i < apks.size(); ++i) {
     Report(progress, 5 + static_cast<int>(45 * i / apks.size()), "Reading the file");
-    const ToolRun run = RunTool(component, {L"inspect", apks[i]}, &result.log, cancel);
+    const ToolRun run = RunTool(component, {L"inspect", apks[i], L"--abi", Utf8ToWide(abi)}, &result.log, cancel);
     if (!run.started || run.exit_code != 0) {
       result.error = ToolFailure(run, T(kNotRoblox));
       return result;
@@ -395,6 +416,7 @@ ApkResult ValidateApkFiles(const ApkComponent& component, const std::vector<std:
       if (!Contains(metadata.abis, abi)) metadata.abis.push_back(abi);
     }
     if (report.has_x86_64_engine) metadata.has_x86_64_engine = true;
+    if (report.has_arm64_engine) metadata.has_arm64_engine = true;
     if (i != base) {
       metadata.splits.push_back(report.split);
       metadata.apk_files.push_back(report.path);
@@ -453,11 +475,12 @@ ApkResult InstallApk(const ApkComponent& component, const ApkMetadata& validated
     result.error = T(L"Only an official Roblox file can be installed.");
     return result;
   }
-  if (!Contains(validated.abis, kGuestAbi)) {
-    result.error = T(kNotForPc) + L" " + T(L"Choose another file.");
+  const auto* target = apk::FindApkAbi(validated.abi);
+  if (!target || !Contains(validated.abis, validated.abi) || !validated.HasSelectedEngine()) {
+    result.error = T(kWrongAbi) + L" " + T(L"Choose another file.");
     return result;
   }
-  const std::wstring destination = AppInstallDirectory(apps_dir, validated.package, validated.version_code);
+  const std::wstring destination = AppInstallDirectory(apps_dir, validated.package, validated.version_code, validated.abi);
   const std::wstring staging = destination + L".installing-" + UtcFileStamp();
   if (!EnsureDirectory(staging, &result.error)) {
     result.error = InstallFailure(result.error);
@@ -485,7 +508,7 @@ ApkResult InstallApk(const ApkComponent& component, const ApkMetadata& validated
   std::wstring native_source;
   for (std::size_t i = 0; i < copies.size(); ++i) {
     Report(progress, 35 + static_cast<int>(20 * i / copies.size()), "Checking Roblox");
-    const ToolRun run = RunTool(component, {L"inspect", copies[i]}, &result.log, cancel);
+    const ToolRun run = RunTool(component, {L"inspect", copies[i], L"--abi", Utf8ToWide(validated.abi)}, &result.log, cancel);
     ApkFileReport report;
     std::string parse_error;
     if (!run.started || run.exit_code != 0) return fail(ToolFailure(run, T(kInstallFailed)));
@@ -496,13 +519,18 @@ ApkResult InstallApk(const ApkComponent& component, const ApkMetadata& validated
     if (!report.trusted || !report.signature_verified || !Contains(report.certificates, validated.signer_sha256)) {
       return fail(T(kNotOfficial));
     }
-    if (native_source.empty() && report.has_x86_64_engine) native_source = copies[i];
+    const bool engine = target == &apk::kApkArm64 ? report.has_arm64_engine : report.has_x86_64_engine;
+    if (engine && (i == 0 || report.split == target->split)) {
+      if (!native_source.empty()) return fail(T(L"More than one Roblox engine matches the selected architecture."));
+      native_source = copies[i];
+    }
   }
-  if (native_source.empty()) return fail(T(kNotForPc));
+  if (native_source.empty()) return fail(T(kWrongAbi));
 
   Report(progress, 60, "Unpacking Roblox");
   {
-    const ToolRun run = RunTool(component, {L"extract", native_source, JoinPath(staging, L"lib")}, &result.log, cancel);
+    const ToolRun run = RunTool(component, {L"extract", native_source, JoinPath(staging, L"lib"), L"--abi",
+                                            Utf8ToWide(validated.abi)}, &result.log, cancel);
     if (!run.started || run.exit_code != 0) return fail(ToolFailure(run, T(kInstallFailed)));
   }
   Report(progress, 70, "Unpacking Roblox’s content");
@@ -525,6 +553,7 @@ ApkResult InstallApk(const ApkComponent& component, const ApkMetadata& validated
   Json record = Json::MakeObject();
   record.Set("package", validated.package);
   record.Set("version_code", validated.version_code);
+  record.Set("abi", validated.abi);
   record.Set("version_name", validated.version_name);
   record.Set("signer_sha256", validated.signer_sha256);
   Json abis = Json::MakeArray();

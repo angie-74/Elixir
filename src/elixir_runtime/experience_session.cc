@@ -3,6 +3,7 @@
 //
 // The helpers in the anonymous namespace are Mocktail's
 // (src/legacy/legacy_runtime.cc, Apache-2.0). Modified by Elixir.
+#include "elixir_runtime/guest_symbol.h"
 #include "elixir_runtime/experience_session.h"
 
 #include <jni.h>
@@ -101,7 +102,7 @@ namespace mw = mocktail::window;
 constexpr char kRobloxBaseUrl[] = "https://www.roblox.com/";
 
 void* ResolveRobloxSymbol(void* context, const char* name) {
-  return context != nullptr && name != nullptr ? linker::dlsym(context, name) : nullptr;
+  return context != nullptr && name != nullptr ? elixir::runtime::GuestSymbol(context, name) : nullptr;
 }
 
 void RestoreJniFunctions(void* context) {
@@ -110,7 +111,7 @@ void RestoreJniFunctions(void* context) {
 
 template <typename Function>
 Function ResolveNative(void* roblox, const char* name, std::vector<std::string>* missing) {
-  const auto function = reinterpret_cast<Function>(linker::dlsym(roblox, name));
+  const auto function = reinterpret_cast<Function>(elixir::runtime::GuestSymbol(roblox, name));
   if (function == nullptr) missing->emplace_back(name);
   return function;
 }

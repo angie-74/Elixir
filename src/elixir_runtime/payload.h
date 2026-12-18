@@ -13,6 +13,7 @@ namespace elixir::runtime {
 inline constexpr char kRobloxLibraryName[] = "libroblox.so";
 
 struct PayloadRequest {
+  std::string abi;
   std::filesystem::path app_dir;
   std::filesystem::path roblox_library;
   std::string expected_package;
@@ -20,6 +21,7 @@ struct PayloadRequest {
 };
 
 struct PayloadLocation {
+  std::string abi;
   std::filesystem::path app_dir;
   std::filesystem::path library_dir;
   std::filesystem::path roblox_library;

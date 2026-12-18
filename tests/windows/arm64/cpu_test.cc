@@ -1,0 +1,178 @@
+#include "arm64/cpu/machine.h"
+
+#include <atomic>
+#include <chrono>
+#include <cstring>
+#include <string>
+#include <thread>
+#include <vector>
+#include <gtest/gtest.h>
+
+namespace elixir::arm64::cpu {
+namespace {
+
+using Word = std::uint64_t;
+constexpr std::uint32_t add[] = {0x8b010000, 0xd65f03c0};
+constexpr std::uint32_t service_code[] = {0x8b010000, 0x1e212800, 0xd53bd042, 0xd4000221, 0xd65f03c0};
+constexpr std::uint32_t atomic_add[] = {0xc85f7c01, 0x91000421, 0xc8027c01, 0x35ffffa2, 0xd65f03c0};
+constexpr std::uint32_t spin[] = {0x14000000};
+
+struct Frame {
+  alignas(16) char stack[8192];
+  Registers regs;
+
+  explicit Frame(const std::uint32_t* entry) {
+    regs.sp = reinterpret_cast<Word>(stack + sizeof(stack));
+    regs.pc = reinterpret_cast<Word>(entry);
+  }
+};
+
+Word Bits(float number) {
+  Word raw = 0;
+  std::memcpy(&raw, &number, sizeof(number));
+  return raw;
+}
+
+bool ServiceAndReenter(void* context, std::uint32_t n, Registers& regs, std::string& error) {
+  EXPECT_EQ(n, 17u);
+  EXPECT_EQ(regs.pc, reinterpret_cast<Word>(&service_code[4]));
+  EXPECT_EQ(regs.x[0], 42u);
+  EXPECT_EQ(regs.x[2], regs.tpidr);
+  EXPECT_EQ(regs.tpidr, reinterpret_cast<Word>(context));
+  EXPECT_EQ(regs.v[0][0], Bits(3.75f));
+  Registers nested{};
+  nested.pc = reinterpret_cast<Word>(add);
+  nested.sp = regs.sp - 128;
+  nested.x[0] = 7;
+  nested.x[1] = 15;
+  if (!Invoke(nested, nullptr, nullptr, error)) return false;
+  regs.x[0] += nested.x[0];
+  return true;
+}
+
+TEST(Arm64Cpu, VirtualCounterAdvancesAcrossProcessorHints) {
+  static constexpr std::uint32_t code[] = {0xd53be040, 0xd503203f, 0xd53be041, 0xd65f03c0};
+  Frame frame(code);
+  std::string error;
+  ASSERT_TRUE(Invoke(frame.regs, nullptr, nullptr, error)) << error;
+  EXPECT_NE(frame.regs.x[0], 0u);
+  EXPECT_GE(frame.regs.x[1], frame.regs.x[0]);
+}
+
+TEST(Arm64Cpu, GprsFloatTlsAndNestedServiceReturn) {
+  Frame frame(service_code);
+  auto& r = frame.regs;
+  r.x[0] = 21;
+  r.x[1] = 21;
+  r.v[0][0] = Bits(1.25f);
+  r.v[1][0] = Bits(2.5f);
+  r.x[19] = 0x75526965;
+  r.v[8] = {0x0abc, 0x1234};
+  r.tpidr = reinterpret_cast<Word>(frame.stack);
+  const auto initial_sp = r.sp;
+  std::string error;
+  ASSERT_TRUE(Invoke(r, ServiceAndReenter, frame.stack, error)) << error;
+  EXPECT_EQ(r.x[0], 64u);
+  EXPECT_EQ(r.x[19], 0x75526965u);
+  EXPECT_EQ(r.v[8][1], 0x1234u);
+  EXPECT_EQ(r.tpidr, reinterpret_cast<Word>(frame.stack));
+  EXPECT_EQ(r.sp, initial_sp);
+}
+
+TEST(Arm64Cpu, ReportsErrorsAndSupportsRepeatedCalls) {
+  constexpr std::uint32_t undefined[] = {0};
+  constexpr std::uint32_t load[] = {0xf9400000, 0xd65f03c0};
+  std::string error;
+  Frame frame(undefined);
+  Invalidate(frame.regs.pc, sizeof(undefined));
+  EXPECT_FALSE(Invoke(frame.regs, nullptr, nullptr, error));
+  EXPECT_FALSE(error.empty());
+  Frame bad_read(load);
+  Invalidate(bad_read.regs.pc, sizeof(load));
+  EXPECT_FALSE(Invoke(bad_read.regs, nullptr, nullptr, error));
+  EXPECT_NE(error.find("memory error"), error.npos);
+  bad_read.regs.pc = reinterpret_cast<Word>(load);
+  bad_read.regs.x[0] = 0x00007ffffffff000ULL;
+  EXPECT_FALSE(Invoke(bad_read.regs, nullptr, nullptr, error));
+  EXPECT_NE(error.find("memory error"), error.npos);
+  frame.regs.pc = reinterpret_cast<Word>(add);
+  frame.regs.sp += 1;
+  EXPECT_FALSE(Invoke(frame.regs, nullptr, nullptr, error));
+  frame.regs.sp -= 1;
+  ASSERT_TRUE(Invoke(frame.regs, nullptr, nullptr, error)) << error;
+  EXPECT_TRUE(error.empty());
+}
+
+TEST(Arm64Cpu, InvalidatesModifiedCodeAndReleasesCallbacks) {
+  std::uint32_t instructions[] = {0x91000400, 0xd65f03c0};
+  Frame frame(instructions);
+  std::string error;
+  const auto entry = frame.regs.pc;
+  Invalidate(entry, sizeof(instructions));
+  ASSERT_TRUE(Invoke(frame.regs, nullptr, nullptr, error)) << error;
+  EXPECT_EQ(frame.regs.x[0], 1u);
+  instructions[0] = 0x91000800;
+  Invalidate(entry, sizeof(instructions));
+  frame.regs.pc = entry;
+  ASSERT_TRUE(Invoke(frame.regs, nullptr, nullptr, error)) << error;
+  EXPECT_EQ(frame.regs.x[0], 3u);
+  Invalidate(entry, sizeof(instructions));
+  ReleaseThread();
+}
+
+TEST(Arm64Cpu, ExclusiveLoadStoreSurvivesOversubscription) {
+  constexpr unsigned workers = 24;
+  constexpr unsigned iterations = 256;
+  alignas(16) Word count = 0;
+  std::atomic<bool> go{};
+  std::atomic<unsigned> failed{};
+  std::vector<std::thread> threads;
+  for (unsigned i = 0; i < workers; ++i) {
+    threads.emplace_back([&, i] {
+      Frame frame(atomic_add);
+      auto& r = frame.regs;
+      std::string error;
+      r.tpidr = i + 1;
+      while (!go) std::this_thread::yield();
+      for (unsigned k = 0; k < iterations; ++k) {
+        r.pc = reinterpret_cast<Word>(atomic_add);
+        r.x[0] = reinterpret_cast<Word>(&count);
+        if (!Invoke(r, nullptr, nullptr, error) || r.tpidr != i + 1) {
+          ++failed;
+          break;
+        }
+      }
+      ReleaseThread();
+    });
+  }
+  go = true;
+  for (auto& thread : threads) thread.join();
+  EXPECT_EQ(failed.load(), 0u);
+  EXPECT_EQ(count, workers * iterations);
+}
+
+TEST(Arm64Cpu, CancelsActiveLoopAndStartsAgain) {
+  std::atomic<bool> started{};
+  std::atomic<bool> done{};
+  bool result = false;
+  std::string error;
+  std::thread worker([&] {
+    Frame frame(spin);
+    started = true;
+    result = Invoke(frame.regs, nullptr, nullptr, error);
+    done = true;
+  });
+  while (!started) std::this_thread::yield();
+  for (unsigned n = 0; n < 50; ++n) Invalidate(reinterpret_cast<Word>(spin), sizeof(spin));
+  for (unsigned n = 0; !done && n < 200; ++n) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    StopAll();
+  }
+  worker.join();
+  EXPECT_FALSE(result);
+  EXPECT_NE(error.find("cancelled"), error.npos);
+  Frame next(add);
+  ASSERT_TRUE(Invoke(next.regs, nullptr, nullptr, error)) << error;
+}
+}
+}

@@ -52,6 +52,7 @@ struct PayloadMetadata {
   std::string split_apk_sha256;
   std::size_t asset_file_count = 0;
   std::string asset_tree_sha256;
+  std::string abi;
 };
 
 struct PayloadIntegrityResult {

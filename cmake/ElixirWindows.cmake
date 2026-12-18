@@ -224,6 +224,7 @@ include(${CMAKE_SOURCE_DIR}/cmake/ElixirWindowInput.cmake)
 include(${CMAKE_SOURCE_DIR}/cmake/ElixirWebView.cmake)
 include(${CMAKE_SOURCE_DIR}/cmake/ElixirAudio.cmake)
 include(${CMAKE_SOURCE_DIR}/cmake/ElixirAndroid.cmake)
+include(cmake/ElixirArm64.cmake)
 
 if(ELIXIR_GRAPHICS_CHECKS AND NOT BUILD_TESTING)
   enable_testing()

@@ -136,6 +136,12 @@ const std::vector<OptionSpec>& Options() {
        [](LaunchOptions* o, const std::string& v) { return PathOption(&o->guest_runtime_dir, v); }},
       {"--roblox-lib", true,
        [](LaunchOptions* o, const std::string& v) { return PathOption(&o->roblox_library, v); }},
+      {"--abi", true,
+       [](LaunchOptions* o, const std::string& value) -> std::string {
+         if (value != "x86_64" && value != "arm64-v8a") return "expected x86_64 or arm64-v8a, got " + Quoted(value);
+         o->abi = value;
+         return {};
+       }},
       {"--renderer", true,
        [](LaunchOptions* o, const std::string& v) -> std::string {
          if (!graphics::ValidRenderer(v)) return "expected auto, vulkan, dozen or a GLES renderer, got " + Quoted(v);
@@ -420,6 +426,7 @@ std::string RuntimeUsage() {
            "  --guest-runtime <dir>       Android-side runtime libraries (default: guest-runtime next to the exe)\n"
            "\n"
            "Settings (default: config.json):\n"
+           "  --abi x86_64|arm64-v8a\n"
            "  --renderer auto|vulkan|angle-d3d11|angle-vulkan|warp|dozen  --frame-rate-cap <fps>\n"
            "  --resolution-scale <0.25-1.00>  --stretch <0.00-0.50>  --controller on|off\n"
            "  --gpu auto|<vendor:device>  the graphics card Roblox is offered first (default: the dedicated one)\n"
@@ -477,6 +484,7 @@ std::vector<std::string> FormatRuntimeArguments(const LaunchOptions& options) {
   if (!options.activity_dir.empty()) add("--activity-dir", NativeUtf8(options.activity_dir));
   if (options.wait_spin_us) add("--wait-spin", std::to_string(*options.wait_spin_us));
   if (!options.guest_runtime_dir.empty()) add("--guest-runtime", NativeUtf8(options.guest_runtime_dir));
+  if (!options.abi.empty()) add("--abi", options.abi);
   if (!options.renderer.empty()) add("--renderer", options.renderer);
   if (!options.gpu.empty()) add("--gpu", options.gpu);
   if (options.frame_rate_cap > 0) add("--frame-rate-cap", std::to_string(options.frame_rate_cap));

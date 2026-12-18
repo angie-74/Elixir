@@ -6,7 +6,7 @@
 #include <string>
 
 #if defined(_WIN32)
-#include <mcpelauncher/linker.h>
+#include "elixir_runtime/guest_symbol.h"
 #else
 #include "linker/linker.h"
 #endif
@@ -18,7 +18,7 @@ namespace {
 template <typename Function>
 Function Resolve(void* library, const char* name) {
 #if defined(_WIN32)
-  return reinterpret_cast<Function>(linker::dlsym(library, name));
+  return reinterpret_cast<Function>(elixir::runtime::GuestSymbol(library, name));
 #else
   return reinterpret_cast<Function>(
       linker::ResolveSymbol(library, std::string(name)));

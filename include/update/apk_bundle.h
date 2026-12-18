@@ -28,6 +28,7 @@ struct ExpectedPayloadIdentity {
   std::string version_name;
   std::uint64_t version_code = 0;
   std::optional<std::string> exact_build_id;
+  std::string abi{compat::kGuestAbi};
 };
 
 PreparedPayload PreparePayloadFromArchives(

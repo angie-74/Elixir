@@ -65,6 +65,28 @@ class Reader {
 
 }
 
+bool Arm64Available() {
+#if defined(ELIXIR_HAS_ARM64) && ELIXIR_HAS_ARM64
+  return true;
+#else
+  return false;
+#endif
+}
+
+bool SelectAndroidAbi(LauncherConfig& config, std::string_view abi) {
+  if (abi != "x86_64" && (abi != "arm64-v8a" || !Arm64Available())) return false;
+  auto& current = config.roblox;
+  if (current.abi == abi) return true;
+  auto& other = current.alternate;
+  std::swap(config.installed, other.installed);
+  std::swap(current.previous, other.previous);
+  std::swap(current.previous_snapshot, other.previous_snapshot);
+  std::swap(current.auto_update, other.auto_update);
+  std::swap(current.last_check, other.last_check);
+  current.abi = abi;
+  return true;
+}
+
 double ResolutionScaleOrDefault(double scale) { return IsValidResolutionScale(scale) ? scale : 1.0; }
 int BackgroundFpsOrDefault(std::int64_t fps) {
   return fps < kBackgroundFpsLeast || fps > kBackgroundFpsMost ? kBackgroundFpsDefault : static_cast<int>(fps);
@@ -179,6 +201,18 @@ Json ConfigToJson(const LauncherConfig& config) {
     roblox.Set("previous_snapshot", config.roblox.previous_snapshot);
   }
 
+  roblox.Set("abi", config.roblox.abi);
+  const auto& other = config.roblox.alternate;
+  if (other.installed.present() || other.previous.present() || other.last_check || !other.auto_update) {
+    auto& slot = roblox.Set("alternate", Json::MakeObject());
+    slot.Set("auto_update", other.auto_update);
+    slot.Set("last_check", other.last_check);
+    if (other.installed.present()) app_json(slot.Set("installed", Json::MakeObject()), other.installed);
+    if (other.previous.present()) {
+      app_json(slot.Set("previous", Json::MakeObject()), other.previous);
+      slot.Set("previous_snapshot", other.previous_snapshot);
+    }
+  }
   if (config.installed.present()) app_json(root.Set("installed", Json::MakeObject()), config.installed);
 
   root.Set("platform", kPlatformAndroid);
@@ -322,6 +356,19 @@ LauncherConfig ConfigFromJson(const Json& json, std::vector<std::string>* warnin
   };
 
   if (const Json* roblox = reader.Section("roblox")) {
+    reader.String(roblox, "roblox", "abi", &config.roblox.abi);
+    if (const auto* slot = roblox->Find("alternate"); slot && slot->is_object()) {
+      auto& other = config.roblox.alternate;
+      other.last_check = std::max<std::int64_t>(0, slot->GetInt("last_check", 0));
+      reader.Bool(slot, "roblox.alternate", "auto_update", &other.auto_update);
+      if (const auto* app = slot->Find("installed"); app && app->is_object()) {
+        other.installed = read_app(app, "roblox.alternate.installed");
+      }
+      if (const auto* previous = slot->Find("previous"); previous && previous->is_object()) {
+        other.previous = read_app(previous, "roblox.alternate.previous");
+        reader.String(slot, "roblox.alternate", "previous_snapshot", &other.previous_snapshot);
+      }
+    }
     reader.Bool(roblox, "roblox", "auto_update", &config.roblox.auto_update);
     reader.Bool(roblox, "roblox", "check_for_new_version", &config.roblox.check_for_new_version);
     if (const Json* last = roblox->Find("last_check"); last != nullptr && last->is_number()) {
@@ -338,6 +385,30 @@ LauncherConfig ConfigFromJson(const Json& json, std::vector<std::string>* warnin
     if (!app.package.empty()) config.installed = app;
   }
 
+
+  if (config.installed.present()) {
+    config.roblox.abi = config.installed.abi.empty() ? "x86_64" : config.installed.abi;
+  }
+  if (config.roblox.abi != "x86_64" && config.roblox.abi != "arm64-v8a") {
+    reader.Warn("Unsupported Android architecture. Using x86_64.");
+    config.roblox.abi = "x86_64";
+    config.installed = {};
+  }
+  const auto matches = [](const InstalledApp& app, std::string_view abi) {
+    return !app.present() || (app.abi.empty() ? abi == "x86_64" : app.abi == abi);
+  };
+  if (!matches(config.roblox.previous, config.roblox.abi)) {
+    config.roblox.previous = {};
+    config.roblox.previous_snapshot.clear();
+  }
+  auto& other = config.roblox.alternate;
+  const auto other_abi = config.roblox.abi == "arm64-v8a" ? "x86_64" : "arm64-v8a";
+  if (!matches(other.installed, other_abi)) other = {};
+  if (!matches(other.previous, other_abi)) {
+    other.previous = {};
+    other.previous_snapshot.clear();
+  }
+  if (!Arm64Available()) SelectAndroidAbi(config, "x86_64");
 
   if (const Json* ui = reader.Section("ui")) {
     reader.String(ui, "ui", "last_page", &config.last_page);

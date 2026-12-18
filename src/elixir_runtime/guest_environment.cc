@@ -6,6 +6,13 @@
 
 #include <windows.h>
 
+#include <iterator>
+#include <memory>
+
+#if defined(ELIXIR_RUNTIME_HAS_JNI)
+#include "jnivm/jnivm.h"
+#endif
+
 #include <mcpelauncher/linker.h>
 
 #include "bionic/export_table.h"
@@ -206,20 +213,88 @@ GuestEnvironmentStatus Initialize(const GuestEnvironmentOptions& options) {
 
 }
 
-bool EnsureAndroidDirectory(const std::string& guest_path) {
-  std::string host;
-  int guest_errno = 0;
-  bool read_only = false;
-  if (!bionic::vfs::ResolveToHost(guest_path, &host, &guest_errno, &read_only) || read_only) {
-    Log("Roblox start-up: " + guest_path + " is not a writable Android folder (errno " +
-        std::to_string(guest_errno) + ")");
-    return false;
+namespace {
+
+enum class AndroidPathAction { kEnsure, kMkdir, kMkdirs, kExists, kIsDirectory, kIsFile };
+
+bool AccessAndroidPath(const std::string& path, AndroidPathAction action) try {
+  using Action = AndroidPathAction;
+  if (path.empty() || path.front() != '/' || path.size() >= 4096 || path.rfind("//", 0) == 0 ||
+      path.find_first_of("\\:") != std::string::npos || path.find('\0') != std::string::npos) return false;
+  const std::string_view text(path);
+  for (std::size_t i = 1; i < text.size();) {
+    const auto end = text.find('/', i);
+    const auto component = text.substr(i, end - i);
+    if (component == "..") return false;
+    if (end == text.npos) break;
+    i = end + 1;
   }
-  std::error_code error;
-  std::filesystem::create_directories(PathFromUtf8(host), error);
-  if (error) Log("Roblox start-up: cannot create " + guest_path + ": " + error.message());
-  return !error;
+  const bool create = action == Action::kEnsure || action == Action::kMkdirs || action == Action::kMkdir;
+  std::string host;
+  int error = 0;
+  bool read_only = false;
+  if (!bionic::vfs::ResolveToHost(path, &host, &error, &read_only) || (create && read_only)) return false;
+  const auto guest = bionic::vfs::HostToGuest(host);
+  if (guest.empty() || guest.front() != '/' || guest.rfind("//", 0) == 0) return false;
+  const auto target = PathFromUtf8(host);
+  if (!target.is_absolute() || target == target.root_path()) return false;
+  auto current = target.root_path();
+  const auto parts = target.relative_path();
+  std::vector<std::unique_ptr<void, decltype(&CloseHandle)>> handles;
+  for (auto it = parts.begin(); it != parts.end(); ++it) {
+    current /= *it;
+    if (it == parts.begin() && target.root_name().native().rfind(L"\\\\", 0) == 0) continue;
+    const bool last = std::next(it) == parts.end();
+    const auto open = [&] {
+      return CreateFileW(current.c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
+                         OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    };
+    HANDLE handle = open();
+    if (handle == INVALID_HANDLE_VALUE) {
+      if (!create || (action == Action::kMkdir && !last) || GetLastError() != ERROR_FILE_NOT_FOUND) return false;
+      if (CreateDirectoryW(current.c_str(), nullptr)) {
+        if (last) return true;
+      } else if (GetLastError() != ERROR_ALREADY_EXISTS || (last && action != Action::kEnsure)) {
+        return false;
+      }
+      handle = open();
+      if (handle == INVALID_HANDLE_VALUE) return false;
+    }
+    std::unique_ptr<void, decltype(&CloseHandle)> held(handle, CloseHandle);
+    BY_HANDLE_FILE_INFORMATION info{};
+    if (!GetFileInformationByHandle(handle, &info) || (info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)) return false;
+    const bool directory = (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+    if (last) {
+      if (action == Action::kExists) return true;
+      if (action == Action::kIsFile) return !directory;
+      return directory && (action == Action::kIsDirectory || action == Action::kEnsure);
+    }
+    if (!directory) return false;
+    handles.push_back(std::move(held));
+  }
+  return false;
+} catch (...) {
+  return false;
 }
+
+}
+
+bool EnsureAndroidDirectory(const std::string& guest_path) {
+  return AccessAndroidPath(guest_path, AndroidPathAction::kEnsure);
+}
+
+#if defined(ELIXIR_RUNTIME_HAS_JNI)
+bool QueryAndroidFile(const std::string& guest_path, jnivm::FileOperation op) {
+  switch (op) {
+    case jnivm::FileOperation::kMkdir: return AccessAndroidPath(guest_path, AndroidPathAction::kMkdir);
+    case jnivm::FileOperation::kMkdirs: return AccessAndroidPath(guest_path, AndroidPathAction::kMkdirs);
+    case jnivm::FileOperation::kExists: return AccessAndroidPath(guest_path, AndroidPathAction::kExists);
+    case jnivm::FileOperation::kIsDirectory: return AccessAndroidPath(guest_path, AndroidPathAction::kIsDirectory);
+    case jnivm::FileOperation::kIsFile: return AccessAndroidPath(guest_path, AndroidPathAction::kIsFile);
+  }
+  return false;
+}
+#endif
 
 const GuestEnvironmentStatus& EnsureGuestEnvironment(const GuestEnvironmentOptions& options) {
   if (!g_initialized) {

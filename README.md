@@ -18,6 +18,8 @@ Leave **Settings → Graphics → Renderer** on **Automatic** to try Vulkan firs
 
 Windows Task Manager lists the launcher as `Elixir.exe` and each Roblox game process as **Elixir Game Client** (`ElixirGameClient.exe`). The launcher extracts the matching client automatically. Keep using the single launcher download for updates.
 
+Choose **x86_64** or **ARM** under **Settings → Installation → Architecture**. ARM runs the 64-bit Android build inside Elixir on x64 Windows. It is experimental and starts more slowly. The two builds install side by side. See [architecture and storage](docs/arm64.md) for setup, folder locations and testing.
+
 ## Desktop launcher
 
 Home shows the selected game and a **Continue** row from Elixir history on this PC. Select a cover and press **Play**. **Library** lists your activity, play time and available servers.

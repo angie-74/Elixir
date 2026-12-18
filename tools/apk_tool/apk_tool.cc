@@ -20,6 +20,7 @@
 #include "compat/elf_build_id.h"
 #include "compat/guest_abi.h"
 #include "update/android_manifest.h"
+#include "update/apk_abi.h"
 #include "update/apk_bundle.h"
 #include "update/apk_signature.h"
 #include "update/compatibility_catalog.h"
@@ -51,10 +52,10 @@ constexpr int kUsage = 2;
 void Usage(std::ostream& errors) {
   errors << "Usage: elixir_apk_tool COMMAND ...\n\n"
             "  verify  APK [--trust TRUST.json | --no-trust-pin]\n"
-            "  inspect APK [--trust TRUST.json]\n"
-            "  extract APK OUTPUT_DIR [--prefix PREFIX]\n"
+            "  inspect APK [--trust TRUST.json] [--abi x86_64|arm64-v8a]\n"
+            "  extract APK OUTPUT_DIR [--prefix PREFIX | --abi x86_64|arm64-v8a]\n"
             "          [--trust TRUST.json | --no-trust-pin]\n"
-            "  prepare WORKSPACE APK [APK...] [--trust TRUST.json]\n"
+            "  prepare WORKSPACE APK [APK...] [--trust TRUST.json] [--abi x86_64|arm64-v8a]\n"
             "          [--compat CATALOG.json | --version-name NAME\n"
             "           --version-code CODE [--build-id HEX]]\n"
             "  build-id ELF\n\n"
@@ -64,6 +65,7 @@ void Usage(std::ostream& errors) {
 }
 
 struct Options {
+  const update::ApkAbi* target = update::FindApkAbi(compat::kGuestAbi);
   std::vector<std::string> positional;
   std::map<std::string, std::string> values;
   std::set<std::string> flags;
@@ -86,6 +88,13 @@ Options Parse(const std::vector<std::string>& arguments, std::size_t first,
         return options;
       }
       options.values[argument] = arguments[++index];
+      if (argument == "--abi") {
+        options.target = update::FindApkAbi(arguments[index]);
+        if (!options.target) {
+          options.error = "--abi must be x86_64 or arm64-v8a";
+          return options;
+        }
+      }
     } else if (switches.count(argument) != 0) {
       options.flags.insert(argument);
     } else {
@@ -258,7 +267,7 @@ int Verify(const std::vector<std::string>& arguments, std::ostream& output,
 
 int Inspect(const std::vector<std::string>& arguments, std::ostream& output,
             std::ostream& errors) {
-  const Options options = Parse(arguments, 1, {"--trust"}, {});
+  const Options options = Parse(arguments, 1, {"--trust", "--abi"}, {});
   if (!options.error.empty() || options.positional.size() != 1) {
     if (!options.error.empty()) errors << "elixir_apk_tool: " << options.error << '\n';
     Usage(errors);
@@ -323,7 +332,8 @@ int Inspect(const std::vector<std::string>& arguments, std::ostream& output,
   for (const auto& [abi, entries] : abis) abi_names.push_back(abi);
   report["native_abis"] = std::move(abi_names);
   nlohmann::json libraries = nlohmann::json::array();
-  const auto guest = abis.find(std::string(compat::kGuestAbi));
+  report["selected_abi"] = options.target->name;
+  const auto guest = abis.find(std::string(options.target->name));
   if (guest != abis.end()) {
     for (const update::ZipEntry* entry : guest->second) {
       nlohmann::json library = {{"entry", entry->name},
@@ -357,8 +367,9 @@ int Inspect(const std::vector<std::string>& arguments, std::ostream& output,
 int Extract(const std::vector<std::string>& arguments, std::ostream& output,
             std::ostream& errors) {
   const Options options =
-      Parse(arguments, 1, {"--trust", "--prefix"}, {"--no-trust-pin"});
+      Parse(arguments, 1, {"--trust", "--prefix", "--abi"}, {"--no-trust-pin"});
   if (!options.error.empty() || options.positional.size() != 2 ||
+      (options.values.count("--prefix") && options.values.count("--abi")) ||
       (options.values.count("--trust") != 0 &&
        options.flags.count("--no-trust-pin") != 0)) {
     if (!options.error.empty()) errors << "elixir_apk_tool: " << options.error << '\n';
@@ -375,7 +386,7 @@ int Extract(const std::vector<std::string>& arguments, std::ostream& output,
   const std::string prefix =
       prefix_value != options.values.end()
           ? prefix_value->second
-          : "lib/" + std::string(compat::kGuestAbi) + "/";
+          : "lib/" + std::string(options.target->name) + "/";
   if (prefix.empty() || prefix.back() != '/' ||
       !update::IsSafeArchivePath(prefix)) {
     errors << "elixir_apk_tool: --prefix must be a safe directory prefix "
@@ -393,6 +404,15 @@ int Extract(const std::vector<std::string>& arguments, std::ostream& output,
   std::vector<std::string> certificates;
   if (!VerifiedAndTrusted(apk, options, &certificates, output, errors)) {
     return kFailure;
+  }
+  if (options.values.count("--abi")) {
+    const auto engine = update::ReadZipEntry(apk, options.target->engine, kMaximumLibraryBytes);
+    compat::elf64::Image image;
+    std::string detail;
+    if (!engine || !image.Parse(engine.bytes, &detail) || image.machine() != options.target->machine) {
+      errors << "elixir_apk_tool: missing or invalid " << options.target->name << " libroblox.so\n";
+      return kFailure;
+    }
   }
   std::size_t files = 0;
   std::string error;
@@ -442,7 +462,7 @@ int Prepare(const std::vector<std::string>& arguments, std::ostream& output,
             std::ostream& errors) {
   const Options options = Parse(
       arguments, 1,
-      {"--trust", "--compat", "--version-name", "--version-code", "--build-id"},
+      {"--trust", "--compat", "--version-name", "--version-code", "--build-id", "--abi"},
       {});
   const bool explicit_identity = options.values.count("--version-name") != 0 ||
                                  options.values.count("--version-code") != 0 ||
@@ -464,6 +484,7 @@ int Prepare(const std::vector<std::string>& arguments, std::ostream& output,
     archives.push_back(std::move(archive));
   }
   update::ExpectedPayloadIdentity expected;
+  expected.abi = options.target->name;
   if (explicit_identity) {
     expected.version_name = options.values.at("--version-name");
     if (!ParseUnsigned(options.values.at("--version-code"),
@@ -500,7 +521,7 @@ int Prepare(const std::vector<std::string>& arguments, std::ostream& output,
                                    ELIXIR_APK_DEFAULT_COMPATIBILITY_MANIFEST);
     }
     const update::CompatibilityCatalogResult catalog =
-        update::LoadCompatibilityCatalog(catalog_path);
+        update::LoadCompatibilityCatalog(catalog_path, options.target->name);
     if (!catalog) {
       errors << "elixir_apk_tool: compatibility: " << catalog.error << '\n';
       return kFailure;

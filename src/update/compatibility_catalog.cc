@@ -18,7 +18,7 @@
 #include <string>
 #include <string_view>
 
-#include "compat/guest_abi.h"
+#include "update/apk_abi.h"
 
 namespace mocktail::update {
 namespace {
@@ -89,8 +89,12 @@ bool ReadManifest(const std::filesystem::path& path, std::string* contents,
 }
 
 CompatibilityCatalogResult LoadCompatibilityCatalog(
-    const std::filesystem::path& path) {
+    const std::filesystem::path& path, std::string_view abi) {
   CompatibilityCatalogResult result;
+  if (!FindApkAbi(abi)) {
+    result.error = "unsupported APK ABI";
+    return result;
+  }
   std::string contents;
   if (!ReadManifest(path, &contents, &result.error)) {
     return result;
@@ -130,7 +134,7 @@ CompatibilityCatalogResult LoadCompatibilityCatalog(
         declared_abi == profile.end()
             ? std::string_view("x86_64")
             : std::string_view(declared_abi->get_ref<const std::string&>());
-    if (profile_abi != compat::kGuestAbi) continue;
+    if (profile_abi != abi) continue;
     if (!profile.contains("version_name") ||
         !profile["version_name"].is_string() ||
         !profile.contains("version_code") ||
@@ -141,6 +145,7 @@ CompatibilityCatalogResult LoadCompatibilityCatalog(
       return result;
     }
     SupportedPayloadProfile supported;
+    supported.abi = profile_abi;
     supported.version_name = profile["version_name"].get<std::string>();
     supported.version_code = profile["version_code"].get<std::uint64_t>();
     supported.elf_build_id = profile["elf_build_id"].get<std::string>();
