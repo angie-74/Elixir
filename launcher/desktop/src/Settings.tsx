@@ -310,8 +310,6 @@ const flagTitles: Record<string, string> = {
   FIntDebugForceMSAASamples: 'MSAA sample count',
   DFFlagDisableDPIScale: 'Disable display scaling in Roblox',
   FFlagDebugGraphicsPreferD3D11: 'Prefer Direct3D 11',
-  FFlagDebugGraphicsPreferVulkan: 'Prefer Vulkan',
-  FFlagDebugGraphicsPreferOpenGL: 'Prefer OpenGL',
   FFlagDebugSkyGray: 'Gray sky',
   DFFlagDebugPauseVoxelizer: 'Pause lighting updates',
   DFIntDebugFRMQualityLevelOverride: 'Graphics quality level override',
@@ -320,7 +318,28 @@ const flagTitles: Record<string, string> = {
   FIntGrassMovementReducedMotionFactor: 'Reduced grass motion',
 }
 
+// Descriptions follow the community Fast Flag list at
+// https://github.com/Dantezz025/Roblox-Fast-Flags
+const flagDescriptions: Record<string, string> = {
+  DFIntCSGLevelOfDetailSwitchingDistance: 'Force LOD on meshes: base switching distance',
+  DFIntCSGLevelOfDetailSwitchingDistanceL12: 'Force LOD on meshes: switching distance for levels 1-2',
+  DFIntCSGLevelOfDetailSwitchingDistanceL23: 'Force LOD on meshes: switching distance for levels 2-3',
+  DFIntCSGLevelOfDetailSwitchingDistanceL34: 'Force LOD on meshes: switching distance for levels 3-4',
+  FFlagHandleAltEnterFullscreenManually: 'Exclusive fullscreen',
+  DFFlagTextureQualityOverrideEnabled: 'High quality textures (levels 1-3)',
+  DFIntTextureQualityOverride: 'Texture quality level (1-3, 3 is highest quality)',
+  FIntDebugForceMSAASamples: 'Force MSAA (0, 1, 2, 4, 8 or 16 samples)',
+  DFFlagDisableDPIScale: 'Preserve rendering quality with display setting',
+  FFlagDebugGraphicsPreferD3D11: 'DirectX 11',
+  FFlagDebugSkyGray: 'Gray sky: only applies to games with the default skybox',
+  DFFlagDebugPauseVoxelizer: 'Pause Voxelizer / disable baked shadows',
+  DFIntDebugFRMQualityLevelOverride: 'Graphics quality level, used for Low Graphics - High Render Distance',
+  FIntFRMMaxGrassDistance: 'Remove grass: maximum grass distance (0 removes grass)',
+  FIntFRMMinGrassDistance: 'Remove grass: minimum grass distance (0 removes grass)',
+}
+
 const flagTitle = (name: string) => flagTitles[name] ?? name
+const flagDescription = (name: string) => flagDescriptions[name]
 
 // Numeric flags with a natural range use a slider instead of a text box.
 const flagSliders: Record<string, { min: number; max: number; step: number; fallback: number }> = {
@@ -338,7 +357,7 @@ function FlagEditor({ draft, update, reload, notify }: {
   const { original, values, raw, error } = draft
   const terms = query.toLowerCase().trim().split(/\s+/)
   const filtered = original.available.filter(({ name, group }) =>
-    terms.every(word => (name + ' ' + flagTitle(name) + ' ' + group).toLowerCase().includes(word)))
+    terms.every(word => (name + ' ' + flagTitle(name) + ' ' + flagDescription(name) + ' ' + group).toLowerCase().includes(word)))
   const groups = new Map<string, { presets: Preset[]; flags: typeof filtered }>()
   const group = (name: string) => {
     const key = name.trim() || 'Other'
@@ -444,12 +463,13 @@ function FlagEditor({ draft, update, reload, notify }: {
           const change = (value: string) => edit([name], value ? { [name]: value } : {})
           const value = /^(true|1)$/i.test(current) ? 'True' : /^(false|0)$/i.test(current) ? 'False' : current
           const title = flagTitle(name)
+          const description = flagDescription(name)
           const slider = flagSliders[name]
           const numeric = Number(current)
           const sliderValue = slider
             ? (current !== '' && Number.isFinite(numeric) ? Math.min(slider.max, Math.max(slider.min, numeric)) : slider.fallback)
             : 0
-          return <Row key={name} label={title} hint={title === name ? undefined : name}>
+          return <Row key={name} label={title} hint={description}>
             {type === 'bool' ? <Select label={name} value={value} options={[
               { id: '', name: 'Default' }, { id: 'True', name: 'True' }, { id: 'False', name: 'False' },
             ]} onChange={change} /> : slider ? <Range label={name} value={sliderValue} min={slider.min} max={slider.max}

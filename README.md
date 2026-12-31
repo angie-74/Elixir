@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  The Android version of Roblox as an ordinary Windows process, with a Tauri launcher.
+  The Android version of Roblox as an ordinary Windows process.
 </p>
 
 ## Install

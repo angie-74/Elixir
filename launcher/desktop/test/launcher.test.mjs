@@ -15,7 +15,7 @@ test('Home shows the Elixir hero and local history drives Play, search and rejoi
     config:{installed:{version_name:'2.750.2046',installed_at:'2026-12-24T10:00:00Z'}}}})
   await page.locator('.hero h1').waitFor()
   assert.equal(await page.locator('.hero h1').innerText(),'Elixir')
-  assert.equal(await page.locator('.hero-line').innerText(),'Stable 0.1.68')
+  assert.equal(await page.locator('.hero-line').innerText(),'Stable 0.1.69')
   assert.match(await page.locator('.hero-meta').innerText(),/^Roblox 2\.750\.2046 · updated .*2026/)
   assert.deepEqual(await page.locator('.hero-actions button').allTextContents(),['Play','Join'])
   await page.getByRole('heading',{name:/^Continue/}).waitFor()

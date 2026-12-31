@@ -22,9 +22,7 @@
       "DFFlagDebugPauseVoxelizer",
       "DFIntDebugFRMQualityLevelOverride",
       "FIntFRMMaxGrassDistance",
-      "FIntFRMMinGrassDistance",
-      "FFlagDebugGraphicsPreferVulkan",
-      "FFlagDebugGraphicsPreferOpenGL"
+      "FIntFRMMinGrassDistance"
     ],
     "User Interface": [
       "FIntGrassMovementReducedMotionFactor"

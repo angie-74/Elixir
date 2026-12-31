@@ -364,8 +364,6 @@ constexpr BuiltinEntry kBuiltinAllowlist[] = {
     {"Rendering and Graphics", "DFIntDebugFRMQualityLevelOverride"},
     {"Rendering and Graphics", "FIntFRMMaxGrassDistance"},
     {"Rendering and Graphics", "FIntFRMMinGrassDistance"},
-    {"Rendering and Graphics", "FFlagDebugGraphicsPreferVulkan"},
-    {"Rendering and Graphics", "FFlagDebugGraphicsPreferOpenGL"},
     {"User Interface", "FIntGrassMovementReducedMotionFactor"},
 };
 constexpr const char* kAllowlistSource =
