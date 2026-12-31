@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  Roblox for Android on Windows, with a Tauri launcher.
+  Roblox for Android on Windows.
 </p>
 
 ## Install
