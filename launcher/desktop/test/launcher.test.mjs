@@ -65,7 +65,7 @@ test('a selected recent game uses its own thumbnail as the full Home background'
   const page = await launch(t, {width:840, height:560, state:{activity},
     media:{banner100:banner, icon100:icon, icon201:icon}})
   assert.equal(await page.locator('.home-backdrop').count(), 0)
-  await button(page,'First game').click()
+  await page.getByRole('button', {name: /First game/}).click()
   await page.locator('.home-backdrop img').waitFor()
   assert.equal(await page.locator('.home-backdrop img').getAttribute('src'), banner)
   const backdrop = await page.locator('.home-backdrop').boundingBox()

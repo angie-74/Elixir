@@ -262,7 +262,7 @@ test('Fast Flags uses friendly labels for known flags while still saving the Rob
   const page = await settings(t, {
     'flags-read': flags,
     'flags-save': { ...flags, revision: 'second',
-      flags: { DFIntCSGLevelOfDetailSwitchingDistance: '500', FFlagDebugSkyGray: 'True' } },
+      flags: { DFIntCSGLevelOfDetailSwitchingDistance: '300', FFlagDebugSkyGray: 'True' } },
   })
   await section(page, 'Fast Flags')
   const geometry = page.locator('section.cfg-group').filter({ has: page.getByRole('heading', { name: 'Geometry', exact: true }) })
@@ -270,15 +270,20 @@ test('Fast Flags uses friendly labels for known flags while still saving the Rob
   assert.ok(await geometry.getByText('DFIntCSGLevelOfDetailSwitchingDistance', { exact: true }).isVisible())
   assert.ok(await geometry.getByText('Mesh detail distance (levels 1-2)', { exact: true }).isVisible())
   assert.ok(await geometry.getByText('DFIntCSGLevelOfDetailSwitchingDistanceL12', { exact: true }).isVisible())
+  const slider = page.getByRole('slider', { name: 'DFIntCSGLevelOfDetailSwitchingDistance', exact: true })
+  assert.equal(await slider.inputValue(), '250')
+  assert.equal(await slider.getAttribute('min'), '0')
+  assert.equal(await slider.getAttribute('max'), '1000')
   const rendering = page.locator('section.cfg-group').filter({ has: page.getByRole('heading', { name: 'Rendering and Graphics', exact: true }) })
   assert.ok(await rendering.getByText('Gray sky', { exact: true }).isVisible())
   await combo(page, 'FFlagDebugSkyGray').click()
   await option(page, 'True').click()
-  await page.getByLabel('DFIntCSGLevelOfDetailSwitchingDistance', { exact: true }).fill('500')
+  await slider.focus()
+  await slider.press('ArrowRight')
   await button(page, 'Save changes').click()
   await sent(page, 'flags-save')
   assert.deepEqual((await calls(page, 'flags-save'))[0].flags,
-    { DFIntCSGLevelOfDetailSwitchingDistance: '500', FFlagDebugSkyGray: 'True' })
+    { DFIntCSGLevelOfDetailSwitchingDistance: '300', FFlagDebugSkyGray: 'True' })
 })
 
 test('shortcut management polls and confirms removals, and About reads the selected report', async t => {

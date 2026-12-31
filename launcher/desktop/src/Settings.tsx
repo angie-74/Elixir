@@ -322,6 +322,14 @@ const flagTitles: Record<string, string> = {
 
 const flagTitle = (name: string) => flagTitles[name] ?? name
 
+// Numeric flags with a natural range use a slider instead of a text box.
+const flagSliders: Record<string, { min: number; max: number; step: number; fallback: number }> = {
+  DFIntCSGLevelOfDetailSwitchingDistance: { min: 0, max: 1000, step: 50, fallback: 250 },
+  DFIntCSGLevelOfDetailSwitchingDistanceL12: { min: 0, max: 1000, step: 50, fallback: 250 },
+  DFIntCSGLevelOfDetailSwitchingDistanceL23: { min: 0, max: 1000, step: 50, fallback: 250 },
+  DFIntCSGLevelOfDetailSwitchingDistanceL34: { min: 0, max: 1000, step: 50, fallback: 250 },
+}
+
 function FlagEditor({ draft, update, reload, notify }: {
   draft: FlagDraft; update: (next: FlagDraft) => void; reload: () => void; notify: Notify
 }) {
@@ -400,8 +408,7 @@ function FlagEditor({ draft, update, reload, notify }: {
         <Toggle label="Use Fast Flags" checked={draft.enabled} onChange={enabled => update({ ...draft, enabled })} />
       </Row>
     </Section>
-    <fieldset className="cfg-fields" disabled={!!error}>
-      <Section title="Flag editor">
+    <Section title="Flag editor">
         <Row label="Local overrides" hint={raw !== undefined ? 'Remove a key to restore its default.' : 'Clear a value to use the Roblox default.'}>
           <button type="button" className="cfg-button" disabled={!!error}
             onClick={() => update({ ...draft, raw: raw === undefined ? JSON.stringify(values, null, 2) : undefined })}>
@@ -426,7 +433,8 @@ function FlagEditor({ draft, update, reload, notify }: {
           </label>
           {!filtered.length && <div className="cfg-loading">No matching flags.</div>}
         </>}
-      </Section>
+    </Section>
+    <fieldset className="cfg-fields" disabled={!!error}>
       {raw === undefined && named.map(entries => <Section key={entries.name} title={entries.name}>
         {entries.presets.map(preset => <Row key={preset.id} label={preset.title} hint={[preset.description, preset.note].filter(Boolean).join(' ')}>
           {presetControl(preset)}
@@ -436,11 +444,18 @@ function FlagEditor({ draft, update, reload, notify }: {
           const change = (value: string) => edit([name], value ? { [name]: value } : {})
           const value = /^(true|1)$/i.test(current) ? 'True' : /^(false|0)$/i.test(current) ? 'False' : current
           const title = flagTitle(name)
+          const slider = flagSliders[name]
+          const numeric = Number(current)
+          const sliderValue = slider
+            ? (current !== '' && Number.isFinite(numeric) ? Math.min(slider.max, Math.max(slider.min, numeric)) : slider.fallback)
+            : 0
           return <Row key={name} label={title} hint={title === name ? undefined : name}>
             {type === 'bool' ? <Select label={name} value={value} options={[
               { id: '', name: 'Default' }, { id: 'True', name: 'True' }, { id: 'False', name: 'False' },
-            ]} onChange={change} /> : <input className="cfg-input" aria-label={name} value={current} placeholder="Default"
-              spellCheck={false} onChange={e => change(e.target.value)} />}
+            ]} onChange={change} /> : slider ? <Range label={name} value={sliderValue} min={slider.min} max={slider.max}
+              step={slider.step} suffix="" text={current === '' ? 'Default' : current} onChange={next => change(String(next))} />
+              : <input className="cfg-input" aria-label={name} value={current} placeholder="Default"
+                spellCheck={false} onChange={e => change(e.target.value)} />}
           </Row>
         })}
       </Section>)}
