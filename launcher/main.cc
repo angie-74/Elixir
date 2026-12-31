@@ -273,40 +273,29 @@ int RunUninstall(const InstallEnvironment& environment, const std::wstring& loca
   return 0;
 }
 
+// Elixir installs itself as an app without a separate installer window: the
+// downloaded executable copies itself to the default install location, registers
+// itself and starts the installed copy with the same arguments.
 int RunInstall(const InstallEnvironment& environment, const StartFlags& flags, int argc, LPWSTR* argv) {
   NamedLock lock(L"Local\\Elixir.Installer");
   if (!lock.owned) {
     if (!flags.quiet) Tell(T(L"Please wait for installation to finish."));
     return 0;
   }
-  if (flags.quiet) {
-    InstallRequest request;
-    request.source = ExecutablePath();
-    request.location = DefaultInstallLocation(environment);
-    request.version = kVersion;
-    std::wstring error;
-    if (!InstallElixir(request, environment, &error)) return kInstallFailed;
-    StartProgram(InstalledExecutable(request.location), ArgumentsWithout(argc, argv, kQuietFlag));
-    return 0;
+  InstallRequest request;
+  request.source = ExecutablePath();
+  request.location = DefaultInstallLocation(environment);
+  request.version = kVersion;
+  std::wstring error;
+  if (!InstallElixir(request, environment, &error)) {
+    if (!flags.quiet) Tell(error.empty() ? std::wstring(T(L"Elixir couldn’t install itself.")) : error);
+    return kInstallFailed;
   }
-  ui::AppOptions options;
-  options.mode = ui::AppMode::kInstaller;
-  options.install_environment = environment;
-  options.install_source = ExecutablePath();
-  ui::InstallerOutcome outcome;
-  {
-    ui::App app(options);
-    if (!app.Create()) {
-      ShowBox(T(L"Elixir couldn’t open its window."), MB_ICONERROR);
-      return kInstallFailed;
-    }
-    RunWindow(app);
-    outcome = app.installer_outcome();
+  const std::wstring installed = InstalledExecutable(request.location);
+  if (!StartProgram(installed, ArgumentsWithout(argc, argv, kQuietFlag))) {
+    if (!flags.quiet) Tell(T(L"Elixir installed, but its installed copy couldn’t start."));
+    return kInstallFailed;
   }
-  if (!outcome.finished) return kInstallCancelled;
-  const std::wstring installed = InstalledExecutable(outcome.location);
-  if (outcome.action == ui::InstallerAction::kSettings) StartProgram(installed, {kSettingsFlag});
-  if (outcome.action == ui::InstallerAction::kLaunch) StartProgram(installed, {kPlayerFlag});
   return 0;
 }
 
@@ -416,7 +405,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     if (flags.uninstall) {
       code = RunUninstall(environment, location, flags.quiet);
     } else if (location.empty()) {
-      // Elixir is an installed app: running it without an installation opens the installer.
+      // Elixir installs itself as an app the first time it runs and opens the installed copy.
       code = RunInstall(environment, flags, argc, argv);
     } else {
       const std::wstring installed = InstalledExecutable(location);

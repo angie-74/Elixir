@@ -4,85 +4,107 @@
   flex: 1;
   min-height: 0;
   height: 100%;
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: 186px minmax(0, 1fr);
   color: var(--text);
   background:
-    radial-gradient(620px 340px at 82% 0%, #2f7df612, transparent 70%),
-    #141416;
-  font-size: 14px;
-  line-height: 1.45;
+    radial-gradient(560px 300px at 86% 0%, #2f7df610, transparent 70%),
+    #131315;
+  font-size: 13px;
+  line-height: 1.42;
   text-align: left;
   color-scheme: dark;
   outline: none;
-  animation: settings-in .24s var(--ease);
+  animation: settings-in .22s var(--ease);
   overflow: hidden;
 }
 .settings-layout, .settings-layout * { box-sizing: border-box }
 
-/* Top tab bar */
-.cfg-tabs {
+/* Compact sidebar */
+.cfg-side {
   display: flex;
-  align-items: stretch;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  background: #17171a;
+  border-right: 1px solid var(--line);
+}
+.cfg-side-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   flex: none;
-  height: 56px;
-  padding: 0 4px;
-  overflow-x: auto;
-  overflow-y: hidden;
-  background: #18181b;
-  border-bottom: 1px solid var(--line);
+  height: 46px;
+  padding: 0 12px;
+}
+.cfg-side-head img { width: 21px; height: 21px; border-radius: 6px; flex: none }
+.cfg-side-head strong { font-size: 12.5px; font-weight: 650; letter-spacing: -.015em; color: #f1f1f4 }
+.cfg-tabs {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 2px 8px 10px;
+  overflow-y: auto;
+  overflow-x: hidden;
   scrollbar-width: none;
 }
 .cfg-tab {
   position: relative;
-  flex: 1 0 auto;
-  display: inline-flex;
+  flex: none;
+  display: flex;
   align-items: center;
-  justify-content: center;
-  gap: 7px;
-  height: 100%;
-  padding: 0 clamp(9px, 1.25vw, 16px);
-  border-radius: 0;
-  border-right: 1px solid #ffffff0c;
-  color: #9898a2;
+  justify-content: flex-start;
+  gap: 9px;
+  width: 100%;
+  height: 32px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: #9d9da7;
   font-size: 12.5px;
-  font-weight: 560;
+  font-weight: 540;
   letter-spacing: -.01em;
+  text-align: left;
   white-space: nowrap;
-  transition: color .16s, background .18s;
+  transition: color .15s, background .16s;
 }
-.cfg-tab:last-child { border-right: 0 }
-.cfg-tab svg { color: #82828c; transition: color .18s, transform .22s var(--ease) }
-.cfg-tab:hover { color: #f0f0f3; background: #ffffff06 }
+.cfg-tab svg { color: #7f7f8a; transition: color .16s }
+.cfg-tab:hover { color: #f0f0f3; background: #ffffff08 }
 .cfg-tab:hover svg { color: #d6d6dd }
-.cfg-tab[aria-current=page] { color: white; background: #ffffff0a }
+.cfg-tab[aria-current=page] { color: white; background: #2f7df61c; font-weight: 590 }
 .cfg-tab[aria-current=page] svg { color: var(--accent) }
-.cfg-tab[aria-current=page]::after {
-  content: ''; position: absolute; left: 18%; right: 18%; bottom: 0; height: 2px;
-  border-radius: 2px 2px 0 0; background: var(--accent);
+.cfg-tab[aria-current=page]::before {
+  content: ''; position: absolute; left: 0; top: 8px; bottom: 8px; width: 2px;
+  border-radius: 2px; background: var(--accent);
 }
 .cfg-tab:enabled:active { transform: none }
-.cfg-tab:focus-visible { outline-offset: -3px }
+.cfg-tab:focus-visible { outline-offset: -2px }
 
-/* Settings page header */
+/* Main pane */
 .cfg-main { flex: 1; min-height: 0; display: flex; flex-direction: column; container-type: inline-size; min-width: 0 }
 .cfg-topbar {
   flex: none;
-  display: grid;
-  grid-template-columns: 1fr auto 1fr;
+  display: flex;
   align-items: center;
-  height: 62px;
-  padding: 0 clamp(16px, 2.4vw, 28px);
+  justify-content: space-between;
+  gap: 10px;
+  height: 46px;
+  padding: 0 10px 0 clamp(14px, 2vw, 22px);
+  border-bottom: 1px solid #ffffff0b;
+  background: #151518;
   min-height: 0;
 }
-.cfg-top-spacer { height: 100% }
 .cfg-heading {
-  margin: 0; text-align: center; font-size: 15px; font-weight: 630; letter-spacing: -.012em;
-  color: #f1f1f4; animation: cfg-title-in .22s var(--ease); white-space: nowrap;
+  margin: 0; font-size: 14px; font-weight: 650; letter-spacing: -.015em;
+  color: #f3f3f5; animation: cfg-title-in .2s var(--ease); white-space: nowrap;
+  overflow: hidden; text-overflow: ellipsis;
 }
-.cfg-top-actions { justify-self: end; display: flex; align-items: center; gap: 6px }
+.cfg-top-actions { display: flex; align-items: center; gap: 5px; flex: none }
 .cfg-round {
-  width: 32px; height: 32px; border-radius: 50%; background: #1f1f23; color: #cfcfd7;
+  width: 28px; height: 28px; border-radius: 50%; background: #1f1f23; color: #cfcfd7;
   border: 1px solid #ffffff0d; transition: background .18s, color .18s, transform .2s var(--ease);
 }
 .cfg-round:hover { background: #2b2b31; color: white }
@@ -92,12 +114,12 @@
 /* Scroll area */
 .cfg-body {
   flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain;
-  scroll-behavior: smooth; padding: 0 clamp(18px, 4vw, 56px) 34px; scroll-padding-block: 16px;
+  scroll-behavior: smooth; padding: 2px clamp(14px, 2vw, 24px) 22px; scroll-padding-block: 10px;
   outline: none;
 }
 .cfg-page {
-  max-width: 800px; margin: 0 auto; padding: 2px 0 10px;
-  animation: cfg-page-in .22s var(--ease);
+  max-width: 860px; margin: 0 auto; padding: 0 0 8px;
+  animation: cfg-page-in .2s var(--ease);
 }
 .cfg-main, .cfg-page, .cfg-fields, .cfg-name { min-width: 0; min-height: 0 }
 .cfg-fields { display: block; border: 0; padding: 0; margin: 0 }
@@ -107,70 +129,70 @@
 .settings-layout :focus-visible { outline: 2px solid #ffffffb8; outline-offset: 2px }
 
 /* Sections & rows */
-.cfg-group { margin: 22px 0 0 }
-.cfg-fields > .cfg-group:first-child, .cfg-group:first-child { margin-top: 2px }
+.cfg-group { margin: 15px 0 0 }
+.cfg-fields > .cfg-group:first-child, .cfg-group:first-child { margin-top: 4px }
 .cfg-group h3 {
-  margin: 0 0 9px 3px; font-size: 14.5px; font-weight: 650; line-height: 1.5;
-  letter-spacing: -.018em; color: #f2f2f5;
+  margin: 0 0 6px 2px; font-size: 13px; font-weight: 650; line-height: 1.45;
+  letter-spacing: -.015em; color: #f2f2f5;
 }
 .cfg-rows {
-  background: #1b1b1e;
-  border: 1px solid #ffffff0d;
-  border-radius: 16px;
+  background: #1a1a1d;
+  border: 1px solid #ffffff0c;
+  border-radius: 12px;
   overflow: hidden;
   box-shadow: 0 1px 0 #ffffff05 inset;
 }
 .cfg-row {
-  display: flex; align-items: center; justify-content: space-between; gap: 16px;
-  min-height: 62px; padding: 13px 20px;
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  min-height: 47px; padding: 8px 14px;
 }
 .cfg-rows > * + *, .cfg-rows .cfg-row + .cfg-row { border-top: 1px solid #ffffff0a }
 .cfg-name { overflow-wrap: anywhere; flex: 1 1 auto; text-align: left }
-.cfg-name > span { display: block; color: #f3f3f5; font-weight: 560; font-size: 13.5px; letter-spacing: -.012em }
+.cfg-name > span { display: block; color: #f3f3f5; font-weight: 560; font-size: 12.5px; letter-spacing: -.01em }
 .cfg-name small, .cfg-loading, .cfg-notice, .cfg-footer > span {
-  font-size: 12px; line-height: 1.5; color: #8f8f99; font-weight: 450;
+  font-size: 11.5px; line-height: 1.42; color: #8f8f99; font-weight: 450;
 }
-.cfg-name small { display: block; margin-top: 3px; max-width: 62ch; overflow-wrap: anywhere }
-.cfg-loading { padding: 15px 20px }
+.cfg-name small { display: block; margin-top: 2px; max-width: 64ch; overflow-wrap: anywhere }
+.cfg-loading { padding: 12px 14px }
 .cfg-discord { align-items: flex-start }
 .cfg-discord > svg { flex: none; margin-top: 1px; color: #8f8f99 }
 .cfg-discord .cfg-name > span { display: flex; gap: 6px; align-items: center; font-weight: 630; animation: cfg-page-in .19s var(--ease) }
 .cfg-discord .cfg-name small { max-width: none }
-.cfg-discord .cfg-name .cfg-discord-restart { color: #e8e8ed; margin-top: 7px }
+.cfg-discord .cfg-name .cfg-discord-restart { color: #e8e8ed; margin-top: 5px }
 
 .cfg-actions, .cfg-actions form, .cfg-tools, .cfg-footer, .cfg-notice, .cfg-slider, .cfg-search, .cfg-stepper {
-  display: flex; align-items: center; gap: 9px;
+  display: flex; align-items: center; gap: 7px;
 }
-.cfg-actions, .cfg-actions form { justify-content: flex-end; flex-wrap: wrap; min-width: 0; max-width: 62% }
+.cfg-actions, .cfg-actions form { justify-content: flex-end; flex-wrap: wrap; min-width: 0; max-width: 64% }
 .cfg-actions { flex: none }
 .cfg-actions form { max-width: 100% }
-.cfg-tools { padding: 12px 18px }
+.cfg-tools { padding: 9px 14px }
 
 /* Buttons & inputs */
 .settings-layout :is(.cfg-button, .cfg-input, .cfg-search, .cfg-json) {
   background: #ffffff0b; border: 1px solid #ffffff12; color: #f1f1f4;
-  border-radius: 10px; font-size: 12.5px; min-height: 34px; padding: 6px 12px;
+  border-radius: 8px; font-size: 12px; min-height: 29px; padding: 4px 10px;
   transition: border-color .14s, background .14s, transform .14s, color .14s;
 }
 .settings-layout .cfg-button {
-  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
-  white-space: nowrap; font-weight: 560; min-height: 34px; padding: 6px 13px;
+  display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+  white-space: nowrap; font-weight: 560; min-height: 29px; padding: 4px 11px;
 }
 .settings-layout .cfg-button:enabled:hover { background: #26262b; border-color: #ffffff24; color: white }
 .settings-layout .cfg-button:enabled:active { transform: scale(.97) }
-.settings-layout .cfg-primary { background: var(--accent); color: white; border-color: transparent; box-shadow: 0 4px 14px #2f7df630 }
+.settings-layout .cfg-primary { background: var(--accent); color: white; border-color: transparent; box-shadow: 0 3px 12px #2f7df62c }
 .settings-layout .cfg-primary:enabled:hover { background: var(--accent-hover); border-color: transparent; color: white }
-.settings-layout .cfg-input { width: clamp(116px, 24cqw, 200px); min-width: 0; background: #101013; height: 34px }
+.settings-layout .cfg-input { width: clamp(106px, 22cqw, 184px); min-width: 0; background: #101013; height: 29px }
 
 /* Select */
 button.cfg-select[role=combobox], .cfg-fps {
-  display: inline-flex; align-items: center; justify-content: space-between; gap: 9px;
-  min-height: 34px; padding: 6px 10px 6px 12px; background: transparent;
-  border: 1px solid transparent; border-radius: 10px; color: #f1f1f4; font-size: 13px;
+  display: inline-flex; align-items: center; justify-content: space-between; gap: 8px;
+  min-height: 29px; padding: 4px 8px 4px 10px; background: transparent;
+  border: 1px solid transparent; border-radius: 8px; color: #f1f1f4; font-size: 12.5px;
   font-weight: 560; text-align: left; transition: background .16s, border-color .16s;
 }
 button.cfg-select[role=combobox] {
-  width: auto; min-width: 0; max-width: min(300px, 44cqw);
+  width: auto; min-width: 0; max-width: min(290px, 44cqw);
 }
 button.cfg-select[role=combobox] > span { flex: 0 1 auto }
 button.cfg-select[role=combobox]:enabled:active { transform: none }
@@ -182,60 +204,58 @@ button.cfg-select:enabled > svg { flex: none; color: #9c9ca6; transition: transf
 button.cfg-select:enabled:hover > svg { color: #e2e2e8 }
 button.cfg-select[aria-expanded=true]:enabled > svg { transform: rotate(180deg) }
 button.cfg-select > span { animation: cfg-choice-in .19s var(--ease, ease-out) }
-@keyframes cfg-choice-in { from { opacity: .3; transform: translateY(3px) } to { opacity: 1; transform: none } }
+@keyframes cfg-choice-in { from { opacity: .3; transform: translateY(2px) } to { opacity: 1; transform: none } }
 .cfg-select > span, .cfg-menu [role=option] > span {
   min-width: 0; white-space: nowrap; text-overflow: ellipsis; overflow: hidden;
 }
 .cfg-menu {
-  position: fixed; z-index: 100; width: max-content; max-width: min(400px, 100vw - 16px); margin: 0; padding: 5px;
-  overflow: auto; overscroll-behavior: contain; background: rgb(26 26 30 / 90%);
-  backdrop-filter: blur(26px) saturate(108%); border: 1px solid #ffffff22; border-radius: 13px;
-  box-shadow: 0 16px 40px #0006, 0 3px 10px #0003, inset 0 1px #ffffff08; font-size: 13px;
-  text-align: left; list-style: none; color: #efeff2; animation: cfg-menu-in .18s var(--ease, ease-out);
+  position: fixed; z-index: 100; width: max-content; max-width: min(380px, 100vw - 16px); margin: 0; padding: 4px;
+  overflow: auto; overscroll-behavior: contain; background: rgb(25 25 29 / 92%);
+  backdrop-filter: blur(24px) saturate(108%); border: 1px solid #ffffff22; border-radius: 11px;
+  box-shadow: 0 14px 36px #0006, 0 3px 9px #0003, inset 0 1px #ffffff08; font-size: 12.5px;
+  text-align: left; list-style: none; color: #efeff2; animation: cfg-menu-in .17s var(--ease, ease-out);
 }
 .cfg-menu [role=option] {
-  display: flex; justify-content: space-between; align-items: center; min-height: 34px; gap: 16px;
-  padding: 7px 10px; cursor: pointer; border-radius: 8px; transition: background .1s;
+  display: flex; justify-content: space-between; align-items: center; min-height: 30px; gap: 14px;
+  padding: 5px 9px; cursor: pointer; border-radius: 7px; transition: background .1s;
 }
 .cfg-menu [aria-selected=true] { font-weight: 600; color: white }
 .cfg-menu [aria-selected=true] .cfg-mark path { animation: cfg-draw .23s .06s var(--ease, ease-out) backwards }
 .cfg-menu [role=option] > span { transition: transform .17s var(--ease, ease-out) }
-.cfg-menu [data-active=true] > span { transform: translateX(3px) }
-.cfg-menu [role=option]:active > span { transform: translateX(3px) scale(.98); transform-origin: left }
+.cfg-menu [data-active=true] > span { transform: translateX(2px) }
+.cfg-menu [role=option]:active > span { transform: translateX(2px) scale(.98); transform-origin: left }
 .cfg-menu [data-active=true] { background: #ffffff18 }
 .cfg-menu [role=option]:active { background: #ffffff26 }
 @keyframes cfg-draw { from { stroke-dashoffset: 1.25 } to { stroke-dashoffset: 0 } }
-@keyframes cfg-menu-in { from { opacity: 0; transform: scale(.985,.945) } to { opacity: 1; transform: none } }
+@keyframes cfg-menu-in { from { opacity: 0; transform: scale(.985,.95) } to { opacity: 1; transform: none } }
 body:has(.app[data-motion=false]) :is(.cfg-menu,.cfg-menu *) { animation: none !important; transition: none !important }
 
 /* FPS input */
-.cfg-fps { width: 112px; gap: 8px; padding-block: 0; cursor: text; font-variant-numeric: tabular-nums }
-.cfg-fps span { color: #8f8f99; font-size: 10.5px; font-weight: 650; letter-spacing: .05em }
+.cfg-fps { width: 98px; gap: 7px; padding-block: 0; cursor: text; font-variant-numeric: tabular-nums }
+.cfg-fps span { color: #8f8f99; font-size: 10px; font-weight: 650; letter-spacing: .05em }
 .cfg-fps:focus-within { border-color: #ffffff40 }
 .cfg-fps:has(input:invalid) { border-color: #f29e89 }
 .cfg-fps:has(input:disabled) { cursor: not-allowed; opacity: .5 }
-.settings-layout .cfg-fps input {
-  width: 100%; padding: 6px 0; border: none; outline: none; background: none; text-align: right;
-}
+.settings-layout .cfg-fps input { width: 100%; padding: 4px 0; border: none; outline: none; background: none; text-align: right; font-size: 12.5px }
 .settings-layout .cfg-fps input:disabled { opacity: 1 }
 .cfg-fps input::placeholder { color: #7f7f89; font-weight: 450 }
 
 /* Switch */
 button.cfg-switch {
   position: relative; display: inline-flex; align-items: center; justify-content: flex-start;
-  flex: none; width: 44px; height: 24px; padding: 2px; border-radius: 999px;
+  flex: none; width: 38px; height: 22px; padding: 2px; border-radius: 999px;
   background: #34343a; border: 1px solid #ffffff14;
   transition: background-color .22s var(--ease), border-color .2s;
 }
 button.cfg-switch:enabled:active { transform: none }
 .cfg-switch-knob {
-  display: grid; place-items: center; width: 18px; height: 18px; border-radius: 50%;
-  background: #fff; color: transparent; box-shadow: 0 1px 4px #0008, 0 0 0 .5px #0003;
-  transition: transform .24s var(--ease), background .2s, color .2s;
+  display: grid; place-items: center; width: 16px; height: 16px; border-radius: 50%;
+  background: #fff; color: transparent; box-shadow: 0 1px 3px #0008, 0 0 0 .5px #0003;
+  transition: transform .22s var(--ease), background .2s, color .2s;
 }
-.cfg-switch-knob .cfg-mark { width: 11px; height: 11px }
+.cfg-switch-knob .cfg-mark { width: 10px; height: 10px }
 .cfg-switch[aria-checked=true] { background: var(--accent); border-color: transparent }
-.cfg-switch[aria-checked=true] .cfg-switch-knob { transform: translateX(20px); color: var(--accent) }
+.cfg-switch[aria-checked=true] .cfg-switch-knob { transform: translateX(16px); color: var(--accent) }
 .cfg-switch:hover:enabled { border-color: #ffffff33 }
 .cfg-switch[aria-checked=true]:hover:enabled { background: var(--accent-hover) }
 .cfg-switch:disabled { opacity: .4 }
@@ -243,45 +263,45 @@ button.cfg-switch:enabled:active { transform: none }
 .cfg-menu .cfg-mark { color: currentColor }
 
 /* Slider */
-.cfg-slider { min-width: 0; gap: 11px }
+.cfg-slider { min-width: 0; gap: 9px }
 .cfg-slider output {
-  min-width: 50px; max-width: 118px; overflow-wrap: anywhere; text-align: center; padding: 4px 8px;
-  border-radius: 8px; background: #ffffff0a; border: 1px solid #ffffff0c; color: #e9e9ee;
-  font-size: 12px; font-weight: 560; font-variant-numeric: tabular-nums;
+  min-width: 44px; max-width: 108px; overflow-wrap: anywhere; text-align: center; padding: 2px 6px;
+  border-radius: 7px; background: #ffffff0a; border: 1px solid #ffffff0c; color: #e9e9ee;
+  font-size: 11.5px; font-weight: 560; font-variant-numeric: tabular-nums;
   transition: background-color .16s, color .16s, transform .2s var(--ease);
 }
-.cfg-slider:has(input:is(:focus-visible,:active)) output { background: #ffffff1e; color: white; transform: scale(1.04) }
+.cfg-slider:has(input:is(:focus-visible,:active)) output { background: #ffffff1e; color: white; transform: scale(1.03) }
 .cfg-slider:has(input:disabled) output { color: var(--muted) }
 .settings-layout .cfg-slider input {
-  width: clamp(96px, 23cqw, 210px); min-width: 52px; height: 28px; appearance: none; margin: 0; padding: 0;
+  width: clamp(88px, 20cqw, 176px); min-width: 48px; height: 24px; appearance: none; margin: 0; padding: 0;
   background: transparent; border: 0; border-radius: 8px; touch-action: pan-y;
 }
 .cfg-slider input::-webkit-slider-runnable-track {
-  height: 5px; border-radius: 6px;
+  height: 4px; border-radius: 6px;
   background: linear-gradient(to right, var(--accent) var(--position), #ffffff1f var(--position));
   box-shadow: inset 0 0 0 1px #ffffff08;
 }
 .cfg-slider input::-webkit-slider-thumb {
-  appearance: none; margin-top: -5.5px; width: 16px; height: 16px; border-radius: 50%;
-  background: #fff; border: 1px solid #ffffffd0; box-shadow: 0 1px 4px #0008, 0 0 0 1px #0002;
+  appearance: none; margin-top: -5px; width: 14px; height: 14px; border-radius: 50%;
+  background: #fff; border: 1px solid #ffffffd0; box-shadow: 0 1px 3px #0008, 0 0 0 1px #0002;
   transition: transform .16s, box-shadow .16s;
 }
 .cfg-slider input:hover:enabled::-webkit-slider-thumb,
 .cfg-slider input:focus-visible::-webkit-slider-thumb {
-  transform: scale(1.08); box-shadow: 0 1px 5px #0007, 0 0 0 5px #2f7df633;
+  transform: scale(1.08); box-shadow: 0 1px 4px #0007, 0 0 0 4px #2f7df633;
 }
 .cfg-slider input:active:enabled::-webkit-slider-thumb {
-  transform: scale(.98); box-shadow: 0 1px 5px #0006, 0 0 0 6px #2f7df644;
+  transform: scale(.98); box-shadow: 0 1px 4px #0006, 0 0 0 5px #2f7df644;
 }
 
 /* Stepper */
-.cfg-stepper { gap: 7px }
+.cfg-stepper { gap: 5px }
 .cfg-stepper output {
-  min-width: 54px; text-align: right; font-size: 13.5px; font-weight: 580; color: #f1f1f4;
-  font-variant-numeric: tabular-nums; white-space: nowrap; padding-right: 3px;
+  min-width: 46px; text-align: right; font-size: 12.5px; font-weight: 580; color: #f1f1f4;
+  font-variant-numeric: tabular-nums; white-space: nowrap; padding-right: 2px;
 }
 button.cfg-step {
-  width: 30px; height: 30px; border-radius: 50%; background: #ffffff0b; border: 1px solid #ffffff12;
+  width: 26px; height: 26px; border-radius: 50%; background: #ffffff0b; border: 1px solid #ffffff12;
   color: #d9d9e0; transition: background .16s, color .16s, border-color .16s;
 }
 button.cfg-step:hover:enabled { background: #ffffff1e; color: white; border-color: #ffffff26 }
@@ -289,43 +309,43 @@ button.cfg-step:enabled:active { transform: scale(.92) }
 
 /* Notices, footer, misc */
 .cfg-notice {
-  margin: 12px 0; padding: 11px 14px; border: 1px solid #ffffff12; border-radius: 12px;
-  background: #1b1b1e; font-size: 12.5px;
+  margin: 8px 0; padding: 8px 11px; border: 1px solid #ffffff12; border-radius: 9px;
+  background: #1a1a1d; font-size: 12px;
 }
 .cfg-notice > svg { color: #f0b45a }
 .cfg-notice > span, .cfg-footer > span { flex: 1; overflow-wrap: anywhere; color: #c9c9d1 }
 .cfg-rows > .cfg-notice { border: 0; border-radius: 0; margin: 0; background: transparent }
 .cfg-footer {
-  flex: none; animation: row-in .19s var(--ease); padding: 11px max(clamp(18px, 4vw, 56px), calc((100% - 800px) / 2));
-  border-top: 1px solid var(--line); background: #17171a; justify-content: flex-end;
+  flex: none; animation: row-in .18s var(--ease); padding: 8px clamp(14px, 2vw, 24px);
+  border-top: 1px solid var(--line); background: #151518; justify-content: flex-end;
 }
 .cfg-footer .cfg-error { color: #ff9a9e }
-.settings-layout .cfg-search { margin: 0 16px 12px; background: #101013; color: var(--muted); height: 36px; padding: 0 11px; border-radius: 10px }
-.settings-layout .cfg-search input { background: transparent; border: 0; outline: none; color: var(--text); flex: 1; min-width: 0; font-size: 13px; height: 32px }
-.cfg-search span { font-variant-numeric: tabular-nums; font-size: 12px }
+.settings-layout .cfg-search { margin: 0 12px 9px; background: #101013; color: var(--muted); height: 31px; padding: 0 9px; border-radius: 8px }
+.settings-layout .cfg-search input { background: transparent; border: 0; outline: none; color: var(--text); flex: 1; min-width: 0; font-size: 12.5px; height: 27px }
+.cfg-search span { font-variant-numeric: tabular-nums; font-size: 11.5px }
 .cfg-search:focus-within { border-color: #ffffff40 }
 .cfg-reader, .settings-layout .cfg-json {
-  margin: 0; padding: 15px 18px; font: 12px/1.6 Consolas, 'Cascadia Mono', monospace; max-height: 320px;
-  user-select: text; white-space: pre-wrap; overflow-wrap: anywhere; color: #b9b9c3; background: #1b1b1e;
+  margin: 0; padding: 11px 14px; font: 11.5px/1.55 Consolas, 'Cascadia Mono', monospace; max-height: 280px;
+  user-select: text; white-space: pre-wrap; overflow-wrap: anywhere; color: #b9b9c3; background: #1a1a1d;
 }
 .cfg-rows > .cfg-reader { background: transparent }
 .settings-layout .cfg-json {
-  display: block; background: #101013; color: var(--text); width: calc(100% - 32px); height: 280px;
-  margin: 0 16px 16px; resize: vertical; border: 1px solid #ffffff12; border-radius: 10px;
+  display: block; background: #101013; color: var(--text); width: calc(100% - 24px); height: 240px;
+  margin: 0 12px 12px; resize: vertical; border: 1px solid #ffffff12; border-radius: 8px;
 }
 .settings-layout .cfg-json[aria-invalid=true] { border-color: #ba7867 }
 
 /* Shared progress rows (Installation, Developer) */
 .cfg-group .install-catalog, .cfg-group .install-pages, .cfg-group .install-progress,
-.cfg-group .install-error { display: flex; align-items: center; gap: 10px }
+.cfg-group .install-error { display: flex; align-items: center; gap: 8px }
 .cfg-group .install-catalog small, .cfg-group .install-pages span {
-  color: var(--muted); font-size: 12px; font-weight: 450; font-variant-numeric: tabular-nums;
+  color: var(--muted); font-size: 11.5px; font-weight: 450; font-variant-numeric: tabular-nums;
 }
-.cfg-group .install-pages { margin-left: auto; gap: 5px }
-.cfg-group .install-pages span { margin-right: 6px }
-.cfg-group .install-pages .cfg-button { padding: 0; min-width: 29px; width: 29px; height: 29px; min-height: 29px }
+.cfg-group .install-pages { margin-left: auto; gap: 4px }
+.cfg-group .install-pages span { margin-right: 5px }
+.cfg-group .install-pages .cfg-button { padding: 0; min-width: 26px; width: 26px; height: 26px; min-height: 26px }
 .cfg-group .install-progress, .cfg-group .install-error {
-  padding: 10px 20px; font-size: 12.5px; color: var(--text); background: transparent;
+  padding: 7px 14px; font-size: 12px; color: var(--text); background: transparent;
   font-variant-numeric: tabular-nums; overflow-wrap: anywhere;
 }
 .cfg-rows > .install-progress, .cfg-rows > .install-error { background: transparent }
@@ -333,23 +353,31 @@ button.cfg-step:enabled:active { transform: scale(.92) }
 .cfg-group .install-error > svg { flex: none; color: #f3b678 }
 .cfg-group .install-error > button { margin-left: auto }
 
-@keyframes settings-in { from { opacity: 0; transform: translateY(6px) } }
-@keyframes cfg-title-in { from { opacity: .3; transform: translateY(3px) } }
-@keyframes cfg-page-in { from { opacity: .46; transform: translateY(5px) } }
+@keyframes settings-in { from { opacity: 0; transform: translateY(5px) } }
+@keyframes cfg-title-in { from { opacity: .3; transform: translateY(2px) } }
+@keyframes cfg-page-in { from { opacity: .46; transform: translateY(4px) } }
 
-@container (max-width: 600px) {
-  .cfg-row { padding: 12px 15px; gap: 12px }
+@container (max-width: 560px) {
+  .cfg-row { padding: 8px 12px; gap: 10px }
   .cfg-row:has(.cfg-slider, .cfg-input, .cfg-select, .cfg-button, .cfg-fps, .cfg-stepper) { flex-wrap: wrap }
-  .cfg-row:has(.cfg-input, .cfg-select, .cfg-button, .cfg-fps) .cfg-name { min-width: min(100%, 140px) }
+  .cfg-row:has(.cfg-input, .cfg-select, .cfg-button, .cfg-fps) .cfg-name { min-width: min(100%, 136px) }
   .cfg-actions { max-width: 100% }
-  .cfg-footer { padding: 10px 15px }
+  .cfg-footer { padding: 8px 12px }
 }
 
-@media (max-width: 760px) {
-  .cfg-tab { padding-inline: 11px; gap: 6px; font-size: 12.5px }
+@media (max-width: 720px) {
+  .settings-layout { grid-template-columns: 54px minmax(0, 1fr) }
+  .cfg-side-head { justify-content: center; padding: 0 }
+  .cfg-side-head strong, .cfg-tab span { display: none }
+  .cfg-tab { justify-content: center; padding: 0; height: 34px }
+  .cfg-tab[aria-current=page]::before { display: none }
+  .cfg-tabs { padding-inline: 6px }
 }
-@media (max-height: 620px) {
-  .cfg-tabs { height: 50px }
-  .cfg-topbar { height: 52px }
-  .cfg-row { min-height: 56px; padding-block: 11px }
+@media (max-height: 600px) {
+  .cfg-side-head { height: 40px }
+  .cfg-topbar { height: 42px }
+  .cfg-tab { height: 29px }
+  .cfg-tabs { gap: 1px; padding-bottom: 6px }
+  .cfg-row { min-height: 43px; padding-block: 6px }
+  .cfg-group { margin-top: 12px }
 }

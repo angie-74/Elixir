@@ -9,10 +9,9 @@
 ## Install
 
 Download `Elixir.exe` from the [latest release](https://github.com/angie-74/Elixir/releases/latest) and run it.
-Elixir installs itself as an app: the first run opens the installer and
-**Install & play** on Home installs Roblox. Launching a newer `Elixir.exe`
-upgrades the installed copy. Run `Elixir.exe --install` to open the installer
-directly.
+Elixir installs itself as an app automatically on first launch (no separate
+installer window) and opens Home; **Install & play** on Home installs Roblox.
+Launching a newer `Elixir.exe` upgrades the installed copy.
 
 Elixir needs 64-bit Windows 10 or 11 and the Microsoft Edge WebView2 Runtime. A GPU with native Vulkan support is recommended.
 

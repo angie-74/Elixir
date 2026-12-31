@@ -451,8 +451,8 @@ export default function Settings({ state, section, onSection, onClose, notify, r
     const nav = tabs.current
     const active = nav?.querySelector<HTMLElement>('.cfg-tab[aria-current="page"]')
     if (!nav || !active) return
-    const left = active.offsetLeft - (nav.clientWidth - active.offsetWidth) / 2
-    nav.scrollTo({ left: Math.max(0, left), behavior: 'smooth' })
+    const top = active.offsetTop - (nav.clientHeight - active.offsetHeight) / 2
+    nav.scrollTo({ top: Math.max(0, top), behavior: 'smooth' })
   }, [page])
 
   useEffect(() => {
@@ -755,25 +755,30 @@ export default function Settings({ state, section, onSection, onClose, notify, r
   }
 
   return <div className="settings-layout" role="dialog" aria-label="Settings" tabIndex={-1}>
-    <nav ref={tabs} className="cfg-tabs" aria-label="Settings sections" data-tauri-drag-region="">
-      {pages.map(([name, label, Icon]) => <button key={name} type="button" className="cfg-tab"
-        aria-current={page === name ? 'page' : undefined} onClick={() => onSection(name)} title={label}>
-        <Icon size={17} /><span>{label}</span>
-      </button>)}
-    </nav>
+    <aside className="cfg-side">
+      <div className="cfg-side-head" data-tauri-drag-region="">
+        <img src="/elixir.png" alt="" draggable={false} />
+        <strong>Settings</strong>
+      </div>
+      <nav ref={tabs} className="cfg-tabs" aria-label="Settings sections">
+        {pages.map(([name, label, Icon]) => <button key={name} type="button" className="cfg-tab"
+          aria-current={page === name ? 'page' : undefined} onClick={() => onSection(name)} title={label}>
+          <Icon size={16} /><span>{label}</span>
+        </button>)}
+      </nav>
+    </aside>
     <div className="cfg-main">
       <header className="cfg-topbar" data-tauri-drag-region="">
-        <span className="cfg-top-spacer" data-tauri-drag-region="" />
         <h2 key={page} className="cfg-heading">{current[1]}</h2>
         <div className="cfg-top-actions">
           <button type="button" className="cfg-round" aria-label="Previous section" title="Previous section" onClick={() => step(-1)}>
-            <CaretUp size={17} weight="bold" />
+            <CaretUp size={15} weight="bold" />
           </button>
           <button type="button" className="cfg-round" aria-label="Next section" title="Next section" onClick={() => step(1)}>
-            <CaretDown size={17} weight="bold" />
+            <CaretDown size={15} weight="bold" />
           </button>
           <button type="button" className="cfg-round cfg-close" aria-label="Back to Home" title="Back to Home (Esc)" onClick={onClose}>
-            <X size={18} weight="bold" />
+            <X size={16} weight="bold" />
           </button>
         </div>
       </header>

@@ -252,7 +252,7 @@ test('oversized profile photos stay circular and fit the toolbar and dropdown at
     await page.setViewportSize({width,height:650})
     await page.mouse.move(1,1)
     const image=person=>person===primary ? '/elixir.png' : '/elixir.png#other'
-    await check(pill.locator('img'),28,image(current))
+    await check(pill.locator('img'),26,image(current))
     if (width===1200) {
       const name=await pill.locator('b').boundingBox()
       const photo=await pill.locator('img').boundingBox()
@@ -262,7 +262,7 @@ test('oversized profile photos stay circular and fit the toolbar and dropdown at
     await check(row(page,next).locator('.profile-picture img'),36,image(next))
     await row(page,next).click()
     await menu(page).waitFor({state:'hidden'})
-    await check(pill.locator('img'),28,image(next))
+    await check(pill.locator('img'),26,image(next))
   }
 })
 

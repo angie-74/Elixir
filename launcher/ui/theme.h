@@ -105,10 +105,10 @@ inline constexpr float kNavSlideMs = 220.0f;
 inline constexpr float kImageFadeMs = 200.0f;
 inline constexpr float kProgressMs = 240.0f;
 
-inline constexpr float kWindowWidth = 1180.0f;
-inline constexpr float kWindowHeight = 760.0f;
-inline constexpr float kMinWindowWidth = 900.0f;
-inline constexpr float kMinWindowHeight = 600.0f;
+inline constexpr float kWindowWidth = 960.0f;
+inline constexpr float kWindowHeight = 640.0f;
+inline constexpr float kMinWindowWidth = 760.0f;
+inline constexpr float kMinWindowHeight = 520.0f;
 
 }
 
