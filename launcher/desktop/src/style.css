@@ -71,9 +71,25 @@ img {pointer-events:none; display:block}
 .circle-btn.close:hover {background:#c8393f; border-color:transparent; color:white}
 .circle-btn:enabled:active {transform:scale(.93)}
 
+/* Selected game thumbnail fills the window behind the launcher */
+.home.has-game { background: #0d0d10 }
+.home-backdrop { position: fixed; inset: 0; z-index: -1; overflow: hidden; pointer-events: none; }
+.home-backdrop::after {
+  content: ''; position: absolute; inset: 0;
+  background:
+    linear-gradient(90deg, #0a0a0eef 0%, #0a0a0ed6 30%, #0a0a0e66 62%, #0a0a0e1c 100%),
+    linear-gradient(0deg, #0a0a0ee8 0%, #0a0a0e29 30%, #0a0a0e14 62%, #0a0a0e5c 100%);
+}
+.home-backdrop img {
+  width: 100%; height: 100%; object-fit: cover; object-position: center;
+  animation: backdrop-in .5s var(--ease) backwards;
+}
+.home-backdrop img.icon-fallback { filter: blur(22px) saturate(1.1) brightness(.72); transform: scale(1.25); opacity: .85 }
+@keyframes backdrop-in { from { opacity: 0; transform: scale(1.045) } }
+
 /* Home hero */
 .home {
-  flex:1; min-height:0; display:flex; flex-direction:column; gap:8px; position:relative;
+  flex:1; min-height:0; display:flex; flex-direction:column; gap:8px; position:relative; isolation:isolate;
   padding:0 var(--pad) 14px;
   background:
     radial-gradient(520px 320px at 82% 32%, #2f7df618, transparent 68%),

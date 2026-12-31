@@ -4,7 +4,7 @@ import {
 } from '@phosphor-icons/react'
 import { confirmAction, openLink, type Data, type Game } from './bridge'
 import { Dialog } from './Controls'
-import { Cover } from './Games'
+import { Cover, useCover } from './Games'
 
 type HomeProps = {
   games: Game[]
@@ -129,6 +129,9 @@ function Recents({ games, selection, select, search, state, send }: Pick<HomePro
 export default function Home({ games, state, version, send, select, selection, search }: HomeProps) {
   const [joining, setJoining] = useState(false)
   const game = games.find(item => item.place === selection)
+  const banner = useCover(game, 'banner')
+  const icon = useCover(game, 'icon')
+  const backdrop = banner || icon
   const installed = !!state.config?.installed?.version_name
   const label = game?.title.match(/^\[([^\]]+)\]\s*(.+)$/u)
   const title = game ? (label?.[2] || game.title) : 'Elixir'
@@ -142,7 +145,10 @@ export default function Home({ games, state, version, send, select, selection, s
     if (game) void send(installed ? 'replay' : 'play-place', { place: game.place })
     else void send('play')
   }
-  return <main className="home">
+  return <main className={'home' + (game ? ' has-game' : '')}>
+    {game && backdrop && <div className="home-backdrop" aria-hidden="true" key={game.place + (banner ? 'banner' : 'icon')}>
+      <img src={backdrop} alt="" draggable={false} className={banner ? '' : 'icon-fallback'} />
+    </div>}
     <section className={'hero' + (game ? ' has-game' : '')} key={game?.place || 'elixir'}>
       <div className="hero-copy">
         {label && <strong className="edition">{label[1]}</strong>}

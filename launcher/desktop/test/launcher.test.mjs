@@ -15,7 +15,7 @@ test('Home shows the Elixir hero and local history drives Play, search and rejoi
     config:{installed:{version_name:'2.750.2046',installed_at:'2026-12-24T10:00:00Z'}}}})
   await page.locator('.hero h1').waitFor()
   assert.equal(await page.locator('.hero h1').innerText(),'Elixir')
-  assert.equal(await page.locator('.hero-line').innerText(),'Stable 0.1.66')
+  assert.equal(await page.locator('.hero-line').innerText(),'Stable 0.1.68')
   assert.match(await page.locator('.hero-meta').innerText(),/^Roblox 2\.750\.2046 · updated .*2026/)
   assert.deepEqual(await page.locator('.hero-actions button').allTextContents(),['Play','Join'])
   await page.getByRole('heading',{name:/^Continue/}).waitFor()
@@ -57,6 +57,27 @@ test('the full recent game rail is selectable and spans the Elixir hero at the m
   }))
   assert.ok(!bounds.overflow)
   assert.ok(bounds.shelf <= bounds.height)
+})
+
+test('a selected recent game uses its own thumbnail as the full Home background', async t => {
+  const banner = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="768" height="432"><rect width="768" height="432" fill="#2f7df6"/></svg>')
+  const icon = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="150" height="150"><rect width="150" height="150" fill="#f0a23c"/></svg>')
+  const page = await launch(t, {width:840, height:560, state:{activity},
+    media:{banner100:banner, icon100:icon, icon201:icon}})
+  assert.equal(await page.locator('.home-backdrop').count(), 0)
+  await button(page,'First game').click()
+  await page.locator('.home-backdrop img').waitFor()
+  assert.equal(await page.locator('.home-backdrop img').getAttribute('src'), banner)
+  const backdrop = await page.locator('.home-backdrop').boundingBox()
+  assert.ok(backdrop.width >= 840 && backdrop.height >= 560, 'thumbnail fills the Home background')
+  assert.equal(await page.locator('.home.has-game').count(), 1)
+  await button(page,'Second game').click()
+  await page.locator('.home-backdrop img').waitFor()
+  assert.equal(await page.locator('.home-backdrop img').getAttribute('src'), icon)
+  assert.ok(await page.locator('.home-backdrop img.icon-fallback').isVisible())
+  await page.keyboard.press('Escape')
+  await page.waitForFunction(() => !document.querySelector('.home-backdrop'))
+  assert.equal(await page.locator('.home.has-game').count(), 0)
 })
 
 test('an empty profile launches directly without an extra dialog', async t => {

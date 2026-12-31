@@ -297,6 +297,31 @@ function parseFlags(draft: FlagDraft, text: string, merge = false) {
   return next
 }
 
+// Friendly names for well-known Roblox flags. Roblox still receives the original
+// flag keys; only the label shown in the editor changes.
+const flagTitles: Record<string, string> = {
+  DFIntCSGLevelOfDetailSwitchingDistance: 'Mesh detail distance (base)',
+  DFIntCSGLevelOfDetailSwitchingDistanceL12: 'Mesh detail distance (levels 1-2)',
+  DFIntCSGLevelOfDetailSwitchingDistanceL23: 'Mesh detail distance (levels 2-3)',
+  DFIntCSGLevelOfDetailSwitchingDistanceL34: 'Mesh detail distance (levels 3-4)',
+  FFlagHandleAltEnterFullscreenManually: 'Alt+Enter fullscreen',
+  DFFlagTextureQualityOverrideEnabled: 'Texture quality override',
+  DFIntTextureQualityOverride: 'Texture quality level',
+  FIntDebugForceMSAASamples: 'MSAA sample count',
+  DFFlagDisableDPIScale: 'Disable display scaling in Roblox',
+  FFlagDebugGraphicsPreferD3D11: 'Prefer Direct3D 11',
+  FFlagDebugGraphicsPreferVulkan: 'Prefer Vulkan',
+  FFlagDebugGraphicsPreferOpenGL: 'Prefer OpenGL',
+  FFlagDebugSkyGray: 'Gray sky',
+  DFFlagDebugPauseVoxelizer: 'Pause lighting updates',
+  DFIntDebugFRMQualityLevelOverride: 'Graphics quality level override',
+  FIntFRMMaxGrassDistance: 'Maximum grass distance',
+  FIntFRMMinGrassDistance: 'Minimum grass distance',
+  FIntGrassMovementReducedMotionFactor: 'Reduced grass motion',
+}
+
+const flagTitle = (name: string) => flagTitles[name] ?? name
+
 function FlagEditor({ draft, update, reload, notify }: {
   draft: FlagDraft; update: (next: FlagDraft) => void; reload: () => void; notify: Notify
 }) {
@@ -305,12 +330,17 @@ function FlagEditor({ draft, update, reload, notify }: {
   const { original, values, raw, error } = draft
   const terms = query.toLowerCase().trim().split(/\s+/)
   const filtered = original.available.filter(({ name, group }) =>
-    terms.every(word => (name + ' ' + group).toLowerCase().includes(word)))
-  const groups = new Map<string, Preset[]>()
-  for (const preset of original.presets) {
-    if (!groups.has(preset.group)) groups.set(preset.group, [])
-    groups.get(preset.group)!.push(preset)
+    terms.every(word => (name + ' ' + flagTitle(name) + ' ' + group).toLowerCase().includes(word)))
+  const groups = new Map<string, { presets: Preset[]; flags: typeof filtered }>()
+  const group = (name: string) => {
+    const key = name.trim() || 'Other'
+    if (!groups.has(key)) groups.set(key, { presets: [], flags: [] })
+    return groups.get(key)!
   }
+  for (const preset of original.presets) group(preset.group).presets.push(preset)
+  for (const item of filtered) group(item.group || '').flags.push(item)
+  const named = Array.from(groups, ([name, entries]) => ({ name, ...entries }))
+    .filter(entries => entries.presets.length || entries.flags.length)
 
   useEffect(() => {
     function find(e: KeyboardEvent) {
@@ -371,49 +401,50 @@ function FlagEditor({ draft, update, reload, notify }: {
       </Row>
     </Section>
     <fieldset className="cfg-fields" disabled={!!error}>
-      {Array.from(groups, ([group, presets]) => <Section key={group} title={group}>
-        {presets.map(preset => <Row key={preset.id} label={preset.title} hint={[preset.description, preset.note].filter(Boolean).join(' ')}>
+      <Section title="Flag editor">
+        <Row label="Local overrides" hint={raw !== undefined ? 'Remove a key to restore its default.' : 'Clear a value to use the Roblox default.'}>
+          <button type="button" className="cfg-button" disabled={!!error}
+            onClick={() => update({ ...draft, raw: raw === undefined ? JSON.stringify(values, null, 2) : undefined })}>
+            {raw === undefined ? 'Edit JSON' : 'List view'}
+          </button>
+          <button type="button" className="cfg-button" disabled={!!error} onClick={() => void importJson()}>
+            <FileArrowUp size={15} /> Import JSON
+          </button>
+        </Row>
+        {raw !== undefined ? <>
+          <textarea aria-label="Fast Flags JSON" className="cfg-json" spellCheck={false} value={raw}
+            aria-invalid={!!error} onChange={e => {
+              const text = e.target.value
+              try { update({ ...draft, raw: text, values: parseFlags(draft, text), error: undefined }) }
+              catch (problem) { update({ ...draft, raw: text, error: describe(problem) }) }
+            }} />
+          {error && <Notice>{error}</Notice>}
+        </> : <>
+          <label className="cfg-search"><MagnifyingGlass size={17} />
+            <input id="flag-search" ref={search} type="search" placeholder="Search flags by name or group" aria-label="Search flags" value={query}
+              onChange={e => setQuery(e.target.value)} /><span>{filtered.length}</span>
+          </label>
+          {!filtered.length && <div className="cfg-loading">No matching flags.</div>}
+        </>}
+      </Section>
+      {raw === undefined && named.map(entries => <Section key={entries.name} title={entries.name}>
+        {entries.presets.map(preset => <Row key={preset.id} label={preset.title} hint={[preset.description, preset.note].filter(Boolean).join(' ')}>
           {presetControl(preset)}
         </Row>)}
-      </Section>)}
-    </fieldset>
-    <Section title="Flag editor">
-      <Row label="Local overrides" hint={raw !== undefined ? 'Remove a key to restore its default.' : 'Clear a value to use the Roblox default.'}>
-        <button type="button" className="cfg-button" disabled={!!error}
-          onClick={() => update({ ...draft, raw: raw === undefined ? JSON.stringify(values, null, 2) : undefined })}>
-          {raw === undefined ? 'Edit JSON' : 'List view'}
-        </button>
-        <button type="button" className="cfg-button" disabled={!!error} onClick={() => void importJson()}>
-          <FileArrowUp size={15} /> Import JSON
-        </button>
-      </Row>
-      {raw !== undefined ? <>
-        <textarea aria-label="Fast Flags JSON" className="cfg-json" spellCheck={false} value={raw}
-          aria-invalid={!!error} onChange={e => {
-            const text = e.target.value
-            try { update({ ...draft, raw: text, values: parseFlags(draft, text), error: undefined }) }
-            catch (problem) { update({ ...draft, raw: text, error: describe(problem) }) }
-          }} />
-        {error && <Notice>{error}</Notice>}
-      </> : <>
-        <label className="cfg-search"><MagnifyingGlass size={17} />
-          <input id="flag-search" ref={search} type="search" placeholder="Search flags by name or group" aria-label="Search flags" value={query}
-            onChange={e => setQuery(e.target.value)} /><span>{filtered.length}</span>
-        </label>
-        {!filtered.length && <div className="cfg-loading">No matching flags.</div>}
-        {filtered.map(({ name, type, group }) => {
+        {entries.flags.map(({ name, type }) => {
           const current = values[name] ?? ''
           const change = (value: string) => edit([name], value ? { [name]: value } : {})
           const value = /^(true|1)$/i.test(current) ? 'True' : /^(false|0)$/i.test(current) ? 'False' : current
-          return <Row key={name} label={name} hint={group}>
+          const title = flagTitle(name)
+          return <Row key={name} label={title} hint={title === name ? undefined : name}>
             {type === 'bool' ? <Select label={name} value={value} options={[
               { id: '', name: 'Default' }, { id: 'True', name: 'True' }, { id: 'False', name: 'False' },
             ]} onChange={change} /> : <input className="cfg-input" aria-label={name} value={current} placeholder="Default"
               spellCheck={false} onChange={e => change(e.target.value)} />}
           </Row>
         })}
-      </>}
-    </Section>
+      </Section>)}
+    </fieldset>
   </>
 }
 

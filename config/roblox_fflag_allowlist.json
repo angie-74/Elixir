@@ -11,7 +11,7 @@
       "DFIntCSGLevelOfDetailSwitchingDistanceL23",
       "DFIntCSGLevelOfDetailSwitchingDistanceL34"
     ],
-    "Rendering": [
+    "Rendering and Graphics": [
       "FFlagHandleAltEnterFullscreenManually",
       "DFFlagTextureQualityOverrideEnabled",
       "DFIntTextureQualityOverride",

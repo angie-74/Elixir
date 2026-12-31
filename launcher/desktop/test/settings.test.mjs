@@ -218,6 +218,12 @@ test('Fast Flags combines presets, local search and validated JSON with revision
     'flags-save': { ...flags, revision: 'second', flags: { FFlagExample: 'True' } },
   })
   await section(page, 'Fast Flags')
+  const group = name => page.locator('section.cfg-group').filter({ has: page.getByRole('heading', { name, exact: true }) })
+  assert.ok(await group('Geometry').getByRole('checkbox', { name: 'Example preset', exact: true }).isVisible())
+  assert.ok(await group('Geometry').getByRole('combobox', { name: 'FFlagExample', exact: true }).isVisible())
+  assert.ok(await group('Quality').getByLabel('DFIntQuality').isVisible())
+  assert.equal(await page.getByRole('heading', { name: 'Geometry flags', exact: true }).count(), 0)
+  assert.equal(await page.getByRole('heading', { name: 'Quality flags', exact: true }).count(), 0)
   await check(page, 'Example preset').click()
   assert.equal(await check(page, 'Example preset').locator('path').getAttribute('pathLength'), '1')
   await page.keyboard.press('Control+f')
@@ -241,6 +247,38 @@ test('Fast Flags combines presets, local search and validated JSON with revision
   const request = (await calls(page, 'flags-save'))[0]
   assert.equal(request.revision, 'first')
   assert.deepEqual(request.flags, { DFIntQuality: null, FFlagExample: 'True' })
+})
+
+test('Fast Flags uses friendly labels for known flags while still saving the Roblox flag keys', async t => {
+  const flags = {
+    enabled: true, revision: 'first', flags: {},
+    available: [
+      { name: 'DFIntCSGLevelOfDetailSwitchingDistance', type: 'int', group: 'Geometry' },
+      { name: 'DFIntCSGLevelOfDetailSwitchingDistanceL12', type: 'int', group: 'Geometry' },
+      { name: 'FFlagDebugSkyGray', type: 'bool', group: 'Rendering and Graphics' },
+    ],
+    presets: [],
+  }
+  const page = await settings(t, {
+    'flags-read': flags,
+    'flags-save': { ...flags, revision: 'second',
+      flags: { DFIntCSGLevelOfDetailSwitchingDistance: '500', FFlagDebugSkyGray: 'True' } },
+  })
+  await section(page, 'Fast Flags')
+  const geometry = page.locator('section.cfg-group').filter({ has: page.getByRole('heading', { name: 'Geometry', exact: true }) })
+  assert.ok(await geometry.getByText('Mesh detail distance (base)', { exact: true }).isVisible())
+  assert.ok(await geometry.getByText('DFIntCSGLevelOfDetailSwitchingDistance', { exact: true }).isVisible())
+  assert.ok(await geometry.getByText('Mesh detail distance (levels 1-2)', { exact: true }).isVisible())
+  assert.ok(await geometry.getByText('DFIntCSGLevelOfDetailSwitchingDistanceL12', { exact: true }).isVisible())
+  const rendering = page.locator('section.cfg-group').filter({ has: page.getByRole('heading', { name: 'Rendering and Graphics', exact: true }) })
+  assert.ok(await rendering.getByText('Gray sky', { exact: true }).isVisible())
+  await combo(page, 'FFlagDebugSkyGray').click()
+  await option(page, 'True').click()
+  await page.getByLabel('DFIntCSGLevelOfDetailSwitchingDistance').fill('500')
+  await button(page, 'Save changes').click()
+  await sent(page, 'flags-save')
+  assert.deepEqual((await calls(page, 'flags-save'))[0].flags,
+    { DFIntCSGLevelOfDetailSwitchingDistance: '500', FFlagDebugSkyGray: 'True' })
 })
 
 test('shortcut management polls and confirms removals, and About reads the selected report', async t => {

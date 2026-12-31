@@ -76,10 +76,6 @@
 .cfg-tab:hover svg { color: #d6d6dd }
 .cfg-tab[aria-current=page] { color: white; background: #2f7df61c; font-weight: 590 }
 .cfg-tab[aria-current=page] svg { color: var(--accent) }
-.cfg-tab[aria-current=page]::before {
-  content: ''; position: absolute; left: 0; top: 8px; bottom: 8px; width: 2px;
-  border-radius: 2px; background: var(--accent);
-}
 .cfg-tab:enabled:active { transform: none }
 .cfg-tab:focus-visible { outline-offset: -2px }
 
@@ -370,7 +366,6 @@ button.cfg-step:enabled:active { transform: scale(.92) }
   .cfg-side-head { justify-content: center; padding: 0 }
   .cfg-side-head strong, .cfg-tab span { display: none }
   .cfg-tab { justify-content: center; padding: 0; height: 34px }
-  .cfg-tab[aria-current=page]::before { display: none }
   .cfg-tabs { padding-inline: 6px }
 }
 @media (max-height: 600px) {
