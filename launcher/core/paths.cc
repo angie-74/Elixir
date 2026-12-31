@@ -53,9 +53,9 @@ LauncherPaths LauncherPathsForDataRoot(const std::wstring& exe_dir, const std::w
 }
 
 LauncherPaths ResolveLauncherPaths(const std::wstring& exe_dir, const std::wstring& local_app_data) {
-  const bool portable = !exe_dir.empty() && PathIsFile(JoinPath(exe_dir, kPortableMarker));
-  const std::wstring data_root = portable ? JoinPath(exe_dir, L"data") : JoinPath(local_app_data, L"Elixir");
-  return LauncherPathsForDataRoot(exe_dir, data_root, portable);
+  // Elixir is an installed app: its data always lives in LocalAppData. The old
+  // portable marker beside the executable no longer moves the data folder.
+  return LauncherPathsForDataRoot(exe_dir, JoinPath(local_app_data, L"Elixir"), false);
 }
 
 LauncherPaths CurrentLauncherPaths() { return ResolveLauncherPaths(ExecutableDirectory(), LocalAppDataDirectory()); }

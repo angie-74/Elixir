@@ -21,5 +21,5 @@ test('Fast Flags scrolls smoothly in both directions without a visible scrollbar
     {selector,end:result.top+result.travel})
   await body.evaluate(node => node.dispatchEvent(new WheelEvent('wheel',{bubbles:true,cancelable:true,deltaY:-120})))
   await page.waitForFunction(selector => document.querySelector(selector).scrollTop === 0,selector)
-  assert.equal(await page.locator('.topbar').evaluate(n=>getComputedStyle(n).borderBottomWidth),'0px')
+  assert.equal(await page.locator('.cfg-tabs').evaluate(n=>getComputedStyle(n).borderBottomWidth),'1px')
 })

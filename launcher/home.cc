@@ -137,6 +137,7 @@ std::string App::HomeAction(std::string_view request) {
   if (action == "about-read" || action == "about-report") return DesktopAbout(*data);
   if (action.rfind("install-", 0) == 0) return DesktopInstall(*data);
   if (action.rfind("shortcuts-", 0) == 0) return DesktopShortcuts(*data);
+  if (action.rfind("dev-", 0) == 0) return DesktopDeveloper(*data);
   const auto account_selection_busy = [this] {
     return overlay_.open || account_picker_.open() || AccountMenuOpen() || opening_window_ ||
            switching_ || preparing_assets_ || putting_assets_back_ || runtime_.stopping ||

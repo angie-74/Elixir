@@ -2447,6 +2447,18 @@ void App::InstallDownloadedUpdate() {
   update_.stage = UpdateFlow::Stage::kInstalling;
   Invalidate();
   if (options_.test_mode) return;
+  if (!options_.installed) {
+    update_.stage = UpdateFlow::Stage::kFailed;
+    update_.error_title = T(L"Elixir couldn’t update");
+    update_.error = T(L"Launcher updates need Elixir installed as an app.");
+    if (update_.play_after) {
+      update_.play_after = false;
+      CloseLaunchProgress();
+      PlayFromMenu();
+    }
+    Invalidate();
+    return;
+  }
   const std::vector<std::wstring> arguments = {kUpgradeFlag, kWaitFlag, std::to_wstring(GetCurrentProcessId()),
                                                update_.play_after ? kPlayerFlag : kSettingsFlag};
   std::wstring command = BuildCommandLine(update_.staged.file, arguments);

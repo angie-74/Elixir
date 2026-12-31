@@ -1,0 +1,45 @@
+.developer { display: block; min-width: 0 }
+.developer .cfg-actions .cfg-button svg { color: inherit }
+.developer .install-progress .progress-track {
+  flex: 1; min-width: 60px; max-width: 45%; margin-left: auto;
+}
+
+.shell-heading {
+  display: flex; align-items: center; justify-content: space-between;
+  margin: 0 3px 9px 0;
+}
+.shell-heading h3 { margin: 0 }
+.shell-clear {
+  height: 28px; padding: 0 10px; border-radius: 8px; font-size: 11.5px; font-weight: 560;
+  color: #b4b4be; background: transparent; border: 1px solid #ffffff0f; gap: 5px;
+  transition: background .16s, color .16s, border-color .16s;
+}
+.shell-clear:hover { background: #ffffff0e; color: white; border-color: #ffffff20 }
+
+.shell {
+  border-radius: 14px; overflow: hidden; border: 1px solid #ffffff10; background: #0c0c0f;
+  box-shadow: 0 1px 0 #ffffff06 inset, 0 12px 30px #0003;
+}
+.shell-log {
+  height: clamp(220px, 36vh, 340px); overflow-y: auto; padding: 14px 16px; cursor: text;
+  font: 12.5px/1.7 'Cascadia Mono', Consolas, 'Courier New', monospace; user-select: text;
+  background: #0c0c0f; outline: none;
+}
+.shell-line { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; color: #d7d7df }
+.shell-line.command { color: #f1f1f4 }
+.shell-line.system { color: #7f7f8b }
+.shell-line.error { color: #ff9a9e }
+.shell-form { display: flex; align-items: flex-start; gap: 8px; margin: 0 }
+.shell-prompt { color: #ffffff; white-space: nowrap; font-weight: 600; user-select: none }
+.shell-input {
+  flex: 1; min-width: 0; background: transparent; border: 0; outline: none; padding: 0; margin: 0;
+  font: inherit; color: #f4f4f6; caret-color: #6fa8ff;
+}
+.shell-input::placeholder { color: #565660; font-weight: 400 }
+.settings-layout .shell-log .shell-input:focus-visible { outline: none }
+.shell-log:focus-within { box-shadow: inset 0 0 0 1px #ffffff12 }
+.settings-layout .shell-log:focus-visible { outline: none }
+
+@media (max-height: 620px) {
+  .shell-log { height: 180px }
+}

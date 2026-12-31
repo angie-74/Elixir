@@ -170,6 +170,7 @@ class App final : public AccessibilityHost {
   std::string DesktopAbout(const Json& request);
   std::string DesktopInstall(const Json& request);
   std::string DesktopShortcuts(const Json& request);
+  std::string DesktopDeveloper(const Json& request);
   bool TranslateLaunchMenu(MSG* message);
   HWND hwnd() const { return hwnd_; }
   HWND launch_menu_hwnd() const { return launch_menu_.hwnd(); }
@@ -809,6 +810,7 @@ class App final : public AccessibilityHost {
   bool hidden_for_game_ = false;
   std::int64_t desktop_prompt_ = 0;
   std::string desktop_page_;
+  std::wstring dev_cwd_ = L"/";
   std::wstring desktop_progress_;
   bool desktop_can_cancel_ = false;
   HWND hwnd_ = nullptr;

@@ -269,7 +269,7 @@ float App::BuildAbout(Ui& ui, float x, float y, float width) {
   ui.Text(x + 24.0f, y + 20.0f, width - 48.0f, TF(L"Version {0}", kVersion) + L" · Apache License 2.0",
           TextStyle::kBodyStrong, theme::kText);
   ui.Text(x + 24.0f, y + 50.0f, width - 48.0f,
-          T(L"Elixir runs Roblox for Android on Windows."),
+          T(L"Elixir runs the Android version of Roblox as an ordinary Windows process."),
           TextStyle::kSecondary, theme::kTextSecondary);
   ui.Label(D2D1::RectF(x, y, x + width, y + hero_height), TF(L"Elixir version {0}.", kVersion));
   y += hero_height + 16.0f;

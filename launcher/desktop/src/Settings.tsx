@@ -1,26 +1,26 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
-import type { CSSProperties, KeyboardEvent as ReactKeyEvent, ReactNode } from 'react'
-import { createPortal } from 'react-dom'
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import {
-  ArrowClockwise, CaretDown, Check, DiscordLogo, DownloadSimple, FileArrowUp, Flag, FolderOpen,
+  ArrowClockwise, CaretDown, CaretUp, Check, DiscordLogo, DownloadSimple, FileArrowUp, Flag, FolderOpen,
   Gauge, Info, MagnifyingGlass, Monitor, PencilSimple, PlugsConnected, Plus, SlidersHorizontal,
-  SpeakerHigh, Trash, WarningCircle, Wrench, X,
+  SpeakerHigh, TerminalWindow, Trash, Wrench, X,
 } from '@phosphor-icons/react'
 import { host, chooseJson, confirmAction, saveLayout, type Layout } from './bridge'
+import {
+  Notice, Range, Row, Section, Select, Stepper, Toggle, choices, describe,
+  type Choice, type Data, type Notify, type Value,
+} from './Controls'
 import Installation from './Installation'
+import Developer from './Developer'
 import './settings.css'
 
-type Data = Record<string, any>
-type Value = string | number | boolean
 type Edits = Record<string, Value>
-type Choice = { id: string; name: string }
-type Notify = (message: string) => void
 type SettingsProps = {
   state: Data
   section: string
   layout: Layout
   onLayout: (layout: Layout) => void
   onSection: (page: string) => void
+  onClose: () => void
   notify: Notify
   refresh: () => Promise<void>
 }
@@ -34,12 +34,11 @@ export const pages = [
   ['Device', 'Audio devices', SpeakerHigh],
   ['Integrations', 'Integrations', PlugsConnected],
   ['Installation', 'Installation', DownloadSimple],
+  ['Developer', 'Developer', TerminalWindow],
   ['About', 'About', Info],
 ] as const
 
-const describe = (error: unknown) => error instanceof Error ? error.message : String(error)
 const valueAt = (config: Data, path: string) => path.split('.').reduce<any>((obj, key) => obj?.[key], config)
-const choices = (labels: string[]) => labels.map((name, i) => ({ id: String(i), name }))
 
 function patchFor(edits: Edits) {
   const patch: Data = {}
@@ -50,17 +49,6 @@ function patchFor(edits: Edits) {
     block[key] = value
   }
   return patch
-}
-
-function Section({ title, children }: { title: string; children: ReactNode }) {
-  return <section className="cfg-group"><h3>{title}</h3><div className="cfg-rows">{children}</div></section>
-}
-
-function Row({ label, hint, children }: { label: string; hint?: string; children?: ReactNode }) {
-  return <div className="cfg-row">
-    <div className="cfg-name"><span>{label}</span>{hint && <small>{hint}</small>}</div>
-    {children && <div className="cfg-actions">{children}</div>}
-  </div>
 }
 
 const presenceLabels = {
@@ -102,176 +90,6 @@ function DiscordStatus({ state, enabled, pending }: { state: Data; enabled: bool
   </div>
 }
 
-function Checkmark() {
-  return <svg className="cfg-mark" aria-hidden="true" viewBox="0 0 16 16" width={16} height={16}
-    fill="none" stroke="currentColor" strokeWidth={2.1} strokeLinecap="round" strokeLinejoin="round">
-    <path pathLength={1} d="M2.7 8.2 6.25 11.7 13.4 4.4" />
-  </svg>
-}
-
-export function Toggle({ label, checked, onChange, disabled }: {
-  label: string; checked: boolean; onChange: (next: boolean) => void; disabled?: boolean
-}) {
-  return <button type="button" role="checkbox" aria-label={label} aria-checked={checked} className="cfg-check"
-    disabled={disabled} onClick={() => onChange(!checked)}><Checkmark /></button>
-}
-
-export function Select({ label, value, options, onChange, disabled, fallback = 'Unavailable' }: {
-  label: string; value: string; options: Choice[]; onChange: (id: string) => void; disabled?: boolean; fallback?: string
-}) {
-  const id = useId()
-  const control = useRef<HTMLButtonElement>(null)
-  const menu = useRef<HTMLUListElement>(null)
-  const typed = useRef({ text: '', at: 0 })
-  const [cursor, move] = useState(-1)
-  const selected = options.findIndex(option => option.id === value)
-  const active = Math.min(cursor, options.length - 1)
-  const open = active >= 0 && !disabled
-  const title = options[selected]?.name ?? fallback
-
-  function close() {
-    move(-1)
-    typed.current.text = ''
-  }
-
-  function choose(index: number) {
-    const button = control.current
-    close()
-    if (!button || button.matches(':disabled')) return
-    button.focus({ preventScroll: true })
-    if (index !== selected && options[index]) onChange(options[index].id)
-  }
-
-  useLayoutEffect(() => {
-    const button = control.current
-    const list = menu.current
-    if (!open || !button || !list) return
-    const place = () => {
-      const box = button.getBoundingClientRect()
-      const bottom = window.innerHeight - box.bottom - 14
-      const top = box.top - 14
-      const style = list.style
-      style.minWidth = Math.min(box.width, window.innerWidth - 16) + 'px'
-      const above = bottom < Math.min(280, list.scrollHeight + 2) && top > bottom
-      style.maxHeight = Math.min(280, above ? top : bottom) + 'px'
-      style.left = Math.max(8, Math.min(box.left, window.innerWidth - list.offsetWidth - 8)) + 'px'
-      style.top = (above ? box.top - list.offsetHeight - 6 : box.bottom + 6) + 'px'
-      style.transformOrigin = above ? 'bottom' : 'top'
-    }
-    const outside = (event: Event) => {
-      const path = event.composedPath()
-      if (!path.includes(button) && !path.includes(list)) close()
-    }
-    const scroll = (event: Event) => {
-      if (!(event.target instanceof Element) || !event.target.contains(button)) return
-      const view = event.target.getBoundingClientRect()
-      const box = button.getBoundingClientRect()
-      if (box.bottom <= view.top || box.top >= view.bottom) close()
-      else place()
-    }
-    const motions: Animation[] = []
-    for (let parent = button.parentElement; parent; parent = parent.parentElement) {
-      motions.push(...parent.getAnimations())
-    }
-    let frame = 0
-    const follow = () => {
-      place()
-      if (motions.some(motion => motion.playState === 'running')) frame = requestAnimationFrame(follow)
-    }
-    follow()
-    const observer = new ResizeObserver(place)
-    observer.observe(button)
-    window.addEventListener('resize', place)
-    window.addEventListener('blur', close)
-    document.addEventListener('pointerdown', outside, true)
-    document.addEventListener('focusin', outside, true)
-    document.addEventListener('scroll', scroll, true)
-    return () => {
-      cancelAnimationFrame(frame)
-      observer.disconnect()
-      window.removeEventListener('resize', place)
-      window.removeEventListener('blur', close)
-      document.removeEventListener('pointerdown', outside, true)
-      document.removeEventListener('focusin', outside, true)
-      document.removeEventListener('scroll', scroll, true)
-    }
-  }, [open, options.length])
-
-  useLayoutEffect(() => {
-    const list = menu.current
-    if (!list) return
-    const item = list.children[active] as HTMLElement
-    if (!item) return
-    if (item.offsetTop < list.scrollTop + 5) list.scrollTop = item.offsetTop - 5
-    else if (item.offsetTop + item.offsetHeight + 5 > list.scrollTop + list.clientHeight)
-      list.scrollTop = item.offsetTop + item.offsetHeight + 5 - list.clientHeight
-  }, [active, open])
-
-  function keyDown(event: ReactKeyEvent<HTMLButtonElement>) {
-    const key = event.key
-    if (key === 'Tab') { close(); return }
-    if (event.metaKey || event.ctrlKey || (key === 'Escape' && !open)) return
-    const current = open ? active : selected
-    const end = options.length - 1
-    if (key === 'Escape') close()
-    else if (key === 'Enter' || key === ' ') {
-      if (open) choose(active)
-      else move(Math.max(0, selected))
-    } else if (key === 'ArrowDown') move(Math.min(end, current + 1))
-    else if (key === 'ArrowUp') move(Math.max(0, current - 1))
-    else if (key === 'Home') move(0)
-    else if (key === 'End') move(end)
-    else if (key === 'PageUp') move(Math.max(0, current - 6))
-    else if (key === 'PageDown') move(Math.min(end, current + 6))
-    else if (key.length === 1 && !event.altKey) {
-      const now = performance.now()
-      const prefix = now - typed.current.at < 650 ? typed.current.text : ''
-      const text = prefix + key.toLowerCase()
-      typed.current = { text, at: now }
-      const match = options.findIndex(option => option.name.toLowerCase().startsWith(text))
-      if (match >= 0) move(match)
-    } else return
-    event.preventDefault()
-    event.stopPropagation()
-  }
-
-  return <>
-    <button ref={control} type="button" className="cfg-select" role="combobox" aria-label={label}
-      aria-haspopup="listbox" aria-expanded={open} aria-controls={open ? id : undefined} title={title}
-      aria-activedescendant={open ? id + '-' + active : undefined} disabled={disabled || !options.length}
-      onClick={() => open ? close() : move(Math.max(0, selected))} onKeyDown={keyDown}>
-      <span key={value}>{title}</span><CaretDown size={14} weight="bold" />
-    </button>
-    {open && createPortal(<ul ref={menu} id={id} role="listbox" className="cfg-menu" aria-label={label}
-      onMouseDown={event => event.preventDefault()}>
-      {options.map((option, index) => <li key={option.id} id={id + '-' + index} role="option" title={option.name}
-        aria-selected={selected === index} data-active={active === index}
-        onPointerMove={e => { if (e.pointerType === 'mouse') move(index) }} onClick={() => choose(index)}>
-        <span>{option.name}</span>{selected === index && <Checkmark />}
-      </li>)}
-    </ul>, document.body)}
-  </>
-}
-
-function Range({ label, value, min, max, step = 1, suffix = '%', text, disabled, onChange }: {
-  label: string; value: number; min: number; max: number; step?: number; suffix?: string; text?: string
-  disabled?: boolean; onChange: (next: number) => void
-}) {
-  const progress = Math.max(0, Math.min(100, (value - min) / Math.max(1, max - min) * 100))
-  return <div className="cfg-slider">
-    <input type="range" aria-label={label} aria-valuetext={text ?? value + suffix} value={value}
-      min={min} max={max} step={step} disabled={disabled} onChange={e => onChange(e.target.valueAsNumber)}
-      style={{ '--position': progress + '%' } as CSSProperties} />
-    <output>{text ?? value + suffix}</output>
-  </div>
-}
-
-function Notice({ children, action, label = 'Retry' }: { children: ReactNode; action?: () => void; label?: string }) {
-  return <div className="cfg-notice" role="status"><WarningCircle size={18} /><span>{children}</span>
-    {action && <button type="button" className="cfg-button" onClick={action}>{label}</button>}
-  </div>
-}
-
 function useDetails(action: string, id?: string) {
   const [data, setData] = useState<Data>()
   const [error, setError] = useState('')
@@ -301,7 +119,7 @@ function AudioDevices({ select }: { select: (label: string, path: string, items:
   </Section>
 }
 
-function Reports({ reports }: { reports: { id: string; date: string }[] }) {
+function Reports({ reports = [] }: { reports?: { id: string; date: string }[] }) {
   const [id, setId] = useState(reports[0]?.id)
   const { data, waiting } = useDetails(id ? 'about-report' : '', id)
   if (!reports.length) return <Row label="No saved reports for this profile" />
@@ -318,14 +136,14 @@ function About() {
   const { data, waiting } = useDetails('about-read')
   if (!data) return waiting
   return <>
-    <Section title="Crash reports"><Reports reports={data.reports} /></Section>
+    <Section title="Crash reports"><Reports reports={data.reports ?? []} /></Section>
     <Section title="Credits">
-      {String(data.credits).trim().split(/\r?\n\r?\n/).map(block => {
+      {String(data.credits ?? '').trim().split(/\r?\n\r?\n/).map(block => {
         const [label, ...rest] = block.split(/\r?\n/)
         return <Row key={label} label={label} hint={rest.join(' ')} />
       })}
     </Section>
-    <Section title="Licenses"><pre className="cfg-reader" tabIndex={0}>{data.licenses}</pre></Section>
+    <Section title="Licenses"><pre className="cfg-reader" tabIndex={0}>{data.licenses ?? ''}</pre></Section>
   </>
 }
 
@@ -544,12 +362,14 @@ function FlagEditor({ draft, update, reload, notify }: {
   }
 
   return <>
-    <Row label="Use Fast Flags" hint="Apply your local overrides when Roblox starts.">
-      <button type="button" className="cfg-button" onClick={() => void reloadFlags().catch(e => notify(describe(e)))}>
-        <ArrowClockwise size={15} /> Reload
-      </button>
-      <Toggle label="Use Fast Flags" checked={draft.enabled} onChange={enabled => update({ ...draft, enabled })} />
-    </Row>
+    <Section title="Overrides">
+      <Row label="Use Fast Flags" hint="Apply your local overrides when Roblox starts.">
+        <button type="button" className="cfg-button" onClick={() => void reloadFlags().catch(e => notify(describe(e)))}>
+          <ArrowClockwise size={15} /> Reload
+        </button>
+        <Toggle label="Use Fast Flags" checked={draft.enabled} onChange={enabled => update({ ...draft, enabled })} />
+      </Row>
+    </Section>
     <fieldset className="cfg-fields" disabled={!!error}>
       {Array.from(groups, ([group, presets]) => <Section key={group} title={group}>
         {presets.map(preset => <Row key={preset.id} label={preset.title} hint={[preset.description, preset.note].filter(Boolean).join(' ')}>
@@ -602,7 +422,7 @@ let pendingSave: (() => Promise<void>) | undefined
 export function hasUnsavedSettings() { return !!pendingSave }
 export async function saveSettings() { await pendingSave?.() }
 
-export default function Settings({ state, section, onSection, notify, refresh, layout, onLayout }: SettingsProps) {
+export default function Settings({ state, section, onSection, onClose, notify, refresh, layout, onLayout }: SettingsProps) {
   const [edits, setEdits] = useState<Edits>({})
   const [globalEdits, setGlobalEdits] = useState<Edits>({})
   const [flags, setFlags] = useState<FlagDraft>()
@@ -613,6 +433,7 @@ export default function Settings({ state, section, onSection, notify, refresh, l
   const [error, setError] = useState('')
   const request = useRef<Promise<void> | null>(null)
   const content = useRef<HTMLDivElement>(null)
+  const tabs = useRef<HTMLElement>(null)
   const current = pages.find(([name]) => name === section) ?? pages[0]
   const page = current[0]
   const config: Data = { ...state.config, layout }
@@ -627,6 +448,14 @@ export default function Settings({ state, section, onSection, notify, refresh, l
   }, [page])
 
   useEffect(() => {
+    const nav = tabs.current
+    const active = nav?.querySelector<HTMLElement>('.cfg-tab[aria-current="page"]')
+    if (!nav || !active) return
+    const left = active.offsetLeft - (nav.clientWidth - active.offsetWidth) / 2
+    nav.scrollTo({ left: Math.max(0, left), behavior: 'smooth' })
+  }, [page])
+
+  useEffect(() => {
     if (page === 'Flags' && !flags) void loadFlags()
   }, [page])
 
@@ -634,6 +463,12 @@ export default function Settings({ state, section, onSection, notify, refresh, l
     pendingSave = dirty || saving ? save : undefined
     return () => { pendingSave = undefined }
   })
+
+  function step(direction: number) {
+    const index = pages.findIndex(([name]) => name === page)
+    const next = pages[(index + direction + pages.length) % pages.length]
+    onSection(next[0])
+  }
 
   async function loadFlags() {
     setLoadingFlags(true)
@@ -756,9 +591,8 @@ export default function Settings({ state, section, onSection, notify, refresh, l
   function limited(label: string, hint: string, path: string, enabledPath: string, min: number, max: number, step: number, suffix: string) {
     const enabled = !!read(enabledPath)
     return <Row label={label} hint={hint}>
-      <Range label={label} value={Number(read(path) ?? min)}
-        min={min} max={max} step={step} suffix={suffix} disabled={!enabled}
-        onChange={value => change(path, value)} />
+      <Stepper label={label} value={Number(read(path) ?? min)} min={min} max={max} step={step} suffix={suffix}
+        disabled={!enabled} onChange={value => change(path, value)} />
       <Toggle label={'Enable ' + label} checked={enabled} onChange={value => change(enabledPath, value)} />
     </Row>
   }
@@ -820,7 +654,7 @@ export default function Settings({ state, section, onSection, notify, refresh, l
   function body() {
     switch (page) {
       case 'Graphics': return <>
-        <Section title="Graphics">
+        <Section title="Rendering">
           <Row label="Renderer" hint={read('graphics.renderer') === 'dozen'
             ? 'Experimental. Downloads the Microsoft shader validator once (32 MB).'
             : ['angle-d3d11', 'angle-vulkan', 'warp'].includes(String(read('graphics.renderer')))
@@ -915,20 +749,34 @@ export default function Settings({ state, section, onSection, notify, refresh, l
             reload={() => void loadFlags()} notify={notify} />}
       </>
       case 'About': return <About />
-      case 'Installation': return <Installation state={state} notify={notify} refresh={refresh} Toggle={Toggle} />
+      case 'Installation': return <Installation state={state} notify={notify} refresh={refresh} openDeveloper={() => onSection('Developer')} />
+      case 'Developer': return <Developer state={state} notify={notify} refresh={refresh} />
     }
   }
 
-  return <div className="settings-layout">
-    <nav className="cfg-nav" aria-label="Settings sections">
-      <h2>Settings</h2>
+  return <div className="settings-layout" role="dialog" aria-label="Settings" tabIndex={-1}>
+    <nav ref={tabs} className="cfg-tabs" aria-label="Settings sections" data-tauri-drag-region="">
       {pages.map(([name, label, Icon]) => <button key={name} type="button" className="cfg-tab"
         aria-current={page === name ? 'page' : undefined} onClick={() => onSection(name)} title={label}>
-        <Icon size={18} /><span>{label}</span>
+        <Icon size={17} /><span>{label}</span>
       </button>)}
     </nav>
     <div className="cfg-main">
-      <h2 key={page} className="cfg-heading">{current[1]}</h2>
+      <header className="cfg-topbar" data-tauri-drag-region="">
+        <span className="cfg-top-spacer" data-tauri-drag-region="" />
+        <h2 key={page} className="cfg-heading">{current[1]}</h2>
+        <div className="cfg-top-actions">
+          <button type="button" className="cfg-round" aria-label="Previous section" title="Previous section" onClick={() => step(-1)}>
+            <CaretUp size={17} weight="bold" />
+          </button>
+          <button type="button" className="cfg-round" aria-label="Next section" title="Next section" onClick={() => step(1)}>
+            <CaretDown size={17} weight="bold" />
+          </button>
+          <button type="button" className="cfg-round cfg-close" aria-label="Back to Home" title="Back to Home (Esc)" onClick={onClose}>
+            <X size={18} weight="bold" />
+          </button>
+        </div>
+      </header>
       <div ref={content} className="cfg-body">
         <div key={page} className="cfg-page">
           <fieldset className="cfg-fields" disabled={locked}>{body()}</fieldset>

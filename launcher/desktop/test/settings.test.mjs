@@ -102,8 +102,10 @@ test('settings preserve edits across sections, unlock first and save only change
   await page.keyboard.press('Enter')
   await section(page, 'Performance')
   await check(page, 'High process priority').click()
-  await button(page, 'Home').click()
-  await dialog(page, 'Cancel')
+  await page.keyboard.press('Escape')
+  const prompt = page.getByRole('dialog', { name: 'Save changes?' })
+  await button(prompt, 'Cancel').click()
+  await prompt.waitFor({ state: 'hidden' })
   assert.equal((await calls(page, 'save')).length, 0)
   await page.keyboard.press('Control+s')
   await sent(page, 'save')
@@ -122,7 +124,7 @@ test('settings list the available sections and save activity history independent
   const page = await settings(t, { 'shortcuts-read': { shortcuts: [] } })
   const sections = page.getByRole('navigation', { name: 'Settings sections' })
   assert.deepEqual(await sections.getByRole('button').allTextContents(), [
-    'Graphics', 'Display', 'Mods', 'Performance', 'Fast Flags', 'Audio devices', 'Integrations', 'Installation', 'About',
+    'Graphics', 'Display', 'Mods', 'Performance', 'Fast Flags', 'Audio devices', 'Integrations', 'Installation', 'Developer', 'About',
   ])
   await section(page, 'Integrations')
   const history = check(page, 'Activity history')
@@ -133,7 +135,7 @@ test('settings list the available sections and save activity history independent
   assert.deepEqual((await calls(page, 'save'))[0].patch, { integrations: { activity_history: false } })
 })
 
-test('checkmarks draw and erase for keyboard and installation actions, then respect Interface animations', async t => {
+test('switches toggle with keyboard and pointer, save immediately or with Ctrl+S, and respect Interface animations', async t => {
   const page = await settings(t, {
     'install-read': (_, state) => ({ versionsLoading: true, launcherStage: 'current', autoUpdate: state.config.roblox.auto_update }),
     save: ({ patch }, state) => {
@@ -141,30 +143,18 @@ test('checkmarks draw and erase for keyboard and installation actions, then resp
       return state
     },
   })
-  await page.evaluate(() => {
-    window.marks = []
-    document.addEventListener('transitionend', event => {
-      const box = event.target.closest('[role=checkbox]')
-      if (box && event.propertyName === 'stroke-dashoffset')
-        window.marks.push([box.getAttribute('aria-label'), parseFloat(getComputedStyle(event.target).strokeDashoffset)])
-    })
-  })
   await section(page, 'Performance')
   const priority = check(page, 'High process priority')
   await priority.press('Space')
-  await page.waitForFunction(() => window.marks.length >= 1)
   assert.equal(await priority.getAttribute('aria-checked'), 'true')
   await priority.press('Enter')
-  await page.waitForFunction(() => window.marks.length >= 2)
   assert.equal(await priority.getAttribute('aria-checked'), 'false')
   await section(page, 'Installation')
-  await check(page, 'Automatic Roblox updates').click()
-  await page.waitForFunction(() => window.marks.length >= 3)
-  const marks = await page.evaluate(() => window.marks)
-  assert.deepEqual(marks[0], ['High process priority', 0])
-  assert.ok(marks[1][1] > 1)
-  assert.equal(marks[2][0], 'Automatic Roblox updates')
-  assert.ok(marks[2][1] > 1)
+  const automatic = check(page, 'Automatic Roblox updates')
+  assert.equal(await automatic.getAttribute('aria-checked'), 'true')
+  await automatic.click()
+  await sent(page, 'save')
+  assert.deepEqual((await calls(page, 'save'))[0].patch, { roblox: { auto_update: false } })
   await section(page, 'Display')
   await check(page, 'Interface animations').click()
   await button(page, 'Save changes').click()
@@ -173,7 +163,8 @@ test('checkmarks draw and erase for keyboard and installation actions, then resp
   await priority.press('Space')
   assert.equal(await priority.getAttribute('aria-checked'), 'true')
   assert.ok(await priority.evaluate(node => node.getAnimations({ subtree: true }).length === 0 &&
-    parseFloat(getComputedStyle(node.querySelector('path')).strokeDashoffset) === 0))
+    getComputedStyle(node).transitionDuration.split(',').every(value => parseFloat(value) === 0)))
+  assert.equal(await page.evaluate(() => window.requests.find(r => r.command === 'save_layout').layout.animations), false)
 })
 
 test('translucent choices stay in view, scroll to keyboard focus and dismiss without closing Settings', async t => {
@@ -283,22 +274,22 @@ test('shortcut management polls and confirms removals, and About reads the selec
   await page.getByText('License fixture').waitFor()
 })
 
-test('installation shows version pages and release notes, validates an APK and confirms older versions', async t => {
+test('installation shows version pages and release notes, confirms older versions and links to Developer', async t => {
   const installed = {
     code: 5, installed: '2.5', canValidate: true, canDownload: true, autoUpdate: true,
-    currentVersion: '0.1.45', launcherStage: 'current', launcherInstalled: true, launcherAutoUpdate: true,
+    currentVersion: '0.1.66', launcherStage: 'current', launcherInstalled: true, launcherAutoUpdate: true,
     versions: [6, 5, 4, 3, 2].map(code => ({ code, name: '2.' + code, bytes: 1024, date: '2026-12-01' })),
-    releases: [{ name: 'Elixir 0.1.45', version: '0.1.45', installed: true, notes: 'Sample release notes', date: '2026-12-02' }],
+    releases: [{ name: 'Elixir 0.1.66', version: '0.1.66', installed: true, notes: 'Sample release notes', date: '2026-12-02' }],
   }
   const page = await settings(t, {
     'install-read': installed,
-    'install-validate': { validatedCode: 7, file: 'sample.apk', validated: '2.7' },
-    'install-local': { ...installed, code: 7, installed: '2.7', validatedCode: 0 },
     'install-version': { ...installed, code: 2, installed: '2.2', autoUpdate: false },
   })
   await section(page, 'Installation')
   assert.ok(await button(page, 'Install Roblox 2.5').isDisabled())
-  await button(page, 'Show notes for 0.1.45').click()
+  assert.equal(await button(page, 'Choose APK').count(), 0)
+  assert.equal(await check(page, 'Allow unofficial APKs').count(), 0)
+  await button(page, 'Show notes for 0.1.66').click()
   await page.getByText('Sample release notes').waitFor()
   await button(page, 'Next page of Roblox versions').click()
   await button(page, 'Install Roblox 2.2').click()
@@ -308,20 +299,15 @@ test('installation shows version pages and release notes, validates an APK and c
   await dialog(page, 'Install version')
   await sent(page, 'install-version')
   assert.equal((await calls(page, 'install-version'))[0].code, 2)
-  await page.evaluate(() => { window.apkPath = 'C:\\fixtures\\sample.apk' })
-  await button(page, 'Choose APK').click()
-  await button(page, 'Install file').click()
-  await sent(page, 'install-local')
-  assert.equal((await calls(page, 'install-validate'))[0].path, 'C:\\fixtures\\sample.apk')
-  assert.equal((await calls(page, 'install-local'))[0].code, 7)
+  await button(page, 'Open Developer').click()
+  await page.getByRole('heading', { name: 'Developer' }).waitFor()
+  await button(page, 'Choose APK').waitFor()
 })
 
 test('Installation targets x86_64 without a CPU selector', async t => {
   const page = await settings(t, {
     'install-read': (_, state) => state.info,
     'install-latest': (_, state) => state.info,
-    'install-validate': (_, state) => ({ ...state.info, validated: '2.21', validatedCode: 21, file: 'sample.apk' }),
-    'install-local': (_, state) => state.info,
   }, { info: { code: 0, launcherStage: 'current', canValidate: true, canDownload: true,
     versions: [{ code: 21, name: '2.21' }] } })
   await section(page, 'Installation')
@@ -329,12 +315,9 @@ test('Installation targets x86_64 without a CPU selector', async t => {
   assert.equal(await combo(page, 'Architecture').count(), 0)
   await button(page, 'Install Roblox').click()
   await sent(page, 'install-latest')
-  await page.evaluate(() => { window.apkPath = 'C:\\fixtures\\sample.apk' })
-  await button(page, 'Choose APK').click()
-  await button(page, 'Install file').click()
-  await sent(page, 'install-local')
-  for (const action of ['install-latest', 'install-validate', 'install-local'])
-    assert.equal((await calls(page, action))[0].abi, 'x86_64')
+  assert.equal((await calls(page, 'install-latest'))[0].abi, 'x86_64')
+  await button(page, 'Open Developer').click()
+  await page.getByRole('heading', { name: 'Developer' }).waitFor()
 })
 
 test('Installation keeps rollback available on an existing x86_64 profile', async t => {
@@ -346,81 +329,6 @@ test('Installation keeps rollback available on an existing x86_64 profile', asyn
   await button(page, 'Roll back').waitFor()
   assert.ok(await button(page, 'Install Roblox 2.21').isDisabled())
   assert.equal(await combo(page, 'Architecture').count(), 0)
-})
-
-test('local APK policy requires consent, confirms the exact file and offers an official reinstall', async t => {
-  const abi = 'x86_64'
-  const digest = '0123456789abcdef'.repeat(4)
-  const signer = 'fedcba9876543210'.repeat(4)
-  const page = await settings(t, {
-    'install-read': (_, state) => state.info,
-    'install-local-policy': ({ enabled }, state) => {
-      state.info.allowLocalApks = enabled
-      return state.info
-    },
-    'install-validate': (_, state) => {
-      Object.assign(state.info, { file: 'signed.apk', validated: '2.7', validatedCode: 7, validatedUnofficial: true })
-      return state.info
-    },
-    'install-local': (_, state) => {
-      Object.assign(state.info, { code: 7, installed: '2.7', installedUnofficial: true, validatedCode: 0 })
-      return state.info
-    },
-    'install-version': (_, state) => {
-      state.info.installedUnofficial = false
-      return state.info
-    },
-  }, { info: { abi, versions: [{ code: 7, name: '2.7', date: '2026-12-01' }],
-    canValidate: true, canDownload: true, launcherStage: 'current', validatedSha256: digest, validatedSigner: signer } })
-  await section(page, 'Installation')
-  const policy = check(page, 'Allow unofficial APKs')
-  assert.equal(await policy.isChecked(), false)
-  await policy.click()
-  await dialog(page, 'Cancel')
-  assert.deepEqual(await calls(page, 'install-local-policy'), [])
-  await policy.click()
-  await dialog(page, 'Allow unofficial APKs')
-  await sent(page, 'install-local-policy')
-  assert.deepEqual((await calls(page, 'install-local-policy'))[0], { action: 'install-local-policy', abi, enabled: true })
-  await page.evaluate(() => { window.apkPath = 'C:\\fixtures\\signed.apk' })
-  await button(page, 'Choose APK').click()
-  await page.getByText('Unofficial APK', { exact: true }).waitFor()
-  await page.getByText(/Signer fedcba9876543210/).waitFor()
-  await button(page, 'Install file').click()
-  const warning = page.locator('dialog[open]')
-  assert.match(await warning.innerText(), /Windows permissions and access local data/)
-  assert.ok((await warning.innerText()).includes(digest))
-  await dialog(page, 'Cancel')
-  assert.deepEqual(await calls(page, 'install-local'), [])
-  await button(page, 'Install file').click()
-  await dialog(page, 'Install APK')
-  await sent(page, 'install-local')
-  assert.deepEqual((await calls(page, 'install-local'))[0], { action: 'install-local', code: 7, abi, approvedSha256: digest })
-  await page.getByText('Roblox 2.7  ·  Unofficial').waitFor()
-  await policy.click()
-  await page.getByText(/unofficial APK is still installed/).waitFor()
-  assert.equal(await policy.isChecked(), false)
-  assert.equal((await calls(page, 'install-local-policy'))[1].enabled, false)
-  await button(page, 'Install official Roblox 2.7').click()
-  await sent(page, 'install-version')
-  assert.deepEqual((await calls(page, 'install-version'))[0], { action: 'install-version', code: 7, abi })
-  await button(page, 'Install Roblox 2.7').waitFor()
-  assert.ok(await button(page, 'Install Roblox 2.7').isDisabled())
-})
-
-test('unofficial files stay disabled without a valid SHA-256 digest or when permission is off', async t => {
-  const info = { launcherStage: 'current', versionsLoading: true, canValidate: true, validatedUnofficial: true,
-    file: 'sample.apk', validatedCode: 7, validated: '2.7', validatedSha256: 'ab'.repeat(32) }
-  const page = await settings(t, {
-    'install-read': info, 'install-local-policy': { ...info, allowLocalApks: true, validatedSha256: 'incomplete' },
-  })
-  await section(page, 'Installation')
-  assert.ok(await button(page, 'Install file').isDisabled())
-  await check(page, 'Allow unofficial APKs').click()
-  await dialog(page, 'Allow unofficial APKs')
-  await page.getByText(/Choose the APK again/).waitFor()
-  assert.ok(await button(page, 'Install file').isDisabled())
-  assert.deepEqual(await calls(page, 'install-local'), [])
 })
 
 test('Discord sharing is opt-in and explains primary-window setup and restart', async t => {

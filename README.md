@@ -3,14 +3,16 @@
 </p>
 
 <p align="center">
-  Roblox for Android on Windows.
+  The Android version of Roblox as an ordinary Windows process, with a Tauri launcher.
 </p>
 
 ## Install
 
 Download `Elixir.exe` from the [latest release](https://github.com/angie-74/Elixir/releases/latest) and run it.
-Run Elixir.exe to open Home. Choose **Install & play** to install Roblox. Run
-`Elixir.exe --install` for the separate installer or to upgrade an existing installation.
+Elixir installs itself as an app: the first run opens the installer and
+**Install & play** on Home installs Roblox. Launching a newer `Elixir.exe`
+upgrades the installed copy. Run `Elixir.exe --install` to open the installer
+directly.
 
 Elixir needs 64-bit Windows 10 or 11 and the Microsoft Edge WebView2 Runtime. A GPU with native Vulkan support is recommended.
 
@@ -18,7 +20,7 @@ Leave **Settings → Graphics → Renderer** on **Automatic** to try Vulkan firs
 
 Windows Task Manager lists the launcher as `Elixir.exe` and each Roblox game process as **Elixir Game Client** (`ElixirGameClient.exe`). The launcher extracts the matching client automatically. Keep using the single launcher download for updates.
 
-Elixir runs the x86_64 Android client directly on x64 Windows. Use **Settings → Installation** to install Roblox or select a compatible APK. See [Android installation and storage](docs/android.md) for package requirements and folder locations.
+Elixir runs the x86_64 Android client directly on x64 Windows. Use **Settings → Installation** to install Roblox, or **Settings → Developer** to verify and install a custom APK and open the built-in ADB shell. See [Android installation and storage](docs/android.md) for package requirements and folder locations.
 
 ## Desktop launcher
 
@@ -28,10 +30,11 @@ Open **Roblox profiles** at the top of Elixir and select a name. The checkmark s
 
 To play on two accounts, reopen Elixir while Roblox is running, select a different saved profile, and press **Play**. Elixir opens another window for that account or uses its existing window. If you’re already playing in that window, you can choose **Join** or **Stay**. Public game links use the same selection. If the profile becomes unavailable, select another account before playing.
 
-To remove one game from Continue, open **Details** and select **Remove from history**. To clear all recent games or turn off activity history, open **Settings → Integrations**.
+To remove one game from Continue, select its tile and press the trash button. To clear all recent games or turn off activity history, open **Settings → Integrations**.
 
 In **Settings → Display**, save **Interface animations** to control launcher motion and smooth scrolling independently of Windows. Use **Settings → Installation** to manage Roblox versions. The **Fast Flags** page
 includes presets, a searchable editor and JSON import. **Mods** manages local assets.
+**Developer** holds the unofficial APK option, local APK installs and an ADB-style shell (for example `adb shell am start -n com.roblox.client/.startup.LauncherAliasMain`).
 
 ## Discord Rich Presence
 

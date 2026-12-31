@@ -1,29 +1,23 @@
-import {useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode} from 'react'
+import {useCallback, useEffect, useRef, useState} from 'react'
 import {createRoot} from 'react-dom/client'
-import {ArrowRight, CornersOut, DownloadSimple, MagnifyingGlass, Minus, X} from '@phosphor-icons/react'
+import {ArrowRight, CaretDown, CaretUp, GearSix, MagnifyingGlass, X} from '@phosphor-icons/react'
 import '@fontsource-variable/inter/index.css'
 import './style.css'
-import {GameBackdrop, Home, Cover, SearchField} from './Games'
+import {Cover, SearchField} from './Games'
+import Home from './Home'
 import ProfilesMenu, {useAccounts} from './Profiles'
 import {LaunchProgress} from './Progress'
 import {smoothWheel} from './scroll'
 import Settings, {hasUnsavedSettings, pages, saveSettings} from './Settings'
+import {Dialog} from './Controls'
 import {ask, chrome, host, startup, type Data, type Game, type Question, type Layout} from './bridge'
 
-const tabs = ['Home','Settings']
-const aliases:Record<string,string> = {activity:'Home', install:'Installation', updates:'Installation',
-  'global-settings':'Graphics', 'fast-flags':'Flags', shortcuts:'Integrations', 'crash-logs':'About'}
-
-function Dialog({children, close, name}: {children:ReactNode;close:()=>void;name:string}) {
-  const ref = useRef<HTMLDialogElement>(null)
-  useLayoutEffect(() => {
-    const modal = ref.current!
-    modal.showModal()
-    modal.querySelector<HTMLElement>('[data-focus], input')?.focus()
-    return () => modal.close()
-  }, [])
-  return <dialog ref={ref} aria-label={name} onCancel={e => { e.preventDefault(); close() }}
-    onClick={e => {if (e.target === ref.current) close()}}><div className="dialog-inner">{children}</div></dialog>
+const aliases:Record<string,string> = {
+  home:'Home', activity:'Home', install:'Installation', updates:'Installation',
+  'global-settings':'Graphics', 'fast-flags':'Flags', flags:'Flags', shortcuts:'Integrations', 'crash-logs':'About',
+  developer:'Developer', dev:'Developer', adb:'Developer', shell:'Developer', terminal:'Developer',
+  audio:'Device', devices:'Device', mods:'Mods', display:'Display', graphics:'Graphics', performance:'Performance',
+  integrations:'Integrations', installation:'Installation', about:'About', device:'Device',
 }
 
 function QuestionActions({question,answer}:{question:Question;answer:(index:number)=>void}) {
@@ -76,19 +70,6 @@ function Search({games,select,go,close}:{
   </Dialog>
 }
 
-function TabPanel({name, children, back}:{name:string; children:ReactNode; back:()=>void}) {
-  const panel = useRef<HTMLElement>(null)
-  useLayoutEffect(() => {
-    panel.current?.focus({preventScroll:true})
-  }, [name])
-  return <div className="tab-layer" onClick={e => {if (e.target === e.currentTarget) back()}}>
-    <section className="tab-panel" role="dialog" aria-label={name} tabIndex={-1} ref={panel}>
-      {children}
-      <button className="panel-close" onClick={back} aria-label="Back to Home" title="Back to Home (Esc)"><X size={17}/></button>
-    </section>
-  </div>
-}
-
 function App() {
   const [state, update] = useState<Data>({})
   const [page, show] = useState('Home')
@@ -112,16 +93,17 @@ function App() {
   const report = useCallback((err:unknown) => notify(err instanceof Error ? err.message : String(err)), [notify])
   const go = useCallback(async (target:string) => {
     const name = target.toLowerCase()
-    const route = aliases[name] || [...tabs,...pages.map(([id]) => id)].find(t => t.toLowerCase() === name)
+    if (name === 'settings') { setSearch(false); show('Settings'); return }
+    const route = aliases[name] || ['Home', ...pages.map(([id]) => id)].find(t => t.toLowerCase() === name)
     if (!route) return
-    const next = tabs.includes(route) ? route : 'Settings'
+    const next = route === 'Home' ? 'Home' : 'Settings'
     if (next !== 'Settings' && hasUnsavedSettings()) {
       const answer = await ask('Save changes?', 'You have unsaved settings.', [{label:'Save'},{label:'Discard'},{label:'Cancel',cancel:true}])
       if (answer === 2) return
       if (answer === 0) try {await saveSettings()} catch {return}
     }
     setSearch(false)
-    if (route !== next) setSection(route)
+    if (next === 'Settings') setSection(route)
     show(next)
     if (next === 'Home') document.querySelector('.home')?.scrollTo({top:0})
   }, [])
@@ -210,26 +192,31 @@ function App() {
   useEffect(() => {
     function key(e:KeyboardEvent) {
       if (document.querySelector('dialog[open]')) return
-      if (e.ctrlKey && ['f','k'].includes(e.key)) {
+      if (e.ctrlKey && ['f','k'].includes(e.key.toLowerCase())) {
         e.preventDefault()
         const field = document.querySelector<HTMLInputElement>('#flag-search')
-        if (field && e.key === 'f') field.select()
+        if (field && e.key.toLowerCase() === 'f') field.select()
         else setSearch(true)
       }
-      if (e.key === 'Escape' && !e.defaultPrevented) void go('Home')
-      if (e.ctrlKey && e.key === 's') { e.preventDefault(); void saveSettings().catch(report) }
-      if (e.key === 'F5' || (e.key === 'r' && e.ctrlKey)) {
+      if (e.ctrlKey && e.key === ',') {
+        e.preventDefault()
+        void go('Settings')
+      }
+      if (e.key === 'Escape' && !e.defaultPrevented) {
+        if (page !== 'Home') void go('Home')
+        else if (selection) select('')
+      }
+      if (e.ctrlKey && e.key.toLowerCase() === 's') { e.preventDefault(); void saveSettings().catch(report) }
+      if (e.key === 'F5' || (e.key.toLowerCase() === 'r' && e.ctrlKey)) {
         e.preventDefault()
         void send('activity')
       }
     }
     window.addEventListener('keydown',key)
     return () => window.removeEventListener('keydown',key)
-  },[send,go,report])
+  },[send,go,report,page,selection])
 
   const games:Game[] = state.activity || []
-  const current = games.find(g => g.place === selection) || games[0]
-  const props = {games,state,go,send,select}
   const question = questions[0]
   async function addAccount() {
     await send('add-account')
@@ -239,34 +226,27 @@ function App() {
     void send('play')
   }
   const message = toast || (state.status !== dismissed || state.busy ? state.status : '')
-  return <div className={'app ' + (page === 'Home' ? 'on-home' : '')} data-motion={layout.animations}>
-    {ready && <GameBackdrop game={current}/>}
-    <header className="topbar" data-tauri-drag-region="">
-      <button title={'Elixir ' + version} aria-label="About Elixir" className="brand" onClick={() => go('About')}><img src="/elixir.png" alt="" draggable={false}/></button>
-      <nav className="tabs pill" aria-label="Main">
-        <span className="thumb" style={{width:'calc((100% - 8px) / ' + tabs.length + ')',transform:'translateX(' + tabs.indexOf(page)*100 + '%)'}}/>
-        {tabs.map(tab => <button key={tab} aria-current={page===tab?'page':undefined} onClick={() => go(tab)}>{tab}</button>)}
-      </nav>
-      <div className="drag" data-tauri-drag-region=""/>
-      <ProfilesMenu profiles={profiles} state={state} play={openRoblox} add={addAccount}/>
-      <button className="pill utility" aria-label="Installation" title="Installation and updates" onClick={() => go('Installation')}><DownloadSimple size={18}/></button>
-      <button className="pill utility" aria-label="Search" title="Search  Ctrl+K" onClick={() => setSearch(true)}><MagnifyingGlass size={18}/></button>
-      <div className="pill window-controls">
-        <button aria-label="Minimize" onClick={() => chrome('minimize')}><Minus/></button>
-        <button aria-label="Maximize or restore" onClick={() => chrome('maximize')}><CornersOut/></button>
-        <button aria-label="Close" onClick={close}><X/></button>
-      </div>
-    </header>
-    {!ready ? <div className="boot" role="status">{failure ? <>{failure}<button onClick={start}>Retry</button></> : <img alt="Starting Elixir" src="/elixir.png"/>}</div> :
-      page === 'Home' ? <Home {...props} current={current}/> :
-      <TabPanel name={page} back={() => go('Home')}>
-        <main className="settings-frame"><Settings state={state} layout={layout} onLayout={setLayout} section={section} onSection={setSection} notify={notify} refresh={refresh}/></main>
-      </TabPanel>}
+  return <div className={'app ' + (page === 'Home' ? 'on-home' : 'on-settings')} data-motion={layout.animations}>
+    {!ready ? <div className="boot" role="status">{failure ? <>{failure}<button className="cfg-button" onClick={start}>Retry</button></> : <img alt="Starting Elixir" src="/elixir.png"/>}</div> :
+      page === 'Home' ? <>
+        <header className="topbar" data-tauri-drag-region="">
+          <button type="button" title={'Elixir ' + version} aria-label="Elixir home" className="brand"
+            onClick={() => {select(''); void go('Home')}}><img src="/elixir.png" alt="" draggable={false}/></button>
+          <ProfilesMenu profiles={profiles} state={state} play={openRoblox} add={addAccount}/>
+          <div className="drag" data-tauri-drag-region=""/>
+          <button type="button" className="circle-btn" aria-label="Settings" title="Settings  Ctrl+," onClick={() => void go('Settings')}><GearSix size={19}/></button>
+          <button type="button" className="circle-btn" aria-label="Minimize" title="Minimize" onClick={() => chrome('minimize')}><CaretDown size={18} weight="bold"/></button>
+          <button type="button" className="circle-btn" aria-label="Maximize or restore" title="Maximize or restore" onClick={() => chrome('maximize')}><CaretUp size={18} weight="bold"/></button>
+          <button type="button" className="circle-btn close" aria-label="Close" title="Close" onClick={close}><X size={18} weight="bold"/></button>
+        </header>
+        <Home games={games} state={state} version={version} send={send} select={select} selection={selection} search={() => setSearch(true)}/>
+      </> :
+      <Settings state={state} layout={layout} onLayout={setLayout} section={section} onSection={setSection} onClose={() => void go('Home')} notify={notify} refresh={refresh}/>}
     {state.busy ? <LaunchProgress message={state.status || message || 'Working…'} value={state.progress}
       cancel={state.canCancelLaunch ? () => {void send('launch-cancel')} : undefined}/> : message &&
       <aside role="status" className="toast">
         <span>{message}</span>
-        <button className="bare" aria-label="Dismiss" onClick={() => {setToast(''); dismiss(state.status)}}><X/></button>
+        <button type="button" className="bare" aria-label="Dismiss" onClick={() => {setToast(''); dismiss(state.status)}}><X/></button>
       </aside>}
     {search && <Search games={games} select={select} go={go} close={() => setSearch(false)}/>}
     {question && <Dialog name={question.title} close={() => answer(question.actions.findIndex(a => a.cancel))}>

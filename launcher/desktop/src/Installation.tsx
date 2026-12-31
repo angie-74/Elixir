@@ -1,18 +1,17 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
-import { ArrowClockwise, ArrowCounterClockwise, CaretDown, CaretLeft, CaretRight, DownloadSimple, FileArrowUp, WarningCircle } from '@phosphor-icons/react'
-import { host, chooseApk, confirmAction } from './bridge'
-import type { Toggle } from './Settings'
+import { ArrowClockwise, ArrowCounterClockwise, CaretDown, CaretLeft, CaretRight, DownloadSimple, WarningCircle } from '@phosphor-icons/react'
+import { host, confirmAction } from './bridge'
+import { Toggle, describe } from './Controls'
 import {ProgressBar} from './Progress'
 import './installation.css'
 
 type Data = Record<string, any>
-type Props = { state: Data; notify: (text: string) => void; refresh: () => Promise<void>; Toggle: typeof Toggle }
+type Props = { state: Data; notify: (text: string) => void; refresh: () => Promise<void>; openDeveloper?: () => void }
 type UpdateKey = 'roblox' | 'updates'
 type Build = { name: string; code: number; date: string; bytes: number }
 type Release = { version: string; name: string; date: string; notes: string; installed: boolean; prerelease: boolean }
 const pageSize = 4
 const details = (...fields: (string | false | undefined)[]) => fields.filter(Boolean).join('  ·  ')
-const describe = (err: unknown) => err instanceof Error ? err.message : String(err)
 const dates = new Intl.DateTimeFormat(undefined, { year: 'numeric', month: 'short', day: 'numeric', timeZone: 'UTC' })
 
 function date(input: string) {
@@ -20,7 +19,7 @@ function date(input: string) {
   return Number.isFinite(stamp) ? dates.format(stamp) : input
 }
 
-function Row({ title, hint, children }: { title: string; hint?: string; children?: ReactNode }) {
+function Row({ title, hint, children }: { title: string; hint?: ReactNode; children?: ReactNode }) {
   return <div className="cfg-row">
     <div className="cfg-name"><span>{title}</span>{hint && <small>{hint}</small>}</div>
     {children && <div className="cfg-actions">{children}</div>}
@@ -75,7 +74,7 @@ function ReleaseRow({ item }: { item: Release }) {
   </div>
 }
 
-export default function Installation({ state, notify, refresh, Toggle }: Props) {
+export default function Installation({ state, notify, refresh, openDeveloper }: Props) {
   const [info, setInfo] = useState<Data>()
   const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
@@ -153,12 +152,6 @@ export default function Installation({ state, notify, refresh, Toggle }: Props) 
   const current = Number(info.code || 0)
   const staged = Number(info.stagedCode || 0)
   const unofficial = !!info.installedUnofficial
-  const allowLocal = info.allowLocalApks === true
-  const localWarning = info.validatedUnofficial === true
-  const digest = typeof info.validatedSha256 === 'string' && /^[a-f0-9]{64}$/i.test(info.validatedSha256)
-    ? info.validatedSha256 : ''
-  const signer = typeof info.validatedSigner === 'string' ? info.validatedSigner : ''
-  const localAllowed = !localWarning || (allowLocal && !!digest)
   const latest = builds.reduce((max, v) => Math.max(max, v.code), 0)
   const outdated = !info.pinned && latest > current
   const restore = unofficial && !outdated ? builds.find(build => build.code === current) : undefined
@@ -179,35 +172,17 @@ export default function Installation({ state, notify, refresh, Toggle }: Props) 
     return <Row title={label} hint={description}>
       <Toggle label={label} checked={checked}
         disabled={locked || (key === 'updates' && !info!.launcherInstalled)}
-        onChange={enabled => run(async () => {
+        onChange={enabled => void run(async () => {
           await host('save', { patch: { [key]: { auto_update: enabled } } })
           return host('install-read')
         })} />
     </Row>
   }
 
-  const changePolicy = (enabled: boolean) => run(async () => {
-    if (enabled && !await confirmAction('Allow unofficial APKs?',
-      'Elixir will accept locally selected APKs signed by other publishers. Their native code can run with your Windows permissions and access local data. Only choose files from a source you trust.',
-      'Allow unofficial APKs')) return null
-    return host('install-local-policy', { abi, enabled })
-  })
-
-  const install = (kind: 'local' | 'version', code: number, name: string) => run(async () => {
+  const install = (code: number, name: string) => run(async () => {
     if (code < Math.max(current, latest) && info.autoUpdate && !await confirmAction('Install Roblox ' + name + '?',
       'This is an older build. Elixir will pause automatic Roblox updates after switching versions.', 'Install version')) return null
-    if (kind === 'local' && localWarning) {
-      if (!localAllowed) return null
-      const message = [
-        'Elixir doesn’t recognize this signer. Native libraries in this APK can run with your Windows permissions and access local data.',
-        details(info.file, name, 'Build ' + code),
-        signer && 'Signer  ' + signer,
-        'SHA-256  ' + digest,
-      ].filter(Boolean).join('\n\n')
-      if (!await confirmAction('Install this unofficial APK?', message, 'Install APK')) return null
-      return host('install-local', { code, abi, approvedSha256: digest })
-    }
-    return host('install-' + kind, { code, abi })
+    return host('install-version', { code, abi })
   })
 
   return <div className="installation">
@@ -217,20 +192,13 @@ export default function Installation({ state, notify, refresh, Toggle }: Props) 
       <div className="cfg-rows">
         <Row title={current ? details('Roblox ' + info.installed, unofficial && 'Unofficial') : 'Not installed'}
           hint={details('Android x86-64', !!current && 'Build ' + current, running && 'Running')}>
-          {info.canCancel ? <button type="button" className="cfg-button" disabled={pending} onClick={() => send('cancel')}>Cancel</button>
-            : <>
-              <button type="button" className="cfg-button" disabled={blocked || !info.canValidate}
-                title="Select an APK, APKM or XAPK file" onClick={() => run(async () => {
-                  const path = await chooseApk()
-                  return path ? host('install-validate', { path, abi }) : null
-                })}><FileArrowUp size={16} />Choose APK</button>
-              <button type="button" className="cfg-button cfg-primary"
+          {info.canCancel ? <button type="button" className="cfg-button" disabled={pending} onClick={() => void send('cancel')}>Cancel</button>
+            : <button type="button" className="cfg-button cfg-primary"
                 disabled={blocked || !info.canDownload || ((checking || !!restore) && info.versionsLoading)}
-                onClick={() => restore ? install('version', restore.code, restore.name) : send(checking ? 'versions' : 'latest')}>
+                onClick={() => restore ? void install(restore.code, restore.name) : void send(checking ? 'versions' : 'latest')}>
                 {checking ? <ArrowClockwise size={16} /> : <DownloadSimple size={16} />}
                 {restore ? 'Install official' : !current ? 'Install Roblox' : outdated ? 'Update' : 'Check for updates'}
-              </button>
-            </>}
+              </button>}
         </Row>
         {info.busy && <div className="install-progress" role="status">
           <span>{launcherBusy ? launcherStatus[stage] : info.status || 'Installing Roblox…'}</span>
@@ -239,22 +207,10 @@ export default function Installation({ state, notify, refresh, Toggle }: Props) 
         </div>}
         {staged > 0 && <Row title="Update ready" hint={'Roblox ' + info.staged + ' will be applied after Roblox closes.'} />}
         {info.problem && <div className="install-error" role="alert"><WarningCircle size={18}/><span>{info.problem}</span></div>}
-        <Row title="Allow unofficial APKs" hint={unofficial && !allowLocal
-          ? 'The unofficial APK is still installed. This setting only affects new installations.'
-          : 'Accept signed local APKs from unrecognized publishers. Extra files are kept.'}>
-          <Toggle label="Allow unofficial APKs" checked={allowLocal} disabled={blocked} onChange={changePolicy} />
-        </Row>
-        {info.validatedCode > 0 && <Row title={localWarning ? 'Unofficial APK' : 'Verified package'}
-          hint={details(info.file, info.validated, 'Build ' + info.validatedCode,
-            localWarning && (signer ? 'Signer ' + signer.slice(0, 16) + '…' : digest ? 'SHA-256 ' + digest.slice(0, 16) + '…' : 'Choose the APK again'),
-            localWarning && !allowLocal && 'Unofficial APKs are disabled')}>
-          <button type="button" className="cfg-button cfg-primary" disabled={blocked || !localAllowed}
-            onClick={() => install('local', info.validatedCode, info.validated)}>Install file</button>
-        </Row>}
         {automatic('roblox', 'Automatic Roblox updates', 'Install new signed Android builds when Elixir starts.')}
         {info.previousCode > 0 && <Row title={'Previous version · ' + info.previous}
           hint={running ? 'Close Roblox to roll back.' : info.previousRestoresData ? 'Data backup available' : 'Keeps current game data'}>
-          <button type="button" className="cfg-button" disabled={blocked || running} onClick={() => run(async () => {
+          <button type="button" className="cfg-button" disabled={blocked || running} onClick={() => void run(async () => {
             const message = info.previousRestoresData
               ? 'Elixir will back up the current game data and restore the data saved before the update.'
               : 'Your game data will stay as it is.'
@@ -266,12 +222,12 @@ export default function Installation({ state, notify, refresh, Toggle }: Props) 
       </div>
     </section>
     <Catalog title="Roblox versions" items={builds} loading={!!info.versionsLoading} locked={locked}
-      reload={() => send('versions')} note={info.versionsError || (info.pinned ? 'The live list is unavailable. Showing the bundled release.' : '')}>
+      reload={() => void send('versions')} note={info.versionsError || (info.pinned ? 'The live list is unavailable. Showing the bundled release.' : '')}>
       {build => <Row key={build.code} title={details(build.name, build.code === latest && !info.pinned && 'Latest')}
         hint={details('Build ' + build.code, date(build.date), build.bytes > 0 && (build.bytes / 1048576).toFixed(1) + ' MB')}>
         <button type="button" className="cfg-button" aria-label={(build.code === current && unofficial ? 'Install official Roblox ' : 'Install Roblox ') + build.name}
           disabled={blocked || !info.canDownload || info.versionsLoading || (build.code === current && !unofficial)}
-          onClick={() => install('version', build.code, build.name)}>
+          onClick={() => void install(build.code, build.name)}>
           {build.code === current ? (unofficial ? 'Install official' : 'Installed') : build.code === staged ? 'Ready' : 'Install'}
         </button>
       </Row>}
@@ -279,9 +235,9 @@ export default function Installation({ state, notify, refresh, Toggle }: Props) 
     <section className="cfg-group">
       <h3>Elixir</h3>
       <div className="cfg-rows">
-        <Row title={'Elixir ' + info.currentVersion} hint={details(launcherStatus[stage], !info.launcherInstalled && 'Standalone copy')}>
+        <Row title={'Elixir ' + info.currentVersion} hint={details(launcherStatus[stage], !info.launcherInstalled && 'Not installed')}>
           {stage === 'available' && info.launcherInstalled && <button type="button" disabled={running || locked}
-            className="cfg-button cfg-primary" onClick={() => run(async () =>
+            className="cfg-button cfg-primary" onClick={() => void run(async () =>
               await confirmAction('Update to Elixir ' + info.launcherVersion + '?',
                 'Elixir will restart after downloading the update.', 'Update & restart') ? host('install-update') : null
             )}>Update &amp; restart</button>}
@@ -291,8 +247,16 @@ export default function Installation({ state, notify, refresh, Toggle }: Props) 
       </div>
     </section>
     <Catalog title="Release history" items={releases} loading={stage === 'checking'} locked={locked}
-      reload={() => send('releases', { fresh: true })}>
+      reload={() => void send('releases', { fresh: true })}>
       {release => <ReleaseRow key={release.version} item={release} />}
     </Catalog>
+    {openDeveloper && <section className="cfg-group">
+      <h3>Custom packages</h3>
+      <div className="cfg-rows">
+        <Row title="Custom Roblox APK" hint="Verify and install a local APK, and allow unofficial packages, in Developer.">
+          <button type="button" className="cfg-button" onClick={openDeveloper}>Open Developer</button>
+        </Row>
+      </div>
+    </section>}
   </div>
 }

@@ -1,4 +1,4 @@
-# Roblox for Android on Windows
+# The Android version of Roblox as an ordinary Windows process
 
 Elixir runs the x86_64 Android client directly on x64 Windows. Open **Settings → Installation** to install Roblox, choose a release or restore a previous version.
 
@@ -10,7 +10,7 @@ Roblox must include `lib/x86_64/libroblox.so`. A split package needs a matching 
 
 ## Unofficial local APKs
 
-**Settings → Installation → Allow unofficial APKs** is off by default. Enable it only for a standalone APK from a publisher you trust. Select **Choose APK**, review the signer and SHA-256 file digest, then confirm **Install APK**.
+**Settings → Developer → Allow unofficial APKs** is off by default. Enable it only for a local APK from a publisher you trust. Under **Custom Roblox APK**, select **Choose APK**, review the signer and SHA-256 file digest, then confirm **Install file**. The same verification runs for `adb install <file>`, `pm install <file>` and `elixir install <file>` typed in the Developer ADB shell; those commands start verification and the result appears in the Custom Roblox APK card.
 
 Elixir still checks the Android package name, x86_64 engine, version and APK signature. A [valid Android signature](https://developer.android.com/studio/publish/app-signing) establishes who signed a file only if you can independently identify the certificate. Elixir labels other signers **Unofficial**. Added assets and changed native libraries remain in the package. Native code can use your Windows permissions and access local data, including data from your other Elixir installations. A separate installation folder provides no security isolation.
 
@@ -20,7 +20,7 @@ Run the [local APK tests](../tests/windows/local-apk/README.md) to check the ins
 
 ## Files
 
-For a normal installation the data root is `%LOCALAPPDATA%\Elixir`. A portable setup uses the launcher's `data` folder.
+Elixir runs as an installed app; its data root is `%LOCALAPPDATA%\Elixir`. `--data-dir <folder>` is available for development and testing; a `portable.txt` file beside `Elixir.exe` is ignored.
 
 | Use | Location relative to the data root |
 |---|---|

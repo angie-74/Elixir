@@ -88,6 +88,7 @@ if(EXISTS "${ELIXIR_LAUNCHER_DIR}/ui/app.cc")
     ${ELIXIR_LAUNCHER_DIR}/desktop_global.cc
     ${ELIXIR_LAUNCHER_DIR}/desktop_about.cc
     ${ELIXIR_LAUNCHER_DIR}/desktop_install.cc
+    ${ELIXIR_LAUNCHER_DIR}/desktop_developer.cc
     ${ELIXIR_LAUNCHER_DIR}/desktop_shortcuts.cc
     ${ELIXIR_LAUNCHER_DIR}/ui/accessibility.cc
     ${ELIXIR_LAUNCHER_DIR}/ui/account_list.cc
@@ -247,6 +248,7 @@ if(BUILD_TESTING)
       ${_elixir_launcher_tests}/desktop_global_test.cc
       ${_elixir_launcher_tests}/desktop_about_test.cc
       ${_elixir_launcher_tests}/desktop_install_test.cc
+      ${_elixir_launcher_tests}/desktop_developer_test.cc
       ${_elixir_launcher_tests}/launch_menu_test.cc
       ${_elixir_launcher_tests}/motion_test.cc
       ${_elixir_launcher_tests}/lucide_test.cc

@@ -112,6 +112,7 @@ test('an unavailable launch opens only the profile menu and waits for a selectio
   const page=await withProfiles(t,{state:{activeProfile:null,activity:[game]},replies:{
     replay:(_,state)=>({...state,profilesRequested:true}),
   }})
+  await button(page,game.title).click()
   await button(page,'Play').click()
   await menu(page).waitFor()
   assert.equal(await page.locator('dialog[open]').count(),1)
@@ -206,8 +207,8 @@ test('a long list scrolls inside the profile menu and retains the selected ID',a
 test('one profile choice applies to direct opens, replay and rejoin',async t=>{
   const page=await withProfiles(t,{width:840,height:560,state:{running:true,activity:[game]}})
   await select(page,other)
+  await button(page,game.title).click()
   await button(page,'Play').click()
-  await button(page,'Details').click()
   await button(page,'Open Roblox').click()
   await button(page,'Rejoin server').click()
   assert.deepEqual(await actions(page),[
@@ -251,7 +252,7 @@ test('oversized profile photos stay circular and fit the toolbar and dropdown at
     await page.setViewportSize({width,height:650})
     await page.mouse.move(1,1)
     const image=person=>person===primary ? '/elixir.png' : '/elixir.png#other'
-    await check(pill.locator('img'),31,image(current))
+    await check(pill.locator('img'),28,image(current))
     if (width===1200) {
       const name=await pill.locator('b').boundingBox()
       const photo=await pill.locator('img').boundingBox()
@@ -261,7 +262,7 @@ test('oversized profile photos stay circular and fit the toolbar and dropdown at
     await check(row(page,next).locator('.profile-picture img'),36,image(next))
     await row(page,next).click()
     await menu(page).waitFor({state:'hidden'})
-    await check(pill.locator('img'),31,image(next))
+    await check(pill.locator('img'),28,image(next))
   }
 })
 
@@ -296,6 +297,7 @@ test('a leave prompt still allows cancel and confirm without changing the select
   }})
   await select(page,other)
   const prompt=page.getByRole('dialog',{name:'Leave this game?'})
+  await button(page,game.title).click()
   await button(page,'Play').click()
   await button(prompt,'Cancel').click()
   await prompt.waitFor({state:'hidden'})
@@ -313,6 +315,7 @@ test('a leave prompt still allows cancel and confirm without changing the select
 test('install and play preserves the selected history place',async t=>{
   const page=await withProfiles(t,{state:{config:{},activity:[game]}})
   await select(page,other)
+  await button(page,game.title).click()
   await button(page,'Install & play').click()
   await page.waitForFunction(()=>window.requests.some(r=>r.action==='play-place'))
   assert.deepEqual(await actions(page),[selection(other.id),{action:'play-place',place:game.place}])

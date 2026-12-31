@@ -64,8 +64,8 @@ export async function launchFlagEditor(t) {
     'flags-read':{enabled:true,revision:'test',flags:{},available,presets:[]},
     'global-read':{quality:0,fps:-1,sensitivity:1},
   }})
-  await page.getByRole('navigation',{name:'Main'}).getByRole('button',{name:'Settings'}).click()
-  await page.getByRole('button',{name:'Fast Flags',exact:true}).click()
+  await page.getByRole('button',{name:'Settings',exact:true}).click()
+  await page.getByRole('navigation',{name:'Settings sections'}).getByRole('button',{name:'Fast Flags'}).click()
   await page.locator('#flag-search').waitFor()
   await page.waitForFunction(()=>{
     const pane=document.querySelector('.cfg-body')

@@ -405,7 +405,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
   LoadLocalesFromResources();
   SetLanguage(ResolveLanguage(SavedLanguage(options.paths.config_file)));
 
-  if (!options.paths.portable && !data_dir_given) {
+  if (!data_dir_given) {
     const InstallEnvironment environment = SystemInstallEnvironment();
     const std::wstring location = RegisteredInstallLocation(environment);
     if (!location.empty()) {
@@ -415,16 +415,23 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     int code = -1;
     if (flags.uninstall) {
       code = RunUninstall(environment, location, flags.quiet);
-    } else if (location.empty() && (flags.install || flags.quiet || flags.upgrade)) {
+    } else if (location.empty()) {
+      // Elixir is an installed app: running it without an installation opens the installer.
       code = RunInstall(environment, flags, argc, argv);
-    } else if (!location.empty()) {
+    } else {
       const std::wstring installed = InstalledExecutable(location);
       const bool here = PathsEqual(ExecutablePath(), installed);
-      if (!here && (flags.install || flags.upgrade || flags.quiet)) {
+      if (!here) {
+        // A copy started from anywhere else (Downloads, a temporary update folder) installs the
+        // installed copy instead of running on its own. Updates from the update staging/temp
+        // folders apply without asking; manual copies ask first.
         const UpgradeOutcome upgrade = HandleUpgrade(environment, location, flags);
-        if (upgrade != UpgradeOutcome::kDeclined && upgrade != UpgradeOutcome::kFailed &&
-            StartProgram(installed, ArgumentsWithout(argc, argv, kUpgradeFlag))) {
+        if (upgrade == UpgradeOutcome::kFailed) {
+          code = 1;
+        } else if (upgrade == UpgradeOutcome::kDeclined) {
           code = 0;
+        } else {
+          code = StartProgram(installed, ArgumentsWithout(argc, argv, kUpgradeFlag)) ? 0 : 1;
         }
       }
       options.paths = LauncherPathsForDataRoot(options.paths.exe_dir, location, false);
