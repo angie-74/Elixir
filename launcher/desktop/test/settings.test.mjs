@@ -274,7 +274,7 @@ test('Fast Flags uses friendly labels for known flags while still saving the Rob
   assert.ok(await rendering.getByText('Gray sky', { exact: true }).isVisible())
   await combo(page, 'FFlagDebugSkyGray').click()
   await option(page, 'True').click()
-  await page.getByLabel('DFIntCSGLevelOfDetailSwitchingDistance').fill('500')
+  await page.getByLabel('DFIntCSGLevelOfDetailSwitchingDistance', { exact: true }).fill('500')
   await button(page, 'Save changes').click()
   await sent(page, 'flags-save')
   assert.deepEqual((await calls(page, 'flags-save'))[0].flags,
